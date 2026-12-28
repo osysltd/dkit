@@ -148,7 +148,7 @@ Copy the repository to the phone and run the scripts in Droidian:
 
 | Command | What it does |
 |---|---|
-| `sudo bash scripts/install-pentest.sh` | Installs airodump-ng, Horst, OneShot, Bettercap, Reaver, Wifite and WHAD for an nRF52840 dongle, puts their icons on the home screen and adds the USB Wi-Fi drivers. It also turns off the screen off power saver, which breaks USB devices; the icon **Power saver** switches it on for longer battery life and off again. Bettercap gets two icons: one opens it in a terminal, **Bettercap on/off** runs it in the background. `--remove` removes the icons. |
+| `sudo bash scripts/install-pentest.sh` | Installs airodump-ng, Horst, Kismet, Termshark, hcxdumptool, OneShot, Reaver, Wifite, Nmap, Zenmap, mitmproxy, Bettercap and WHAD for an nRF52840 dongle, puts their icons on the home screen and adds the USB Wi-Fi drivers. Kismet comes from the package source of its project, and its web page opens only on the phone itself. Recordings are saved in `~/pentest`. It also turns off the screen off power saver, which breaks USB devices; the icon **Power saver** switches it on for longer battery life and off again. Bettercap gets two icons: one opens it in a terminal, **Bettercap on/off** runs it in the background. `--remove` removes the icons. |
 | `sudo bash scripts/ssh-icon.sh` | Puts an icon on the home screen that switches SSH on and off. `--remove` removes it. |
 | `sudo bash scripts/ssh-network.sh deny` | SSH only over the USB cable. `allow` opens it for Wi-Fi and mobile data again. |
 | `sudo bash scripts/ssh-autostart.sh off` | SSH does not start with the system. `on` brings it back. |
