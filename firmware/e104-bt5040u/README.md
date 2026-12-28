@@ -4,14 +4,25 @@ Firmware for the USB dongle Ebyte E104-BT5040U (nRF52840), which turns it into a
 Bluetooth LE sniffer: [ButteRFly](https://github.com/whad-team/butterfly) 1.1.6,
 used by the software [WHAD](https://whad.io).
 
-The firmware here has one addition: opening and closing its serial port at 1200
+The source is commit `693e17e`, shortly after 1.1.6, because it repairs sending
+advertisements. The patches in this folder add:
+
+- `reply-timing.patch`: answers go out after 150 µs as the standard says, not after
+  145. The Bluetooth chip of the Volla Phone X23 ignored the early ones, so the
+  dongle could not connect to it.
+- `first-request.patch`: the first request after connecting was lost, and reading
+  the services ended without an answer.
+- `adv-header.patch`: a reserved bit in the advertisements was set.
+- `bootloader-touch.patch`: restart into the bootloader without a button.
+
+The last one works like this: opening and closing its serial port at 1200
 baud restarts the dongle into its bootloader. So it can be updated without a reset
 button, which the original does not offer. With the bootloader from Nordic this
 works on boards that connect P0.19 to the reset pin, the E104-BT5040U does.
 
-Tested on the phone with an E104-BT5040U with the bootloader from Nordic: written over
-the firmware of SweynTooth and then once more over ButteRFly, both without the RST
-button. The Adafruit bootloader was only tested in a simulation.
+This was tested on the phone with an E104-BT5040U with the bootloader from Nordic:
+written over the firmware of SweynTooth and several times over ButteRFly, always
+without the RST button. The Adafruit bootloader was only tested in a simulation.
 
 ## Write the firmware
 
@@ -27,6 +38,9 @@ to `/opt/e104-bt5040u` and installs what the script needs. On a PC:
    sudo python3 /opt/e104-bt5040u/flash.py     # on the phone
    python flash.py                             # on a PC, in this folder
    ```
+
+   If ButteRFly is already on the dongle, the script changes nothing. Add `--force` to
+   replace an older version.
 
 3. The script asks the dongle to start its bootloader. It knows the commands of the
    ButteRFly from this folder, of
@@ -47,7 +61,8 @@ bootloader package that includes the SoftDevice.
 
 ## Use
 
-The icon **nRF52840** on the phone, or:
+The icon **nRF52840** on the phone: a table of the devices around with name, address and
+signal, the recording of a new connection, or every packet as it comes in. By hand:
 
 ```sh
 /opt/whad/bin/whadup                                    # is the dongle there?
@@ -55,21 +70,31 @@ The icon **nRF52840** on the phone, or:
 /opt/whad/bin/wsniff -i uart0 -o file.pcap ble -f       # follow a new connection
 ```
 
-Only record connections of your own devices.
+After Ctrl+C the rows of the table have numbers. Type one, and the dongle connects to
+the device, lists its services and reads every value the device gives away without
+pairing. Name, maker, model, versions and battery are repeated at the end. The report is
+saved as `~/pentest/ble-<time>.txt`, with the long values in full. The dongle does not
+write and does not pair, so values that need pairing stay closed, and values that a
+device only sends as notifications are listed but not received. Many devices do not
+answer: beacons take no connections, others are asleep or connected to their phone.
+Tested with the X23 itself and with a Xiaomi phone that announced itself with the app
+nRF Connect. The dongle does not see extended advertising and classic Bluetooth.
+
+Only connect to your own devices, and only record their connections.
 
 ## Files
 
 - `flash.py` – writes the firmware
-- `butterfly-1.1.6-touch.bin`, `butterfly-1.1.6-touch.dat` – the firmware and its
+- `butterfly-1.1.6-x23.bin`, `butterfly-1.1.6-x23.dat` – the firmware and its
   description
-- `bootloader-touch.patch` – the addition, for ButteRFly v1.1.6
+- `*.patch` – the changes, for the commit `693e17e` of ButteRFly
 - `LICENSE.butterfly.txt` – licence of the firmware (MIT)
 
 | File | SHA-256 |
 |---|---|
-| `butterfly-1.1.6-touch.bin` | `aed90a144096ded79ad1e4445de2430938d40b0469e786b7e1ff3dd5c05ca652` |
-| `butterfly-1.1.6-touch.dat` | `c833a2353aa3b39098babd30edc2bb815c0cd93b16f431f7a42610d0c9952ee3` |
+| `butterfly-1.1.6-x23.bin` | `1721d707d26c562155950de9f5d26d8ce8fdb59bfde1e8846f1560eebf8acb68` |
+| `butterfly-1.1.6-x23.dat` | `7c8343e82a4f91b83ae337d59344fd2c2dab20c9c7210a4245613a968526575b` |
 
 It was built like the official release, with the nRF5 SDK 17.1.0 and the Arm
-compiler 14.3.rel1 (see `.github/workflows` in the source). Without the patch, the
-result was identical to the official file.
+compiler 14.3.rel1 (see `.github/workflows` in the source). Without the
+patches, the same build of 1.1.6 was identical to the official file.

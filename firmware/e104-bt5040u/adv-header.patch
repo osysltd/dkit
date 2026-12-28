@@ -1,0 +1,11 @@
+--- a/src/packet.cpp
++++ b/src/packet.cpp
+@@ -105,7 +105,7 @@
+ 	// Header
+ 
+ 	// RxAdd | TxAdd | ChSel | PDU_type = 0
+-	(*payload)[0] = 0x00 | ((advertiserRandom) << 6) | ((advertiserRandom) << 7);
++	(*payload)[0] = 0x00 | ((advertiserRandom) << 6);
+ 	// Length
+ 	(*payload)[1] = 6+dataSize;
+ 	memcpy(&((*payload)[2]), advertiser, 6);

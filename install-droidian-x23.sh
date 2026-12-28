@@ -54,6 +54,9 @@
 #     picture-quality service "pq", otherwise the screen stays black
 #   - x23-setup: grows the file system and saves the partitions with IMEI and
 #     calibration, which both systems share, to /var/lib/x23/x23-backup.tar.gz
+#   - x23-wait-sim: the modem service starts after the SIM card was read,
+#     otherwise the mobile network is missing after some starts
+#   - the reminder of GNOME to donate is off, it came up again and again
 #   - the monitor-mode Wi-Fi driver instead of the stock one, if wlan_monitor
 #     was copied and matches the kernel. The stock driver stays next to it in
 #     Droidian as wlan_drv_gen4m_6789.ko.stock
@@ -222,8 +225,9 @@ add() { # name, mode, contents
 say "Preparing the additions for Droidian"
 S=x23/etc/systemd/system
 for d in scripts x23 x23/etc x23/etc/flash-bootimage x23/etc/systemd "$S" \
-	"$S/android-mount.service.d" "$S/android-service@hwcomposer.service.d" \
-	x23/usr x23/usr/local x23/usr/local/sbin; do
+	"$S/android-mount.service.d" "$S/android-service@hwcomposer.service.d" "$S/ModemManager.service.d" \
+	x23/usr x23/usr/local x23/usr/local/sbin x23/usr/share x23/usr/share/glib-2.0 \
+	x23/usr/share/glib-2.0/schemas; do
 	entry "$d" "$DIR" >> "$T/x23" || die "cannot prepare $d"
 done
 
@@ -299,6 +303,9 @@ usb_driver mt7601u mt7601u.bin
 usb_driver rtl8xxxu rtlwifi/rtl8192eu_nic.bin
 usb_driver 8188eu
 
+add x23/usr/share/glib-2.0/schemas/90_x23.gschema.override "$TEXT" '[org.gnome.settings-daemon.plugins.housekeeping]
+donation-reminder-enabled=false'
+
 add x23/etc/flash-bootimage/99-volla-multiboot.conf "$TEXT" 'FLASH_BOOTIMAGE=no'
 
 add "$S/android-mount.service.d/10-x23-setup.conf" "$TEXT" '[Service]
@@ -337,8 +344,11 @@ for k in "$M"/updates/*.ko; do
 	grep -q "^updates/${k##*/}:" "$M/modules.dep" || { depmod -a && echo "USB Wi-Fi drivers registered"; break; }
 done
 
-[ ! -e "$D/ready" ] || { hold_kernel; exit 0; }
 mkdir -p "$D"
+# The defaults in 90_x23.gschema.override only count after this
+[ -e "$D/schemas" ] || { glib-compile-schemas /usr/share/glib-2.0/schemas && touch "$D/schemas"; }
+
+[ ! -e "$D/ready" ] || { hold_kernel; exit 0; }
 
 PV="$(pvs --noheadings -o pv_name -S vg_name=droidian | tr -d " ")"
 case "$PV" in /dev/mmcblk0p*) ;; *) echo "Droidian is on $PV, not on the SD card"; exit 0;; esac
@@ -366,6 +376,29 @@ fi
 rm -f "${T:?}"/*.img
 rmdir "${T:?}"
 hold_kernel
+exit 0'
+
+add "$S/ModemManager.service.d/x23-wait-sim.conf" "$TEXT" '[Unit]
+After=ofono.service
+
+[Service]
+ExecStartPre=-/usr/local/sbin/x23-wait-sim
+TimeoutStartSec=180'
+
+add x23/usr/local/sbin/x23-wait-sim "$PROG" '#!/bin/sh
+# Waits until oFono has read the SIM card, 20 seconds at most. ofono2mm, which is
+# the ModemManager of Droidian, reports the modem as failed if it starts earlier,
+# and NetworkManager then never switches the modem on.
+i=0
+while [ "$i" -lt 40 ]; do
+	p="$(gdbus call --system --timeout 2 -d org.ofono -o /ril_0 -m org.ofono.SimManager.GetProperties 2>/dev/null)"
+	case "$p" in *Present???"<true>"*)
+		case "$p" in *PinRequired*) echo "SIM card ready"; exit 0;; esac;;
+	esac
+	i=$((i + 1))
+	sleep 0.5
+done
+echo "no SIM card after 20 seconds"
 exit 0'
 
 add x23/usr/local/sbin/x23-display "$PROG" '#!/bin/sh

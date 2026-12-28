@@ -28,10 +28,10 @@ try:
 except ImportError:
     sys.exit("pyserial is missing. Droidian: sudo apt install python3-serial   PC: pip install pyserial")
 
-# ButteRFly v1.1.6 with bootloader-touch.patch, see README.md
+# ButteRFly 1.1.6 with the patches in this folder, see README.md
 FOLDER = os.path.dirname(os.path.abspath(__file__))
-INIT = ("butterfly-1.1.6-touch.dat", "c833a2353aa3b39098babd30edc2bb815c0cd93b16f431f7a42610d0c9952ee3")
-APP = ("butterfly-1.1.6-touch.bin", "aed90a144096ded79ad1e4445de2430938d40b0469e786b7e1ff3dd5c05ca652")
+INIT = ("butterfly-1.1.6-x23.dat", "7c8343e82a4f91b83ae337d59344fd2c2dab20c9c7210a4245613a968526575b")
+APP = ("butterfly-1.1.6-x23.bin", "1721d707d26c562155950de9f5d26d8ce8fdb59bfde1e8846f1560eebf8acb68")
 APP_START = 0x1000          # ButteRFly is linked to this address, right after the MBR
 UF2_FAMILY = 0xADA52840     # nRF52840
 SOFTDEVICE_MAGIC = 0x51B1E5DB
@@ -248,7 +248,7 @@ def main():
     else:
         dongle = find()
         if dongle and (dongle.vid, dongle.pid) == BUTTERFLY and not args.force:
-            print("ButteRFly is already on the dongle (%s), nothing to do." % dongle.device)
+            print("ButteRFly is already on the dongle (%s). To write it again, also over an older version: --force" % dongle.device)
             return
         if dongle and not in_bootloader(dongle):
             print("Found %s, asking it to start its bootloader" % (dongle.product or dongle.device))

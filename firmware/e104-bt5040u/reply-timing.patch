@@ -1,0 +1,29 @@
+--- a/src/controllers/blecontroller.cpp
++++ b/src/controllers/blecontroller.cpp
+@@ -884,7 +884,7 @@
+         /* Configure radio if active scanning is required. */
+ 		if (this->activeScanning) {
+ 			this->radio->enableAutoTXafterRX();
+-			this->radio->setInterFrameSpacing(145);
++			this->radio->setInterFrameSpacing(150);
+ 			this->radio->setFastRampUpTime(false);
+ 			this->radio->reload();
+ 		}
+@@ -2014,7 +2014,7 @@
+ 
+ void BLEController::enterSlaveMode() {
+ 	this->radio->setFastRampUpTime(false);
+-	this->radio->setInterFrameSpacing(145);
++	this->radio->setInterFrameSpacing(150);
+ 	this->radio->enableAutoTXafterRX();
+ 	this->radio->reload();
+ }
+@@ -2381,7 +2381,7 @@
+ 
+ 
+ 	this->radio->setFastRampUpTime(false);
+-	this->radio->setInterFrameSpacing(145);
++	this->radio->setInterFrameSpacing(150);
+ 	this->radio->enableAutoTXafterRX();
+ 
+ 	// Build connection request
