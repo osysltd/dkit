@@ -5,7 +5,7 @@ Bluetooth LE sniffer: [ButteRFly](https://github.com/whad-team/butterfly) 1.1.6,
 used by the software [WHAD](https://whad.io).
 
 The source is commit `693e17e`, shortly after 1.1.6, because it repairs sending
-advertisements. The patches in this folder add:
+advertisements. The patches in the folder `patches` add:
 
 - `reply-timing.patch`: answers go out after 150 µs as the standard says, not after
   145. The Bluetooth chip of the Volla Phone X23 ignored the early ones, so the
@@ -27,7 +27,7 @@ without the RST button. The Adafruit bootloader was only tested in a simulation.
 ## Write the firmware
 
 Works on the phone in Droidian or on a PC with Python. On the phone,
-[`scripts/install-pentest.sh`](../../scripts/install-pentest.sh) copies this folder
+[`tools/install.sh`](../../tools/install.sh) copies the firmware and the script
 to `/opt/e104-bt5040u` and installs what the script needs. On a PC:
 `pip install pyserial`.
 
@@ -73,7 +73,7 @@ signal, the recording of a new connection, or every packet as it comes in. By ha
 After Ctrl+C the rows of the table have numbers. Type one, and the dongle connects to
 the device, lists its services and reads every value the device gives away without
 pairing. Name, maker, model, versions and battery are repeated at the end. The report is
-saved as `~/pentest/ble-<time>.txt`, with the long values in full. The dongle does not
+saved as `~/x23-data/ble-<time>.txt`, with the long values in full. The dongle does not
 write and does not pair, so values that need pairing stay closed, and values that a
 device only sends as notifications are listed but not received. Many devices do not
 answer: beacons take no connections, others are asleep or connected to their phone.
@@ -87,7 +87,7 @@ Only connect to your own devices, and only record their connections.
 - `flash.py` – writes the firmware
 - `butterfly-1.1.6-x23.bin`, `butterfly-1.1.6-x23.dat` – the firmware and its
   description
-- `*.patch` – the changes, for the commit `693e17e` of ButteRFly
+- `patches` – the changes, for the commit `693e17e` of ButteRFly
 - `LICENSE.butterfly.txt` – licence of the firmware (MIT)
 
 | File | SHA-256 |

@@ -21,7 +21,7 @@ With a new Droidian: copy the folder `drivers` to `Download/droidian` on the
 phone before the installation, see the [main README](../../README.md). The
 installer adds the driver if it matches the kernel.
 
-In a running Droidian: [`scripts/install-pentest.sh`](../../scripts/install-pentest.sh)
+In a running Droidian: [`tools/install.sh`](../../tools/install.sh)
 installs it together with the tools. Or only the driver, in this folder:
 
 ```sh
@@ -59,10 +59,10 @@ other Realtek chips, but only the firmware for the RTL8192EU is in this folder.
 On Debian (also in WSL), as root, from the root of the repository:
 
 ```sh
-bash drivers/wlan_monitor/build/01-apt.sh
-bash drivers/wlan_monitor/build/02-get.sh arm64 linux-headers-5.10.168-volla-vidofnir
-bash drivers/wlan_monitor/build/02-get.sh amd64 clang-android-12.0-r416183b
-bash drivers/wlan_monitor/build/03-unpack.sh https://github.com/droidian-devices/linux-android-volla-vidofnir.git
+bash drivers/toolchain/01-apt.sh
+bash drivers/toolchain/02-get.sh arm64 linux-headers-5.10.168-volla-vidofnir
+bash drivers/toolchain/02-get.sh amd64 clang-android-12.0-r416183b
+bash drivers/toolchain/03-unpack.sh https://github.com/droidian-devices/linux-android-volla-vidofnir.git
 bash drivers/wlan_rtl8xxxu/build/build.sh
 ```
 

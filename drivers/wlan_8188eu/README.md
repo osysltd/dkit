@@ -26,7 +26,7 @@ With a new Droidian: copy the folder `drivers` to `Download/droidian` on the
 phone before the installation, see the [main README](../../README.md). The
 installer adds the driver if it matches the kernel.
 
-In a running Droidian: [`scripts/install-pentest.sh`](../../scripts/install-pentest.sh)
+In a running Droidian: [`tools/install.sh`](../../tools/install.sh)
 installs it together with the tools. Or only the driver, in this folder:
 
 ```sh
@@ -57,7 +57,7 @@ connected. If nothing appears: `sudo dmesg | tail -30`.
 ## Build
 
 The source is [aircrack-ng/rtl8188eus](https://github.com/aircrack-ng/rtl8188eus), commit
-`af3bf004458f76b7aec33e9ba552cd382ed1f5c3`, with `kernel-5.10-cfi.patch`. The kernel
+`af3bf004458f76b7aec33e9ba552cd382ed1f5c3`, with `patches/kernel-5.10-cfi.patch`. The kernel
 of Droidian checks the type of every function that is called through a pointer and
 stops the phone if it is wrong. The original driver has many such places, the
 patch corrects them. It also aligns the station table to 8 bytes: the original
@@ -66,17 +66,17 @@ code moves it by 4 bytes, and the kernel stops when it deletes a timer in it.
 On Debian (also in WSL), as root, from the root of the repository:
 
 ```sh
-bash drivers/wlan_monitor/build/01-apt.sh
-bash drivers/wlan_monitor/build/02-get.sh arm64 linux-headers-5.10.168-volla-vidofnir
-bash drivers/wlan_monitor/build/02-get.sh amd64 clang-android-12.0-r416183b
-bash drivers/wlan_monitor/build/03-unpack.sh https://github.com/droidian-devices/linux-android-volla-vidofnir.git
+bash drivers/toolchain/01-apt.sh
+bash drivers/toolchain/02-get.sh arm64 linux-headers-5.10.168-volla-vidofnir
+bash drivers/toolchain/02-get.sh amd64 clang-android-12.0-r416183b
+bash drivers/toolchain/03-unpack.sh https://github.com/droidian-devices/linux-android-volla-vidofnir.git
 bash drivers/wlan_8188eu/build/build.sh
 ```
 
 ## Files
 
 - `8188eu.ko` – the module
-- `kernel-5.10-cfi.patch` – the change to the driver
+- `patches/kernel-5.10-cfi.patch` – the change to the driver
 - `build/build.sh` – the build
 
 The firmware is part of the module. The driver is licensed under GPLv2.

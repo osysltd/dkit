@@ -28,7 +28,7 @@ try:
 except ImportError:
     sys.exit("pyserial is missing. Droidian: sudo apt install python3-serial   PC: pip install pyserial")
 
-# ButteRFly 1.1.6 with the patches in this folder, see README.md
+# ButteRFly 1.1.6 with the patches in the folder patches, see README.md
 FOLDER = os.path.dirname(os.path.abspath(__file__))
 INIT = ("butterfly-1.1.6-x23.dat", "7c8343e82a4f91b83ae337d59344fd2c2dab20c9c7210a4245613a968526575b")
 APP = ("butterfly-1.1.6-x23.bin", "1721d707d26c562155950de9f5d26d8ce8fdb59bfde1e8846f1560eebf8acb68")

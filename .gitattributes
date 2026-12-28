@@ -3,8 +3,10 @@
 *.py     text eol=lf
 *.patch  text eol=lf
 *.js     text eol=lf
+*.c      text eol=lf
 Makefile text eol=lf
 *.ko     binary
+*.so     binary
 *.bin    binary
 *.dat    binary
 *.hex    binary

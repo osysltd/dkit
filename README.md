@@ -75,7 +75,7 @@ folders you do not need:
 
 | Folder | Driver for |
 |---|---|
-| [`drivers/wlan_monitor`](drivers/wlan_monitor/README.md) | the built-in Wi-Fi, with monitor mode. Without it the normal driver stays. |
+| [`drivers/wlan_mt6789`](drivers/wlan_mt6789/README.md) | the built-in Wi-Fi, with monitor mode. Without it the normal driver stays. |
 | [`drivers/wlan_rt2800usb`](drivers/wlan_rt2800usb/README.md) | USB adapters with Ralink RT2870 to RT5572, for example ASUS USB-N13 |
 | [`drivers/wlan_mt7601u`](drivers/wlan_mt7601u/README.md) | USB adapters with MediaTek MT7601U |
 | [`drivers/wlan_rtl8xxxu`](drivers/wlan_rtl8xxxu/README.md) | USB adapters with Realtek RTL8192EU |
@@ -141,12 +141,26 @@ it prints nothing, restart Droidian and check again.
 
 ## Tools and SSH
 
-Copy the repository to the phone and run the scripts in Droidian:
+Copy the repository to the phone, without the images, and run this in Droidian:
 
-| Command | What it does |
-|---|---|
-| `sudo bash scripts/install-pentest.sh` | Installs airodump-ng, Horst, Kismet, Termshark, hcxdumptool, OneShot, Reaver, Wifite, Nmap, Zenmap, mitmproxy, Bettercap, WHAD for an nRF52840 dongle, a menu for a ChameleonMini, the Proxmark3 client and lists of known card keys, puts their icons into the folder **Pentest** of the app list and adds the USB Wi-Fi drivers. The icon **NFC** switches the NFC chip on, shows what kind of card is held to the phone sends the APDUs you type and checks a MIFARE DESFire card for known keys. **Chameleon** shows the card slots of a ChameleonMini RevG or ChameleonTiny on USB, saves and loads cards, checks a MIFARE Classic card for known keys and sends commands; its auto mode waits for a card, reads and clones a MIFARE Classic into a slot, copies it to the phone and logs every card. Of a bank card it saves what the card shows without a PIN, of a DESFire it logs the version and the applications. **Bluetooth** shows a table of the devices around, Bluetooth LE and classic, with the built-in adapter. Choose one and the phone lists its services, reads the values an LE device gives away, waits for its notifications if you want that, and saves a report; it never pairs. The nRF52840 dongle is for listening to packets and connections of others. **BT grab** shows the risk of a wrong pairing: X23 takes the name of a device, and when you confirm the pairing on your own phone, it pulls that phone's contacts, call log and messages over PBAP and MAP, then drops the bond. For your own phones only. **Proxmark3** recognizes cards with a Proxmark3 on USB, finds the keys of a MIFARE Classic, saves the card, opens the console and writes the firmware. **Key lists** downloads the newest lists of known keys from the project Proxmark3. Kismet comes from the package source of its project, and its web page opens only on the phone itself. Recordings are saved in `~/pentest`. It also turns off the screen off power saver, which breaks USB devices; the icon **Power saver** switches it on for longer battery life and off again. Bettercap gets two icons: one opens it in a terminal, **Bcap on/off** runs it in the background. **SSH** switches SSH on or off until the next restart, **SSH autostart** sets whether it starts with Droidian, **SSH network** whether it can be reached from every network or only over the USB cable. `--remove` removes the icons. |
-| `sudo bash scripts/install-pentest.sh nmap nfc` | Installs only these tools. Their names are the files in `scripts/pentest/tools`; to add a tool, add a file there. |
+```sh
+sudo bash tools/install.sh              # all tools
+sudo bash tools/install.sh nmap nfc     # only these
+sudo bash tools/install.sh --remove     # removes the icons
+```
+
+It adds the USB Wi-Fi drivers and puts the icons into the folder **Tools** of the app
+list:
+
+- Wi-Fi: Airodump, Horst, Kismet, Termshark, hcxdumptool, OneShot, Reaver, Wifite
+- network: Nmap, Zenmap, mitmproxy, Bettercap
+- Bluetooth: a table of the devices around, a pairing demo, the nRF52840 dongle
+- cards: NFC, ChameleonMini, Proxmark3, USB smart card readers, lists of known keys
+- phone: switches for SSH and for the screen off power saver
+
+What each icon does is in [`tools/README.md`](tools/README.md).
+Recordings are saved in `~/x23-data`. The installer also turns off the screen off power
+saver, which breaks USB devices.
 
 SSH is on by default and reachable from every network the phone is in. The icon
 **SSH network** closes it for all but the USB cable. Then a USB adapter in the port
@@ -166,7 +180,7 @@ does not come up, take the card out.
 | `vendor.img not found` | Copy it to `Download/droidian`. |
 | Black screen for more than 10 minutes | Restart into Volla OS and run the installation once more: the script then saves the log of the failed start to `Download/droidian-x23-last-boot.txt`. |
 | Random errors, apps do not start | Try another SD card. |
-| USB devices time out (`error -110`) when the screen is off | Turn off **Screen off power saver** in the settings and restart the phone. It cuts the time for real-time tasks, and with it USB interrupts, to 5 percent. `install-pentest.sh` does this for you. The battery lasts shorter without it. |
+| USB devices time out (`error -110`) when the screen is off | Turn off **Screen off power saver** in the settings and restart the phone. It cuts the time for real-time tasks, and with it USB interrupts, to 5 percent. `tools/install.sh` does this for you. The battery lasts shorter without it. |
 | No mobile network after some starts | Installations made before 2026-12-28 do not have the fix `x23-wait-sim`: install again, or bring the network back until the next start with `sudo systemctl restart ModemManager`. |
 | `4G` with an exclamation mark, no mobile data | Droidian did not create a data connection. Add one with the access point (APN) of your operator: `sudo nmcli connection add type gsm ifname "*" con-name Mobile apn internet`. |
 | The phone does not see any USB device | Take everything out of the USB port and restart. It can happen when something was plugged in during the start. |
@@ -179,7 +193,7 @@ To remove Droidian, delete its entry in Volla Boot Manager.
 
 - `install-droidian-x23.sh` – the installer. Boot Manager runs it, do not start
   it by hand. Its header lists everything it adds to Droidian.
-- [`drivers/wlan_monitor/`](drivers/wlan_monitor/README.md) – the built-in Wi-Fi driver with
+- [`drivers/wlan_mt6789/`](drivers/wlan_mt6789/README.md) – the built-in Wi-Fi driver with
   monitor mode, its patch and build scripts
 - [`drivers/wlan_rt2800usb/`](drivers/wlan_rt2800usb/README.md),
   [`drivers/wlan_mt7601u/`](drivers/wlan_mt7601u/README.md),
@@ -191,7 +205,9 @@ To remove Droidian, delete its entry in Volla Boot Manager.
   RevG with MIFARE Classic and DESFire in one
 - [`firmware/proxmark3/`](firmware/proxmark3/README.md) – client for the phone and firmware for the
   Proxmark3 RDV1, RDV2, RDV3 and Easy
-- `scripts/` – installer for the tools with icons, SSH switches
-- `scripts/pentest/` – the tools, one file each, and the code they share
+- `drivers/toolchain/` – downloads the compiler and the kernel headers to build the drivers
+- `tools/install.sh` – installer for the tools with icons
+- [`tools/`](tools/README.md) – the tools, one file each, and the code
+  they share
 
 The images are not in the repository because of their size.

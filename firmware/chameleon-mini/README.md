@@ -71,7 +71,7 @@ the ChameleonTiny and the boards of the RfidResearchGroup, which have
 
 **This erases the card slots and the settings.** Save the cards first.
 
-On the phone, [`scripts/install-pentest.sh`](../../scripts/install-pentest.sh) copies this
+On the phone, [`tools/install.sh`](../../tools/install.sh) copies this
 folder to `/opt/chameleon-mini` and installs `dfu-programmer`. On a PC with Debian or
 Ubuntu: `sudo apt install dfu-programmer`.
 
@@ -93,15 +93,15 @@ written again if something goes wrong.
 
 ## Use
 
-The icon **Chameleon** on the phone, or `pentest chameleon`: choose the slot and its card
-type, save the card to a file in `~/pentest` or load one, and type commands such as
+The icon **Chameleon** on the phone, or `x23 chameleon`: choose the slot and its card
+type, save the card to a file in `~/x23-data` or load one, and type commands such as
 `UID?`, `UID=RANDOM` or `HELP`. `DF_SETHDR` changes what a DESFire card says about itself, for
 example `DF_SETHDR=ATS 067500810280`, with the names `ATS`, `ATQA`, `ManuID`, `HwType`,
 `HwSubtype`, `HwVers`, `HwProtoType`, `SwType`, `SwSubtype`, `SwVers`, `SwProtoType`,
 `BatchNo` and `ProdDate`.
 
 `auto: read, clone and log cards` keeps the device in reader mode and waits for a card. When
-one arrives it reads what it can and writes a line to a log in `~/pentest/auto`: a MIFARE
+one arrives it reads what it can and writes a line to a log in `~/x23-data/auto`: a MIFARE
 Classic card is read with the keys of the icon **Key lists**, its dump is written to the next
 slot (the oldest is overwritten when all slots are full) and saved as a `.bin`, so the slot
 emulates the card and the buttons still switch between the captured cards. The green LED
@@ -118,7 +118,7 @@ sector of block 0 with key A and reads four blocks (at most 15), and answers wit
 Recording the logins of a MIFARE Classic reader, to calculate its keys, needs the card type
 `MF_DETECTION_1K`. Only the firmware of the RfidResearchGroup has it.
 
-On a PC: `python scripts/pentest/tools/chameleon.py PORT`, with `pip install pyserial`.
+On a PC: `python tools/apps/chameleon.py PORT`, with `pip install pyserial`.
 The device is a serial port, `16d0:04b2`.
 
 Only use it with your own cards and readers.

@@ -18,7 +18,7 @@
 # Optional: the folder "drivers" of this repository, copied to the same place, or
 # only some of the folders in it. What is there and matches the kernel gets
 # installed, what is missing is skipped:
-#   drivers/wlan_monitor
+#   drivers/wlan_mt6789
 #       a monitor-mode build of the built-in Wi-Fi driver, it replaces the stock
 #       one at the first start
 #   drivers/wlan_rt2800usb, wlan_mt7601u, wlan_rtl8xxxu, wlan_8188eu
@@ -57,7 +57,7 @@
 #   - x23-wait-sim: the modem service starts after the SIM card was read,
 #     otherwise the mobile network is missing after some starts
 #   - the reminder of GNOME to donate is off, it came up again and again
-#   - the monitor-mode Wi-Fi driver instead of the stock one, if wlan_monitor
+#   - the monitor-mode Wi-Fi driver instead of the stock one, if wlan_mt6789
 #     was copied and matches the kernel. The stock driver stays next to it in
 #     Droidian as wlan_drv_gen4m_6789.ko.stock
 #   - the drivers for USB Wi-Fi adapters that were copied: the modules go to
@@ -185,10 +185,10 @@ matches() { # module
 	warn "${1##*/} is for '${MVM:-unknown}' but the kernel is '${KREL:-unknown}'; it is ignored"
 	return 1
 }
-MODULE="$(optional wlan_monitor wlan_monitor.ko)"
+MODULE="$(optional wlan_mt6789 wlan_mt6789_monitor.ko)"
 if [ -n "$MODULE" ]; then
 	if matches "$MODULE"; then
-		say "Found wlan_monitor.ko for $KREL; it will replace the Wi-Fi driver at the first start"
+		say "Found wlan_mt6789_monitor.ko for $KREL; it will replace the Wi-Fi driver at the first start"
 	else
 		MODULE=""
 	fi
@@ -424,9 +424,9 @@ exit 0'
 
 if [ -n "$MODULE" ]; then
 	if gzip -c "$MODULE" > "$T/mod.gz" 2>/dev/null && [ -s "$T/mod.gz" ]; then
-		entry x23-wlan.ko.gz "$TEXT" "$T/mod.gz" >> "$T/x23" || die "cannot embed wlan_monitor.ko"
+		entry x23-wlan.ko.gz "$TEXT" "$T/mod.gz" >> "$T/x23" || die "cannot embed wlan_mt6789_monitor.ko"
 	else
-		entry x23-wlan.ko "$TEXT" "$MODULE" >> "$T/x23" || die "cannot embed wlan_monitor.ko"
+		entry x23-wlan.ko "$TEXT" "$MODULE" >> "$T/x23" || die "cannot embed wlan_mt6789_monitor.ko"
 	fi
 	say "Embedded the monitor-mode Wi-Fi driver into the ramdisk"
 fi

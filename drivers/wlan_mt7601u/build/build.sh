@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds ../mt7601u.ko. First run the steps 01 to 03 of drivers/wlan_monitor/build,
+# Builds ../mt7601u.ko. First run the steps in drivers/toolchain,
 # they download the compiler, the kernel headers and the kernel source.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
