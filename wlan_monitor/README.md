@@ -33,7 +33,7 @@ Only listen to networks you own or are allowed to test.
 
 ## Install
 
-Copy [`wlan_monitor.ko`](../wlan_monitor.ko) from the root of the repository to
+Copy this folder, or only [`wlan_monitor.ko`](wlan_monitor.ko), to
 `Download/droidian` on the phone, next to the images, and install Droidian as
 described in the [main README](../README.md). The installer compares the kernel
 version of the module with that of `boot.img`. If they differ, it prints a

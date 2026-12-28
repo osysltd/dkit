@@ -15,10 +15,13 @@
 #       the Android 12 drivers, taken from Volla's "Halium 12 Bootstrap"
 #   install-droidian-x23.sh
 #       this file
-#   wlan_monitor.ko   (optional)
-#       a monitor-mode build of the built-in Wi-Fi driver. If it is present and
-#       matches the kernel, it replaces the stock Wi-Fi driver at the first
-#       start. Without it, Droidian keeps the normal driver.
+# Optional folders of this repository, copied to the same place. What is there
+# and matches the kernel gets installed, what is missing is skipped:
+#   wlan_monitor
+#       a monitor-mode build of the built-in Wi-Fi driver, it replaces the stock
+#       one at the first start
+#   wlan_rt2800usb, wlan_mt7601u, wlan_rtl8xxxu, wlan_8188eu
+#       drivers for USB Wi-Fi adapters, with the firmware they need
 #
 # INSTALLATION IN BOOT MANAGER
 #   1. If Droidian is already there, delete its entry, so that its place on the
@@ -50,9 +53,11 @@
 #     picture-quality service "pq", otherwise the screen stays black
 #   - x23-setup: grows the file system and saves the partitions with IMEI and
 #     calibration, which both systems share, to /var/lib/x23/x23-backup.tar.gz
-#   - the monitor-mode Wi-Fi driver instead of the stock one, if wlan_monitor.ko
-#     was copied next to the images and matches the kernel. The stock driver
-#     stays next to it in Droidian as wlan_drv_gen4m_6789.ko.stock
+#   - the monitor-mode Wi-Fi driver instead of the stock one, if wlan_monitor
+#     was copied and matches the kernel. The stock driver stays next to it in
+#     Droidian as wlan_drv_gen4m_6789.ko.stock
+#   - the drivers for USB Wi-Fi adapters that were copied: the modules go to
+#     /usr/lib/modules/<kernel>/updates, their firmware to /usr/lib/firmware
 #   - FLASH_BOOTIMAGE=no: Droidian does not flash its kernel over Volla OS
 #   - the kernel packages are put on hold: apt updates everything else, but the
 #     kernel starts from the boot menu and must match its modules
@@ -160,21 +165,27 @@ for f in "$SYS"/fs/pstore/console-ramoops*; do
 	fi
 done
 
-# ---------- optional: monitor-mode Wi-Fi driver ----------
-# A wlan_monitor.ko next to the images replaces the stock Wi-Fi driver at the
-# first start, but only if its vermagic matches this kernel. Nothing breaks if
-# it is missing or does not match: Droidian keeps the stock driver.
+# ---------- optional: Wi-Fi drivers ----------
+# A module is used only if its vermagic matches this kernel. Nothing breaks if it
+# is missing or does not match: Droidian then starts without it.
 KREL="$(zcat < "$T/kernel" 2>/dev/null | strings -n 8 | grep -m1 -oE '[0-9]+\.[0-9]+\.[0-9]+-volla-vidofnir')"
-MODULE=""
-for f in "$DL/droidian/wlan_monitor.ko" "$DL/wlan_monitor.ko" "$(dirname "$BOOT")/wlan_monitor.ko"; do
-	[ -f "$f" ] && MODULE="$f" && break
-done
+optional() { # folder in the repository, file: prints where it is on the phone
+	for d in "$DL/droidian/$1" "$DL/droidian" "$DL/$1" "$DL" "$(dirname "$BOOT")"; do
+		[ -f "$d/$2" ] && echo "$d/$2" && return 0
+	done
+	return 1
+}
+matches() { # module
+	MVM="$(strings -n 8 < "$1" | grep -m1 -oE '[0-9]+\.[0-9]+\.[0-9]+-volla-vidofnir')"
+	[ -n "$KREL" ] && [ "$MVM" = "$KREL" ] && return 0
+	warn "${1##*/} is for '${MVM:-unknown}' but the kernel is '${KREL:-unknown}'; it is ignored"
+	return 1
+}
+MODULE="$(optional wlan_monitor wlan_monitor.ko)"
 if [ -n "$MODULE" ]; then
-	MVM="$(strings -n 8 < "$MODULE" | grep -m1 -oE '[0-9]+\.[0-9]+\.[0-9]+-volla-vidofnir')"
-	if [ -n "$KREL" ] && [ "$MVM" = "$KREL" ]; then
+	if matches "$MODULE"; then
 		say "Found wlan_monitor.ko for $KREL; it will replace the Wi-Fi driver at the first start"
 	else
-		warn "wlan_monitor.ko is for '${MVM:-unknown}' but the kernel is '${KREL:-unknown}'; it is ignored"
 		MODULE=""
 	fi
 fi
@@ -262,6 +273,31 @@ x23_start() {
 }
 x23_start'
 
+# Drivers for USB Wi-Fi adapters. The ramdisk copies them like the other files,
+# x23-setup then tells modprobe about them.
+usb_driver() { # module, firmware (path below /usr/lib/firmware) or nothing
+	m="$(optional "wlan_$1" "$1.ko")" && matches "$m" || return 0
+	fw=""
+	if [ -n "$2" ] && ! fw="$(optional "wlan_$1" "${2##*/}")"; then
+		warn "$1.ko needs the firmware ${2##*/} from the folder wlan_$1. Without it the adapter will not work."
+	fi
+	if [ -z "$USB_DIRS" ]; then
+		USB_DIRS=done
+		for d in x23/usr/lib x23/usr/lib/modules "x23/usr/lib/modules/$KREL" "x23/usr/lib/modules/$KREL/updates" \
+			x23/usr/lib/firmware x23/usr/lib/firmware/rtlwifi; do
+			entry "$d" "$DIR" >> "$T/x23" || die "cannot prepare $d"
+		done
+	fi
+	entry "x23/usr/lib/modules/$KREL/updates/$1.ko" "$TEXT" "$m" >> "$T/x23" || die "cannot embed $1.ko"
+	[ -z "$fw" ] || entry "x23/usr/lib/firmware/$2" "$TEXT" "$fw" >> "$T/x23" || die "cannot embed ${2##*/}"
+	say "Added the driver $1 for USB Wi-Fi adapters"
+}
+USB_DIRS=""
+usb_driver rt2800usb rt2870.bin
+usb_driver mt7601u mt7601u.bin
+usb_driver rtl8xxxu rtlwifi/rtl8192eu_nic.bin
+usb_driver 8188eu
+
 add x23/etc/flash-bootimage/99-volla-multiboot.conf "$TEXT" 'FLASH_BOOTIMAGE=no'
 
 add "$S/android-mount.service.d/10-x23-setup.conf" "$TEXT" '[Service]
@@ -292,6 +328,13 @@ hold_kernel() {
 	done
 	touch "$D/held"
 }
+
+# modprobe loads the USB Wi-Fi drivers only if depmod has seen them
+M="/usr/lib/modules/$(uname -r)"
+for k in "$M"/updates/*.ko; do
+	[ -f "$k" ] || continue
+	grep -q "^updates/${k##*/}:" "$M/modules.dep" || { depmod -a && echo "USB Wi-Fi drivers registered"; break; }
+done
 
 [ ! -e "$D/ready" ] || { hold_kernel; exit 0; }
 mkdir -p "$D"

@@ -24,7 +24,7 @@ needed to prepare the files.
 |---|---|---|
 | [Droidian nightly for vidofnir](https://github.com/droidian-images/droidian/releases/tag/nightly), the file `droidian-OFFICIAL-phosh-phone-volla_vidofnir-api32-arm64-next_20261115.zip` | 1.7 GB | `userdata.img`, `boot.img`, `vendor_boot.img` from the folder `data` |
 | [Halium 12 Bootstrap from Volla](https://volla.tech/filedump/volla-vidofnir-12.0-ubports-installer-bootstrap-v3.zip) | 0.5 GB | `super.img`, only to make `vendor.img` from it (step 2) |
-| this repository | 6 MB | `install-droidian-x23.sh` and, if you want it, `wlan_monitor.ko` |
+| this repository | 10 MB | `install-droidian-x23.sh` and, if you want them, the folders `wlan_…` |
 
 - **Ignore the rest of both archives.** `flash_all.sh` and the other images are
   for replacing Volla OS in the internal storage.
@@ -67,11 +67,25 @@ boot.img
 vendor_boot.img
 vendor.img
 install-droidian-x23.sh
-wlan_monitor.ko            optional
+wlan_monitor               optional folders
+wlan_rt2800usb
+wlan_mt7601u
+wlan_rtl8xxxu
+wlan_8188eu
 ```
 
-`wlan_monitor.ko` adds monitor mode to the built-in Wi-Fi, see
-[wlan_monitor](wlan_monitor/README.md). Leave it out to keep the normal driver.
+The installer adds the drivers it finds in these folders and skips the rest:
+
+| Folder | Driver for |
+|---|---|
+| [`wlan_monitor`](wlan_monitor/README.md) | the built-in Wi-Fi, with monitor mode. Without it the normal driver stays. |
+| [`wlan_rt2800usb`](wlan_rt2800usb/README.md) | USB adapters with Ralink RT2870 to RT5572, for example ASUS USB-N13 |
+| [`wlan_mt7601u`](wlan_mt7601u/README.md) | USB adapters with MediaTek MT7601U |
+| [`wlan_rtl8xxxu`](wlan_rtl8xxxu/README.md) | USB adapters with Realtek RTL8192EU |
+| [`wlan_8188eu`](wlan_8188eu/README.md) | USB adapters with Realtek RTL8188EU, RTL8188EUS, RTL8188ETV |
+
+Tested on the phone with monitor mode and injection: ASUS USB-N13, MT7601U,
+RTL8192EU and RTL8188ETV. Details are in the folders.
 
 ## 4. Install in Volla Boot Manager
 
@@ -101,7 +115,7 @@ wlan_monitor.ko            optional
    | `vendor_boot` | `vendor_boot.img` |
    | `_install.sh_` | `install-droidian-x23.sh` |
 
-   Leave `logo` as it is. `vendor.img` and `wlan_monitor.ko` are not on this
+   Leave `logo` as it is. `vendor.img` and the drivers are not on this
    list: the script finds them by itself.
 6. Tap **Install**. Keep the screen on and wait for
    `Done: Droidian was added to the boot menu`.
@@ -128,6 +142,22 @@ Droidian is configured not to write its kernel over Volla OS. Before the first
 upgrade check that `apt-mark showhold` lists the `linux-…-vidofnir` packages. If
 it prints nothing, restart Droidian and check again.
 
+## Tools and SSH
+
+Copy the repository to the phone and run the scripts in Droidian:
+
+| Command | What it does |
+|---|---|
+| `sudo bash scripts/install-pentest.sh` | Installs airodump-ng, Horst, OneShot, Bettercap, Reaver, Wifite and WHAD for an nRF52840 dongle, puts their icons on the home screen and adds the USB Wi-Fi drivers. It also turns off the screen off power saver, which breaks USB devices; the icon **Power saver** switches it on for longer battery life and off again. Bettercap gets two icons: one opens it in a terminal, **Bettercap on/off** runs it in the background. `--remove` removes the icons. |
+| `sudo bash scripts/ssh-icon.sh` | Puts an icon on the home screen that switches SSH on and off. `--remove` removes it. |
+| `sudo bash scripts/ssh-network.sh deny` | SSH only over the USB cable. `allow` opens it for Wi-Fi and mobile data again. |
+| `sudo bash scripts/ssh-autostart.sh off` | SSH does not start with the system. `on` brings it back. |
+
+SSH is on by default and reachable from every network the phone is in. After
+`deny`, a USB adapter in the port means no SSH at all: switch it back in the
+terminal on the phone. Only test networks and devices you own or are allowed to
+test.
+
 ## If something goes wrong
 
 Volla OS stays available: restart and choose it in the boot menu. If the menu
@@ -141,6 +171,8 @@ does not come up, take the card out.
 | `vendor.img not found` | Copy it to `Download/droidian`. |
 | Black screen for more than 10 minutes | Restart into Volla OS and run the installation once more: the script then saves the log of the failed start to `Download/droidian-x23-last-boot.txt`. |
 | Random errors, apps do not start | Try another SD card. |
+| USB devices time out (`error -110`) when the screen is off | Turn off **Screen off power saver** in the settings and restart the phone. It cuts the time for real-time tasks, and with it USB interrupts, to 5 percent. `install-pentest.sh` does this for you. The battery lasts shorter without it. |
+| The phone does not see any USB device | Take everything out of the USB port and restart. It can happen when something was plugged in during the start. |
 
 The report of the installer is in `Download/droidian-x23-log.txt`.
 
@@ -150,7 +182,14 @@ To remove Droidian, delete its entry in Volla Boot Manager.
 
 - `install-droidian-x23.sh` – the installer. Boot Manager runs it, do not start
   it by hand. Its header lists everything it adds to Droidian.
-- `wlan_monitor.ko` – the built Wi-Fi driver with monitor mode
-- [`wlan_monitor/`](wlan_monitor/README.md) – its patch and build scripts
+- [`wlan_monitor/`](wlan_monitor/README.md) – the built-in Wi-Fi driver with
+  monitor mode, its patch and build scripts
+- [`wlan_rt2800usb/`](wlan_rt2800usb/README.md),
+  [`wlan_mt7601u/`](wlan_mt7601u/README.md),
+  [`wlan_rtl8xxxu/`](wlan_rtl8xxxu/README.md),
+  [`wlan_8188eu/`](wlan_8188eu/README.md) – drivers for USB Wi-Fi adapters
+- [`e104-bt5040u/`](e104-bt5040u/README.md) – sniffer firmware for the nRF52840
+  dongle and a script that writes it
+- `scripts/` – tools with icons, SSH switches
 
 The images are not in the repository because of their size.

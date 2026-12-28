@@ -1,0 +1,370 @@
+diff --git a/Makefile b/Makefile
+index 2aa7eef..d92894e 100755
+--- a/Makefile
++++ b/Makefile
+@@ -9,6 +9,8 @@ EXTRA_CFLAGS += -Wno-unused-function
+ EXTRA_CFLAGS += -Wno-unused
+ EXTRA_CFLAGS += -Wno-address
+ EXTRA_CFLAGS += -Wno-cast-function-type
++EXTRA_CFLAGS += -Wno-unknown-warning-option -Wno-parentheses-equality -Wno-tautological-overlap-compare
++EXTRA_CFLAGS += -DEFUSE_MAP_PATH=\"\" -DWIFIMAC_PATH=\"\"
+ #EXTRA_CFLAGS += -Wno-discarded-qualifiers
+ EXTRA_CFLAGS += -Wno-uninitialized
+ EXTRA_CFLAGS += -Wno-sometimes-uninitialized
+@@ -48,7 +50,7 @@ CONFIG_SDIO_HCI = n
+ CONFIG_GSPI_HCI = n
+ ########################## Features ###########################
+ CONFIG_NET_NS = y
+-CONFIG_MP_INCLUDED = y
++CONFIG_MP_INCLUDED = n
+ CONFIG_POWER_SAVING = n
+ CONFIG_USB_AUTOSUSPEND = n
+ CONFIG_HW_PWRP_DETECTION = n
+@@ -56,10 +58,10 @@ CONFIG_WIFI_TEST = n
+ CONFIG_BT_COEXIST = n
+ CONFIG_INTEL_WIDI = n
+ CONFIG_WAPI_SUPPORT = n
+-CONFIG_EFUSE_CONFIG_FILE = y
++CONFIG_EFUSE_CONFIG_FILE = n
+ CONFIG_EXT_CLK = n
+ CONFIG_TRAFFIC_PROTECT = n
+-CONFIG_LOAD_PHY_PARA_FROM_FILE = y
++CONFIG_LOAD_PHY_PARA_FROM_FILE = n
+ CONFIG_TXPWR_BY_RATE_EN = n
+ CONFIG_TXPWR_LIMIT_EN = n
+ CONFIG_RTW_CHPLAN = 0xFF
+diff --git a/hal/hal_hci/hal_usb.c b/hal/hal_hci/hal_usb.c
+index e47135b..ee7d13c 100644
+--- a/hal/hal_hci/hal_usb.c
++++ b/hal/hal_hci/hal_usb.c
+@@ -25,7 +25,7 @@ int	usb_init_recv_priv(_adapter *padapter, u16 ini_in_buf_sz)
+ 
+ #ifdef PLATFORM_LINUX
+ 	tasklet_init(&precvpriv->recv_tasklet,
+-		     (void(*)(unsigned long))usb_recv_tasklet,
++		     usb_recv_tasklet,
+ 		     (unsigned long)padapter);
+ #endif /* PLATFORM_LINUX */
+ 
+diff --git a/hal/phydm/phydm.c b/hal/phydm/phydm.c
+index d7b45b3..afd110a 100644
+--- a/hal/phydm/phydm.c
++++ b/hal/phydm/phydm.c
+@@ -2709,21 +2709,21 @@ odm_init_all_timers(
+ 
+ #if (DM_ODM_SUPPORT_TYPE == ODM_WIN)
+ 	odm_initialize_timer(dm, &dm->path_div_switch_timer,
+-		(void *)odm_path_div_chk_ant_switch_callback, NULL, "PathDivTimer");
++		odm_path_div_chk_ant_switch_callback, NULL, "PathDivTimer");
+ 	odm_initialize_timer(dm, &dm->cck_path_diversity_timer,
+-		(void *)odm_cck_tx_path_diversity_callback, NULL, "cck_path_diversity_timer");
++		odm_cck_tx_path_diversity_callback, NULL, "cck_path_diversity_timer");
+ 	odm_initialize_timer(dm, &dm->sbdcnt_timer,
+-			     (void *)phydm_sbd_callback, NULL, "SbdTimer");
++			     phydm_sbd_callback, NULL, "SbdTimer");
+ #if (BEAMFORMING_SUPPORT == 1)
+ 	odm_initialize_timer(dm, &dm->beamforming_info.txbf_info.txbf_fw_ndpa_timer,
+-		(void *)hal_com_txbf_fw_ndpa_timer_callback, NULL, "txbf_fw_ndpa_timer");
++		hal_com_txbf_fw_ndpa_timer_callback, NULL, "txbf_fw_ndpa_timer");
+ #endif
+ #endif
+ 
+ #if (DM_ODM_SUPPORT_TYPE & (ODM_WIN | ODM_CE))
+ #if (BEAMFORMING_SUPPORT == 1)
+ 	odm_initialize_timer(dm, &dm->beamforming_info.beamforming_timer,
+-		(void *)beamforming_sw_timer_callback, NULL, "beamforming_timer");
++		beamforming_sw_timer_callback, NULL, "beamforming_timer");
+ #endif
+ #endif
+ }
+diff --git a/hal/phydm/phydm_antdiv.c b/hal/phydm/phydm_antdiv.c
+index ffa3ec4..ccc431b 100644
+--- a/hal/phydm/phydm_antdiv.c
++++ b/hal/phydm/phydm_antdiv.c
+@@ -4552,16 +4552,16 @@ odm_ant_div_timers(
+ #ifdef CONFIG_S0S1_SW_ANTENNA_DIVERSITY
+ 		odm_initialize_timer(dm,
+ 				     &dm->dm_swat_table.phydm_sw_antenna_switch_timer,
+-				     (void *)odm_sw_antdiv_callback, NULL,
++				     odm_sw_antdiv_callback, NULL,
+ 				     "phydm_sw_antenna_switch_timer");
+ #elif (defined(CONFIG_5G_CG_SMART_ANT_DIVERSITY)) || (defined(CONFIG_2G_CG_SMART_ANT_DIVERSITY))
+ 		odm_initialize_timer(dm, &dm->fast_ant_training_timer,
+-			(void *)odm_fast_ant_training_callback, NULL, "fast_ant_training_timer");
++			odm_fast_ant_training_callback, NULL, "fast_ant_training_timer");
+ #endif
+ 
+ #ifdef ODM_EVM_ENHANCE_ANTDIV
+ 		odm_initialize_timer(dm, &dm->evm_fast_ant_training_timer,
+-			(void *)odm_evm_fast_ant_training_callback, NULL, "evm_fast_ant_training_timer");
++			odm_evm_fast_ant_training_callback, NULL, "evm_fast_ant_training_timer");
+ #endif
+ 	} else if (state == CANCEL_ANTDIV_TIMMER) {
+ #ifdef CONFIG_S0S1_SW_ANTENNA_DIVERSITY
+diff --git a/hal/phydm/phydm_dig.c b/hal/phydm/phydm_dig.c
+index 25786fc..4b19e23 100644
+--- a/hal/phydm/phydm_dig.c
++++ b/hal/phydm/phydm_dig.c
+@@ -1749,7 +1749,7 @@ phydm_lna_sat_chk_timers(
+ 	if (state == INIT_LNA_SAT_CHK_TIMMER) {
+ 		odm_initialize_timer(dm,
+ 				     &lna_info->phydm_lna_sat_chk_timer,
+-				     (void *)phydm_lna_sat_chk_callback, NULL,
++				     phydm_lna_sat_chk_callback, NULL,
+ 				     "phydm_lna_sat_chk_timer");
+ 	} else if (state == CANCEL_LNA_SAT_CHK_TIMMER) {
+ 		odm_cancel_timer(dm, &lna_info->phydm_lna_sat_chk_timer);
+diff --git a/hal/phydm/phydm_dynamic_rx_path.c b/hal/phydm/phydm_dynamic_rx_path.c
+index b5b90b0..26635c7 100644
+--- a/hal/phydm/phydm_dynamic_rx_path.c
++++ b/hal/phydm/phydm_dynamic_rx_path.c
+@@ -247,7 +247,7 @@ phydm_dynamic_rx_path_timers(
+ 	if (state == INIT_DRP_TIMMER) {
+ 
+ 		odm_initialize_timer(dm, &(p_dm_drp_table->phydm_dynamic_rx_path_timer),
+-			(void *)phydm_dynamic_rx_path_callback, NULL, "phydm_sw_antenna_switch_timer");
++			phydm_dynamic_rx_path_callback, NULL, "phydm_sw_antenna_switch_timer");
+ 	} else if (state == CANCEL_DRP_TIMMER)
+ 
+ 		odm_cancel_timer(dm, &(p_dm_drp_table->phydm_dynamic_rx_path_timer));
+diff --git a/hal/phydm/phydm_interface.c b/hal/phydm/phydm_interface.c
+index e12bac9..d0b28f1 100644
+--- a/hal/phydm/phydm_interface.c
++++ b/hal/phydm/phydm_interface.c
+@@ -672,7 +672,7 @@ void
+ odm_initialize_timer(
+ 	struct dm_struct			*dm,
+ 	struct phydm_timer_list			*timer,
+-	void	*call_back_func,
++	void	(*call_back_func)(void *),
+ 	void				*context,
+ 	const char			*sz_id
+ )
+diff --git a/hal/phydm/phydm_interface.h b/hal/phydm/phydm_interface.h
+index 04ff7d4..700001e 100644
+--- a/hal/phydm/phydm_interface.h
++++ b/hal/phydm/phydm_interface.h
+@@ -360,7 +360,7 @@ void
+ odm_initialize_timer(
+ 	struct dm_struct			*dm,
+ 	struct phydm_timer_list			*timer,
+-	void	*call_back_func,
++	void	(*call_back_func)(void *),
+ 	void				*context,
+ 	const char			*sz_id
+ );
+diff --git a/hal/phydm/phydm_soml.c b/hal/phydm/phydm_soml.c
+index d4706ec..e8ec19a 100644
+--- a/hal/phydm/phydm_soml.c
++++ b/hal/phydm/phydm_soml.c
+@@ -690,7 +690,7 @@ phydm_adaptive_soml_timers(
+ 
+ 	if (state == INIT_SOML_TIMMER) {
+ 		odm_initialize_timer(dm, &dm_soml_table->phydm_adaptive_soml_timer,
+-			(void *)phydm_adaptive_soml_callback, NULL, "phydm_adaptive_soml_timer");
++			phydm_adaptive_soml_callback, NULL, "phydm_adaptive_soml_timer");
+ 	} else if (state == CANCEL_SOML_TIMMER) {
+ 		odm_cancel_timer(dm, &dm_soml_table->phydm_adaptive_soml_timer);
+ 	} else if (state == RELEASE_SOML_TIMMER) {
+diff --git a/hal/rtl8188e/usb/rtl8188eu_xmit.c b/hal/rtl8188e/usb/rtl8188eu_xmit.c
+index 858334d..05ce2ac 100644
+--- a/hal/rtl8188e/usb/rtl8188eu_xmit.c
++++ b/hal/rtl8188e/usb/rtl8188eu_xmit.c
+@@ -25,7 +25,7 @@ s32	rtl8188eu_init_xmit_priv(_adapter *padapter)
+ 
+ #ifdef PLATFORM_LINUX
+ 	tasklet_init(&pxmitpriv->xmit_tasklet,
+-		     (void(*)(unsigned long))rtl8188eu_xmit_tasklet,
++		     rtl8188eu_xmit_tasklet,
+ 		     (unsigned long)padapter);
+ #endif
+ #ifdef CONFIG_TX_EARLY_MODE
+diff --git a/hal/rtl8188e/usb/usb_ops_linux.c b/hal/rtl8188e/usb/usb_ops_linux.c
+index 26df100..f79e3ee 100644
+--- a/hal/rtl8188e/usb/usb_ops_linux.c
++++ b/hal/rtl8188e/usb/usb_ops_linux.c
+@@ -245,7 +245,7 @@ _exit_recvbuf2recvframe:
+ 
+ 
+ 
+-void rtl8188eu_xmit_tasklet(void *priv)
++void rtl8188eu_xmit_tasklet(unsigned long priv)
+ {
+ 	int ret = _FALSE;
+ 	_adapter *padapter = (_adapter *)priv;
+diff --git a/include/osdep_service_linux.h b/include/osdep_service_linux.h
+index 769d6e4..0ce76a7 100644
+--- a/include/osdep_service_linux.h
++++ b/include/osdep_service_linux.h
+@@ -363,7 +363,7 @@ static inline void timer_hdl(unsigned long cntx)
+ 	ptimer->function(ptimer->arg);
+ }
+ 
+-__inline static void _init_timer(_timer *ptimer, _nic_hdl nic_hdl, void *pfunc, void *cntx)
++__inline static void _init_timer(_timer *ptimer, _nic_hdl nic_hdl, void (*pfunc)(void *), void *cntx)
+ {
+ 	ptimer->function = pfunc;
+ 	ptimer->arg = cntx;
+@@ -388,7 +388,7 @@ __inline static void _cancel_timer(_timer *ptimer, u8 *bcancelled)
+ 	*bcancelled = del_timer_sync(&ptimer->timer) == 1 ? 1 : 0;
+ }
+ 
+-static inline void _init_workitem(_workitem *pwork, void *pfunc, void *cntx)
++static inline void _init_workitem(_workitem *pwork, work_func_t pfunc, void *cntx)
+ {
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 20))
+ 	INIT_WORK(pwork, pfunc);
+diff --git a/include/rtl8188e_xmit.h b/include/rtl8188e_xmit.h
+index f625576..2dc3f6d 100644
+--- a/include/rtl8188e_xmit.h
++++ b/include/rtl8188e_xmit.h
+@@ -263,7 +263,7 @@ void rtl8188e_cal_txdesc_chksum(struct tx_desc	*ptxdesc);
+ 	s32 rtl8188eu_mgnt_xmit(PADAPTER padapter, struct xmit_frame *pmgntframe);
+ 	s32	rtl8188eu_hal_xmitframe_enqueue(_adapter *padapter, struct xmit_frame *pxmitframe);
+ 	s32 rtl8188eu_xmit_buf_handler(PADAPTER padapter);
+-	void rtl8188eu_xmit_tasklet(void *priv);
++	void rtl8188eu_xmit_tasklet(unsigned long priv);
+ 	s32 rtl8188eu_xmitframe_complete(_adapter *padapter, struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf);
+ #endif
+ 
+diff --git a/include/usb_ops_linux.h b/include/usb_ops_linux.h
+index bf59ca0..dd4665e 100644
+--- a/include/usb_ops_linux.h
++++ b/include/usb_ops_linux.h
+@@ -89,7 +89,7 @@ int usb_write16(struct intf_hdl *pintfhdl, u32 addr, u16 val);
+ int usb_write32(struct intf_hdl *pintfhdl, u32 addr, u32 val);
+ int usb_writeN(struct intf_hdl *pintfhdl, u32 addr, u32 length, u8 *pdata);
+ u32 usb_read_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *rmem);
+-void usb_recv_tasklet(void *priv);
++void usb_recv_tasklet(unsigned long priv);
+ 
+ #ifdef CONFIG_USB_INTERRUPT_IN_PIPE
+ void usb_read_interrupt_complete(struct urb *purb, struct pt_regs *regs);
+diff --git a/include/xmit_osdep.h b/include/xmit_osdep.h
+index 70070a8..0312bb9 100644
+--- a/include/xmit_osdep.h
++++ b/include/xmit_osdep.h
+@@ -53,7 +53,7 @@ extern NDIS_STATUS rtw_xmit_entry(
+ 
+ #ifdef PLATFORM_FREEBSD
+ #define NR_XMITFRAME	256
+-extern int rtw_xmit_entry(_pkt *pkt, _nic_hdl pnetdev);
++extern netdev_tx_t rtw_xmit_entry(_pkt *pkt, _nic_hdl pnetdev);
+ extern void rtw_xmit_entry_wrap(struct ifnet *pifp);
+ #endif /* PLATFORM_FREEBSD */
+ 
+@@ -68,7 +68,7 @@ struct xmit_frame;
+ struct xmit_buf;
+ 
+ extern int _rtw_xmit_entry(_pkt *pkt, _nic_hdl pnetdev);
+-extern int rtw_xmit_entry(_pkt *pkt, _nic_hdl pnetdev);
++extern netdev_tx_t rtw_xmit_entry(_pkt *pkt, _nic_hdl pnetdev);
+ 
+ #endif /* PLATFORM_LINUX */
+ 
+diff --git a/os_dep/linux/ioctl_cfg80211.c b/os_dep/linux/ioctl_cfg80211.c
+index 69abf47..8bb65fc 100644
+--- a/os_dep/linux/ioctl_cfg80211.c
++++ b/os_dep/linux/ioctl_cfg80211.c
+@@ -4281,7 +4281,7 @@ static int rtw_cfg80211_monitor_if_close(struct net_device *ndev)
+ 	return ret;
+ }
+ 
+-static int rtw_cfg80211_monitor_if_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
++static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
+ {
+ 	int ret = 0;
+ 	int rtap_len;
+diff --git a/os_dep/linux/os_intfs.c b/os_dep/linux/os_intfs.c
+index abc2eb2..d4e1463 100644
+--- a/os_dep/linux/os_intfs.c
++++ b/os_dep/linux/os_intfs.c
+@@ -24,6 +24,7 @@
+ #endif
+ 
+ MODULE_LICENSE("GPL");
++MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+ MODULE_DESCRIPTION("Realtek Wireless Lan Driver");
+ MODULE_AUTHOR("Realtek Semiconductor Corp.");
+ MODULE_VERSION(DRIVERVERSION);
+diff --git a/os_dep/linux/rtw_proc.c b/os_dep/linux/rtw_proc.c
+index 8b1a424..f7a46cf 100644
+--- a/os_dep/linux/rtw_proc.c
++++ b/os_dep/linux/rtw_proc.c
+@@ -2060,6 +2060,16 @@ static int proc_get_tx_power_ext_info(struct seq_file *m, void *v)
+ 	return 0;
+ }
+ 
++static void reload_default_tx_power(void *adapter)
++{
++	phy_reload_default_tx_power_ext_info(adapter);
++}
++
++static void reload_tx_power(void *adapter)
++{
++	phy_reload_tx_power_ext_info(adapter);
++}
++
+ static ssize_t proc_set_tx_power_ext_info(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data)
+ {
+ 	struct net_device *dev = data;
+@@ -2089,9 +2099,9 @@ static ssize_t proc_set_tx_power_ext_info(struct file *file, const char __user *
+ 			goto clear_ps_deny;
+ 
+ 		if (strcmp("default", cmd) == 0)
+-			rtw_run_in_thread_cmd(adapter, ((void *)(phy_reload_default_tx_power_ext_info)), adapter);
++			rtw_run_in_thread_cmd(adapter, reload_default_tx_power, adapter);
+ 		else
+-			rtw_run_in_thread_cmd(adapter, ((void *)(phy_reload_tx_power_ext_info)), adapter);
++			rtw_run_in_thread_cmd(adapter, reload_tx_power, adapter);
+ 
+ clear_ps_deny:
+ 		rtw_ps_deny_cancel(adapter, PS_DENY_IOCTL);
+diff --git a/os_dep/linux/usb_ops_linux.c b/os_dep/linux/usb_ops_linux.c
+index 20af2be..2061eb9 100644
+--- a/os_dep/linux/usb_ops_linux.c
++++ b/os_dep/linux/usb_ops_linux.c
+@@ -726,7 +726,7 @@ void usb_init_recvbuf(_adapter *padapter, struct recv_buf *precvbuf)
+ int recvbuf2recvframe(PADAPTER padapter, void *ptr);
+ 
+ #ifdef CONFIG_USE_USB_BUFFER_ALLOC_RX
+-void usb_recv_tasklet(void *priv)
++void usb_recv_tasklet(unsigned long priv)
+ {
+ 	struct recv_buf *precvbuf = NULL;
+ 	_adapter	*padapter = (_adapter *)priv;
+@@ -864,7 +864,7 @@ u32 usb_read_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *rmem)
+ }
+ #else	/* CONFIG_USE_USB_BUFFER_ALLOC_RX */
+ 
+-void usb_recv_tasklet(void *priv)
++void usb_recv_tasklet(unsigned long priv)
+ {
+ 	_pkt			*pskb;
+ 	_adapter		*padapter = (_adapter *)priv;
+diff --git a/os_dep/linux/xmit_linux.c b/os_dep/linux/xmit_linux.c
+index 6ddb0fe..716b55c 100644
+--- a/os_dep/linux/xmit_linux.c
++++ b/os_dep/linux/xmit_linux.c
+@@ -513,7 +513,7 @@ exit:
+ 	return 0;
+ }
+ 
+-int rtw_xmit_entry(_pkt *pkt, _nic_hdl pnetdev)
++netdev_tx_t rtw_xmit_entry(_pkt *pkt, _nic_hdl pnetdev)
+ {
+ 	_adapter *padapter = (_adapter *)rtw_netdev_priv(pnetdev);
+ 	struct	mlme_priv	*pmlmepriv = &(padapter->mlmepriv);
+--- a/core/rtw_sta_mgt.c
++++ b/core/rtw_sta_mgt.c
+@@ -241,8 +241,8 @@
+ 	if (!pstapriv->pallocated_stainfo_buf)
+ 		goto exit;
+ 
+-	pstapriv->pstainfo_buf = pstapriv->pallocated_stainfo_buf + 4 -
+-			 ((SIZE_PTR)(pstapriv->pallocated_stainfo_buf) & 3);
++	/* struct sta_info holds timers: with only 4 byte alignment the kernel stops in del_timer_sync() */
++	pstapriv->pstainfo_buf = (u8 *)N_BYTE_ALIGMENT((SIZE_PTR)(pstapriv->pallocated_stainfo_buf), 8);
+ 
+ 	_rtw_init_queue(&pstapriv->free_sta_queue);
+ 
