@@ -1,0 +1,5 @@
+# the scripts run on Linux and Android, a Windows checkout must not add CR
+*.sh    text eol=lf
+*.patch text eol=lf
+*.js    text eol=lf
+*.ko    binary
