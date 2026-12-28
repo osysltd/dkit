@@ -1,0 +1,528 @@
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/MifareDESFireCard.c
+@@ -0,0 +1,493 @@
++/*
++ * MifareDESFireCard.c - frames of ISO 14443 for a DESFire card and the start of its commands
++ */
++#ifdef CONFIG_MF_DESFIRE_SUPPORT
++
++#include "MifareDESFireCard.h"
++#include "../ISO14443-3A.h"
++#include "Card.h"
++#include <stddef.h>
++
++/* ---- commands ---- */
++
++#define FLAG_MASTER         0x10    /* only after a login with the master key */
++#define FLAG_OWN            0x20    /* the command looks at its bytes itself */
++#define FLAG_NO_CHECK       0x40    /* login and select do not belong to a session */
++#define FLAG_LOGIN          0x80    /* only after a login */
++
++typedef struct {
++    uint8_t Code;
++    uint8_t Generation;             /* the first one that has the command */
++    uint8_t Mode;                   /* MODE_... and FLAG_... */
++    uint8_t (*Run)(uint8_t Count);
++} CommandType;
++
++static const CommandType PROGMEM Commands[] = {
++    { 0x0A, 0, FLAG_NO_CHECK, LoginStart },
++    { 0x1A, 1, FLAG_NO_CHECK, LoginStart },
++    { 0xAA, 1, FLAG_NO_CHECK, LoginStart },
++    { 0x71, 2, FLAG_NO_CHECK, LoginStart },
++    { 0x77, 2, FLAG_NO_CHECK, LoginStart },
++    { 0x5A, 0, FLAG_NO_CHECK, CmdSelect },
++    { 0x45, 0, MODE_COMMAND, CmdGetKeySettings },
++    { 0x51, 1, MODE_COMMAND, CmdGetUid },
++    { 0x54, 0, MODE_FULL | FLAG_MASTER, CmdChangeKeySettings },
++    { 0x5C, 1, MODE_FULL | FLAG_MASTER, CmdSetConfiguration },
++    { 0x60, 0, MODE_COMMAND, CmdGetVersion },
++    { 0x64, 0, MODE_COMMAND, CmdGetKeyVersion },
++    { 0x6A, 0, MODE_COMMAND, CmdGetApplicationIds },
++    { 0x6D, 1, MODE_COMMAND, CmdGetDfNames },
++    { 0x6E, 1, MODE_COMMAND, CmdGetFreeMemory },
++    { 0xC4, 0, MODE_FULL | FLAG_LOGIN, CmdChangeKey },
++    { 0xCA, 0, MODE_COMMAND, CmdCreateApplication },
++    { 0xDA, 0, MODE_COMMAND, CmdDeleteApplication },
++    { 0xFC, 0, MODE_COMMAND, CmdFormat },
++
++    { 0x61, 1, MODE_COMMAND, CmdGetIsoFileIds },
++    { 0x6F, 0, MODE_COMMAND, CmdGetFileIds },
++    { 0xF5, 0, MODE_COMMAND, CmdGetFileSettings },
++    { 0x5F, 0, FLAG_OWN, CmdChangeFileSettings },
++    { 0xCD, 0, MODE_COMMAND, CmdCreateFile },
++    { 0xCB, 0, MODE_COMMAND, CmdCreateFile },
++    { 0xCC, 0, MODE_COMMAND, CmdCreateFile },
++    { 0xC1, 0, MODE_COMMAND, CmdCreateFile },
++    { 0xC0, 0, MODE_COMMAND, CmdCreateFile },
++    { 0xDF, 0, MODE_COMMAND, CmdDeleteFile },
++    { 0xBD, 0, FLAG_OWN, CmdRead },
++    { 0xBB, 0, FLAG_OWN, CmdRead },
++    { 0x3D, 0, FLAG_OWN, CmdWrite },
++    { 0x3B, 0, FLAG_OWN, CmdWrite },
++    { 0xAD, 2, FLAG_OWN, CmdRead },
++    { 0xAB, 2, FLAG_OWN, CmdRead },
++    { 0x8D, 2, FLAG_OWN, CmdWrite },
++    { 0x8B, 2, FLAG_OWN, CmdWrite },
++    { 0x6C, 0, FLAG_OWN, CmdValue },
++    { 0x0C, 0, FLAG_OWN, CmdValue },
++    { 0x1C, 0, FLAG_OWN, CmdValue },
++    { 0xDC, 0, FLAG_OWN, CmdValue },
++    { 0xEB, 0, FLAG_OWN, CmdClearRecords },
++    { 0xC7, 0, MODE_COMMAND, CmdTransaction },
++    { 0xA7, 0, MODE_COMMAND, CmdTransaction },
++};
++
++static bool Writing;                /* more frames of a write command will come */
++
++static void StopAll(void) {
++    LoginStop();
++    AnswerStop();
++    Writing = false;
++}
++
++/* How many bytes behind the first one are not encrypted, and how many follow */
++static uint8_t FullLength(uint8_t *Header) {
++    *Header = Command[0] == 0x54 ? 0 : 1;
++    switch (Command[0]) {
++        case 0xC4: return ChangeKeyLength();
++        case 0x5C: return Command[1] == 0 ? 1 : (Command[1] == 1 ? sizeof(Card.DefaultKey) : 0);
++        default: return 1;
++    }
++}
++
++/* Command[0] and Count bytes behind it. Returns the status, ST_OK with AnswerActive() set */
++static uint8_t Start(uint16_t Count) {
++    CommandType Entry;
++    uint8_t i, Status, Header;
++    uint16_t Length;
++    StopAll();
++    for (i = 0; i < ARRAY_COUNT(Commands); i++) {
++        memcpy_P(&Entry, &Commands[i], sizeof(Entry));
++        if (Entry.Code == Command[0]) {
++            break;
++        }
++    }
++    if (i == ARRAY_COUNT(Commands) || Entry.Generation > Card.Generation) {
++        return ST_ILLEGAL_COMMAND;
++    }
++    if (Count > 255) {
++        return ST_LENGTH;
++    }
++    CommandCode = Command[0];
++    if (((Entry.Mode & FLAG_MASTER) && Session.KeyNo != 0) || ((Entry.Mode & FLAG_LOGIN) && Session.Kind == SESSION_NONE)) {
++        return ST_AUTHENTICATION;
++    }
++    if (Entry.Mode & (FLAG_OWN | FLAG_NO_CHECK)) {
++        return Entry.Run(Count);
++    }
++    if ((Entry.Mode & 0x0F) == MODE_FULL) {
++        Length = FullLength(&Header);
++        if (Count < Header) {
++            return ST_LENGTH;
++        }
++        ReceiveBegin(MODE_FULL, Header, Length ? Length : LENGTH_UNKNOWN, false);
++    } else {
++        Header = 0;
++        ReceiveBegin(MODE_COMMAND, 0, LENGTH_UNKNOWN, false);
++    }
++    Status = ReceiveAdd(&Command[1 + Header], Count - Header);
++    if (Status != ST_OK) {
++        return Status == ST_MORE ? ST_LENGTH : Status;
++    }
++    return Entry.Run(Header + ReceivedLength());
++}
++
++/* Command[0] is AF */
++static uint8_t Continue(uint16_t Count) {
++    uint8_t Status;
++    if (LoginActive()) {
++        return LoginFinish(&Command[1], Count);
++    }
++    if (Writing) {
++        Status = Count > 255 ? ST_LENGTH : ReceiveAdd(&Command[1], Count);
++        return Status == ST_OK ? WriteFinish() : Status;
++    }
++    if (AnswerActive() && Count == 0) {
++        return ST_OK;
++    }
++    return ST_ILLEGAL_COMMAND;
++}
++
++/* Runs the command and writes the data of the answer to Out. Returns the status */
++static uint8_t Execute(uint16_t Count, uint8_t *Out, uint8_t *Length) {
++    bool Login = false, Further = Command[0] == ST_MORE;
++    uint8_t Status;
++    *Length = 0;
++    if (Further) {
++        Login = LoginActive();
++        Status = Continue(Count);
++    } else {
++        Status = Start(Count);
++    }
++    if (Login && Status == ST_OK) {
++        *Length = Reply[REPLY_SIZE - 1];
++        memcpy(Out, Reply, *Length);
++        return ST_OK;
++    }
++    if (Status == ST_OK) {
++        Writing = false;
++        return AnswerFrame(Out, Length);
++    }
++    if (Status == ST_MORE) {
++        if (LoginActive()) {
++            *Length = (App.Keys & KEY_TYPE_MASK) == KEY_TYPE_DES ? 8 : 16;
++            memcpy(Out, Reply, *Length);
++        } else {
++            Writing = true;
++        }
++        return ST_MORE;
++    }
++    /* an error ends the login */
++    StopAll();
++    SessionClear();
++    return Status;
++}
++
++/* ---- blocks of ISO 14443-4 ---- */
++
++#define PCB_CHAIN           0x10
++#define PCB_CID             0x08
++#define PCB_NAD             0x04
++#define FRAME_SIZE          64
++
++typedef enum {
++    STATE_HALT,
++    STATE_IDLE,
++    STATE_READY1,
++    STATE_READY2,
++    STATE_ACTIVE,
++    STATE_PROTOCOL
++} StateType;
++
++static StateType State;
++static bool FromHalt;
++static uint8_t ShownUid[7];         /* the number for this activation */
++static uint8_t Cid, BlockNo;
++static uint16_t Chained;            /* bytes in Command from blocks before */
++static uint8_t Last[FRAME_SIZE], LastSize;
++
++static uint8_t Apdu(uint16_t Count, uint8_t *Out) {
++    uint8_t Length = 0, Status;
++    if (Count >= 5 && Command[0] == 0x90) {
++        /* a DESFire command in the form of ISO 7816-4 */
++        uint8_t Lc = Count > 5 ? Command[4] : 0;
++        if (Command[2] || Command[3] || (Count > 5 && Count != 5 + Lc && Count != 6 + Lc)) {
++            StopAll();
++            SessionClear();
++            Status = ST_LENGTH;
++        } else {
++            Command[0] = Command[1];
++            memmove(&Command[1], &Command[5], Lc);
++            Status = Execute(Lc, Out, &Length);
++        }
++        Out[Length++] = 0x91;
++        Out[Length++] = Status;
++        return Length;
++    }
++    if (Command[0] == 0x00 && Count >= 4 && Card.Generation >= 1) {
++        StopAll();
++        return Iso7816Command(Out, Count);
++    }
++    Status = Execute(Count - 1, &Out[1], &Length);
++    Out[0] = Status;
++    return Length + 1;
++}
++
++static uint8_t Finish(uint8_t *Buffer, uint8_t Count) {
++    ISO14443AAppendCRCA(Buffer, Count);
++    Count += ISO14443A_CRCA_SIZE;
++    memcpy(Last, Buffer, MIN(Count, sizeof(Last)));
++    LastSize = Count;
++    return Count;
++}
++
++/* Returns the bytes of the answer, 0 for none */
++static uint8_t ProcessBlock(uint8_t *Buffer, uint16_t Count) {
++    uint8_t Pcb = Buffer[0], Header = 1;
++    if (Pcb & PCB_CID) {
++        if (Count < 2 || (Buffer[1] & 0x0F) != Cid) {
++            return 0;
++        }
++        Header = 2;
++    }
++    if ((Pcb & 0xE2) == 0x02) {
++        /* a block with data */
++        if (Pcb & PCB_NAD) {
++            return 0;
++        }
++        BlockNo = Pcb & 1;
++        Count -= Header;
++        if (Chained + Count > COMMAND_SIZE) {
++            Chained = 0;
++            return 0;
++        }
++        memcpy(&Command[Chained], &Buffer[Header], Count);
++        Chained += Count;
++        if (Pcb & PCB_CHAIN) {
++            Buffer[0] = 0xA2 | (Pcb & PCB_CID) | BlockNo;
++            return Finish(Buffer, Header);
++        }
++        Count = Chained;
++        Chained = 0;
++        if (Count == 0) {
++            return Finish(Buffer, Header);
++        }
++        return Finish(Buffer, Header + Apdu(Count, &Buffer[Header]));
++    }
++    if ((Pcb & 0xE6) == 0xA2 && Count == Header) {
++        /* the reader missed an answer, or wants to know if the card is still there */
++        if ((Pcb & 1) == BlockNo && LastSize) {
++            memcpy(Buffer, Last, LastSize);
++            return LastSize;
++        }
++        if (Pcb & 0x10) {
++            Buffer[0] = 0xA2 | (Pcb & PCB_CID) | BlockNo;
++            ISO14443AAppendCRCA(Buffer, Header);
++            return Header + ISO14443A_CRCA_SIZE;
++        }
++        return 0;
++    }
++    if ((Pcb & 0xF7) == 0xC2 && Count == Header) {
++        State = STATE_HALT;
++        ISO14443AAppendCRCA(Buffer, Header);
++        return Header + ISO14443A_CRCA_SIZE;
++    }
++    return 0;
++}
++
++/* ---- activation, ISO 14443-3 ---- */
++
++/* The answers before RATS have to be there within 0.1 ms, so all slower things wait until then */
++static void Activate(void) {
++    StoreReload();
++    StopAll();
++    SessionClear();
++    AppSelect(0);
++    IsoFile = 0xFF;
++    Chained = 0;
++    LastSize = 0;
++    Cid = 0;
++    BlockNo = 1;
++}
++
++static void ChooseUid(void) {
++    if (Card.Config & CONFIG_RANDOM_UID) {
++        RandomGetBuffer(&ShownUid[1], 3);
++        ShownUid[0] = ISO14443A_UID0_RANDOM;
++    } else {
++        memcpy(ShownUid, &Card.Version[UID_OFFSET], sizeof(ShownUid));
++    }
++}
++
++uint16_t MifareDesfireAppProcess(uint8_t *Buffer, uint16_t BitCount) {
++    uint16_t Count = BitCount / BITS_PER_BYTE;
++    uint8_t Level[4], Size;
++    bool Random = Card.Config & CONFIG_RANDOM_UID;
++
++    /* REQA and WUPA are the only frames with seven bits */
++    if (BitCount == 7 && (Buffer[0] == ISO14443A_CMD_WUPA || (Buffer[0] == ISO14443A_CMD_REQA && State != STATE_HALT))) {
++        FromHalt = State == STATE_HALT;
++        ChooseUid();
++        State = STATE_READY1;
++        /* the lower byte comes first, its upper two bits are the size of the UID */
++        Buffer[0] = Random ? Card.Atqa[1] & 0x3F : Card.Atqa[1];
++        Buffer[1] = Card.Atqa[0];
++        return ISO14443A_ATQA_FRAME_SIZE;
++    }
++
++    switch (State) {
++        case STATE_READY1:
++        case STATE_READY2: {
++            bool First = State == STATE_READY1;
++            if (Buffer[0] != (First ? ISO14443A_CMD_SELECT_CL1 : ISO14443A_CMD_SELECT_CL2)) {
++                break;
++            }
++            if (Random) {
++                memcpy(Level, ShownUid, 4);
++            } else if (First) {
++                Level[0] = ISO14443A_UID0_CT;
++                memcpy(&Level[1], &ShownUid[0], 3);
++            } else {
++                memcpy(Level, &ShownUid[3], 4);
++            }
++            if (ISO14443ASelect(Buffer, &BitCount, Level, First && !Random ? 0x24 : 0x20)) {
++                State = First && !Random ? STATE_READY2 : STATE_ACTIVE;
++            }
++            return BitCount;
++        }
++        case STATE_ACTIVE:
++        case STATE_PROTOCOL:
++            if (Count < 1 + ISO14443A_CRCA_SIZE || BitCount % BITS_PER_BYTE || !ISO14443ACheckCRCA(Buffer, Count - ISO14443A_CRCA_SIZE)) {
++                /* a card with an active protocol stays silent and waits for the next try */
++                return ISO14443A_APP_NO_RESPONSE;
++            }
++            Count -= ISO14443A_CRCA_SIZE;
++            if (State == STATE_PROTOCOL) {
++                if (Count == 3 && (Buffer[0] & 0xF0) == 0xD0) {
++                    /* PPS: the reader may only ask for the speed that there is */
++                    if ((Buffer[1] & 0x10) && Buffer[2]) {
++                        return ISO14443A_APP_NO_RESPONSE;
++                    }
++                    ISO14443AAppendCRCA(Buffer, 1);
++                    return 3 * BITS_PER_BYTE;
++                }
++                Size = ProcessBlock(Buffer, Count);
++                return Size ? Size * BITS_PER_BYTE : ISO14443A_APP_NO_RESPONSE;
++            }
++            if (Buffer[0] == 0xE0 && Count == 2) {
++                uint8_t Number = Buffer[1] & 0x0F;
++                Activate();
++                Cid = Number;
++                Size = Card.Ats[0];
++                memcpy(Buffer, Card.Ats, Size);
++                ISO14443AAppendCRCA(Buffer, Size);
++                State = STATE_PROTOCOL;
++                return (Size + ISO14443A_CRCA_SIZE) * BITS_PER_BYTE;
++            }
++            if (Buffer[0] == ISO14443A_CMD_HLTA && Count == 2) {
++                State = STATE_HALT;
++                return ISO14443A_APP_NO_RESPONSE;
++            }
++            break;
++        default:
++            return ISO14443A_APP_NO_RESPONSE;
++    }
++    State = FromHalt ? STATE_HALT : STATE_IDLE;
++    return ISO14443A_APP_NO_RESPONSE;
++}
++
++/* ---- what the rest of the firmware calls ---- */
++
++static void Init(uint8_t Generation, uint8_t StorageSize, bool Format) {
++    StoreInit(Generation, StorageSize, Format);
++    MifareDesfireAppReset();
++}
++
++void MifareDesfireEV0AppInit(void) {
++    Init(0, 0x18, false);
++}
++
++void MifareDesfireEV0AppInitRunOnce(void) {
++    Init(0, 0x18, true);
++}
++
++void MifareDesfire2kEV1AppInit(void) {
++    Init(1, 0x16, false);
++}
++
++void MifareDesfire2kEV1AppInitRunOnce(void) {
++    Init(1, 0x16, true);
++}
++
++void MifareDesfire4kEV1AppInit(void) {
++    Init(1, 0x18, false);
++}
++
++void MifareDesfire4kEV1AppInitRunOnce(void) {
++    Init(1, 0x18, true);
++}
++
++void MifareDesfire4kEV2AppInit(void) {
++    Init(2, 0x18, false);
++}
++
++void MifareDesfire4kEV2AppInitRunOnce(void) {
++    Init(2, 0x18, true);
++}
++
++void MifareDesfireAppReset(void) {
++    State = STATE_IDLE;
++    FromHalt = false;
++    StoreReload();
++    StopAll();
++    SessionClear();
++}
++
++void MifareDesfireAppTick(void) { }
++
++void MifareDesfireAppTask(void) { }
++
++void MifareDesfireGetUid(ConfigurationUidType Id) {
++    StoreReload();
++    memcpy(Id, &Card.Version[UID_OFFSET], 7);
++}
++
++void MifareDesfireSetUid(ConfigurationUidType Id) {
++    memcpy(&Card.Version[UID_OFFSET], Id, 7);
++    StoreSaveCard();
++}
++
++static const struct {
++    char Name[12];
++    uint8_t Offset, Size;
++} PROGMEM Headers[] = {
++    { "ATS", offsetof(CardType, Ats), 0 },
++    { "ATQA", offsetof(CardType, Atqa), 2 },
++    { "ManuID", offsetof(CardType, Version) + 0, 1 },
++    { "HwType", offsetof(CardType, Version) + 1, 1 },
++    { "HwSubtype", offsetof(CardType, Version) + 2, 1 },
++    { "HwVers", offsetof(CardType, Version) + 3, 2 },
++    { "HwProtoType", offsetof(CardType, Version) + 6, 1 },
++    { "SwType", offsetof(CardType, Version) + 8, 1 },
++    { "SwSubtype", offsetof(CardType, Version) + 9, 1 },
++    { "SwVers", offsetof(CardType, Version) + 10, 2 },
++    { "SwProtoType", offsetof(CardType, Version) + 13, 1 },
++    { "BatchNo", offsetof(CardType, Version) + 21, 5 },
++    { "ProdDate", offsetof(CardType, Version) + 26, 2 },
++};
++
++bool MifareDesfireSetHeader(const char *Name, const uint8_t *Data, uint8_t Count) {
++    for (uint8_t i = 0; i < ARRAY_COUNT(Headers); i++) {
++        uint8_t Size = pgm_read_byte(&Headers[i].Size);
++        if (strcasecmp_P(Name, Headers[i].Name)) {
++            continue;
++        }
++        if (Size ? Count != Size : (Count < 1 || Count > sizeof(Card.Ats) || Data[0] != Count)) {
++            return false;
++        }
++        memcpy((uint8_t *) &Card + pgm_read_byte(&Headers[i].Offset), Data, Count);
++        StoreSaveCard();
++        return true;
++    }
++    return false;
++}
++
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/MifareDESFireCard.h
+@@ -0,0 +1,29 @@
++/*
++ * MifareDESFireCard.h - MIFARE DESFire, DESFire EV1 and DESFire EV2 for the Chameleon
++ */
++#ifndef MIFARE_DESFIRE_CARD_H_
++#define MIFARE_DESFIRE_CARD_H_
++
++#include "../Application.h"
++
++void MifareDesfireEV0AppInit(void);
++void MifareDesfireEV0AppInitRunOnce(void);
++void MifareDesfire2kEV1AppInit(void);
++void MifareDesfire2kEV1AppInitRunOnce(void);
++void MifareDesfire4kEV1AppInit(void);
++void MifareDesfire4kEV1AppInitRunOnce(void);
++void MifareDesfire4kEV2AppInit(void);
++void MifareDesfire4kEV2AppInitRunOnce(void);
++
++void MifareDesfireAppReset(void);
++void MifareDesfireAppTick(void);
++void MifareDesfireAppTask(void);
++uint16_t MifareDesfireAppProcess(uint8_t *Buffer, uint16_t BitCount);
++
++void MifareDesfireGetUid(ConfigurationUidType Uid);
++void MifareDesfireSetUid(ConfigurationUidType Uid);
++
++/* DF_SETHDR=name bytes */
++bool MifareDesfireSetHeader(const char *Name, const uint8_t *Data, uint8_t Count);
++
++#endif

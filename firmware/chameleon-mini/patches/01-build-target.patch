@@ -1,0 +1,64 @@
+--- a/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
++++ b/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
+@@ -61,6 +61,27 @@
+ desfire: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+ desfire: custom-build
+ 
++## : MIFARE Classic, Ultralight, NTAG215, reader, sniffer and DESFire in one firmware.
++## : The program needs more than 64 KB, so there are SLOTS card slots instead of eight.
++## : Without DESFIRE_CRYPTO1_SAVE_SPACE: it reads the wrong places of the Crypto1 tables.
++SLOTS ?= 6
++mifare-desfire: FLASH_DATA_SIZE:=$(shell printf '0x%X' $$(( $(SLOTS) * 0x2000 )))
++mifare-desfire: FLASH_DATA_ADDR:=$(shell printf '0x%X' $$(( 0x20000 - $(SLOTS) * 0x2000 )))
++mifare-desfire: SUPPORTED_TAGS_BUILD:=-DCONFIG_MF_DESFIRE_SUPPORT \
++				-DCONFIG_MF_CLASSIC_MINI_4B_SUPPORT \
++				-DCONFIG_MF_CLASSIC_1K_SUPPORT      \
++				-DCONFIG_MF_CLASSIC_1K_7B_SUPPORT   \
++				-DCONFIG_MF_CLASSIC_4K_SUPPORT      \
++				-DCONFIG_MF_CLASSIC_4K_7B_SUPPORT   \
++				-DCONFIG_MF_ULTRALIGHT_SUPPORT      \
++				-DCONFIG_NTAG215_SUPPORT            \
++				-DCONFIG_ISO14443A_SNIFF_SUPPORT    \
++				-DCONFIG_ISO14443A_READER_SUPPORT
++mifare-desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1 -finline-small-functions
++mifare-desfire: TARGET_CUSTOM_BUILD_NAME:=MifareDESFire
++mifare-desfire: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
++mifare-desfire: custom-build
++
+ desfire-dev: FLASH_DATA_SIZE_CONST:=08000 # Four settings (save some space): 4 * 0x2000
+ desfire-dev: FLASH_DATA_SIZE:=0x$(FLASH_DATA_SIZE_CONST)
+ desfire-dev: FLASH_DATA_SIZE_UPPER_CONST:=20000
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -93,7 +93,7 @@
+ #SETTINGS  += -DENABLE_CRYPTO_AES_TESTS
+ 
+ ## Enable software support for AES-192 and AES-256 encryption modes:
+-SETTINGS += -DENABLE_DESFIRE_AES_EXTENDED
++#SETTINGS += -DENABLE_DESFIRE_AES_EXTENDED
+ 
+ ## Enable DESFire Gallagher app emulation (takes up extra buffer space)
+ ## WARNING: Enabling this flag results in a compilation error (too large a binary section)
+--- a/Firmware/Chameleon-Mini/Settings.h
++++ b/Firmware/Chameleon-Mini/Settings.h
+@@ -23,7 +23,7 @@
+ /* NOTE: Free up extra space needed by DESFire configurations: */
+ #ifdef ENABLE_DESFIRE_GALLAGHER
+     #define SETTINGS_COUNT    MAX(1, (MEMORY_SIZE / MEMORY_SIZE_PER_SETTING) - 6)
+-#elif defined(CONFIG_MF_DESFIRE_SUPPORT)
++#elif defined(ENABLE_DESFIRE_AES_EXTENDED)
+     #define SETTINGS_COUNT    MAX(1, (MEMORY_SIZE / MEMORY_SIZE_PER_SETTING) - 4)
+ #else
+     #define SETTINGS_COUNT		(MEMORY_SIZE / MEMORY_SIZE_PER_SETTING)
+--- a/Firmware/Chameleon-Mini/Terminal/Terminal.h
++++ b/Firmware/Chameleon-Mini/Terminal/Terminal.h
+@@ -16,7 +16,8 @@
+ #define TERMINAL_VBUS_PORT      PORTD
+ #define TERMINAL_VBUS_MASK      PIN5_bm
+ 
+-#ifdef MEMORY_LIMITED_TESTING
++/* The list of card types does not fit into 256 bytes if MIFARE Classic is included, too */
++#if defined(MEMORY_LIMITED_TESTING) && !defined(CONFIG_MF_CLASSIC_1K_SUPPORT)
+ #define TERMINAL_BUFFER_SIZE    256 // 384
+ #else
+ #define TERMINAL_BUFFER_SIZE	512

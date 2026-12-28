@@ -1,0 +1,389 @@
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/Apps.c
+@@ -0,0 +1,386 @@
++/*
++ * Apps.c - commands for the card, its applications and its keys
++ *
++ * The data of the command are in Command[1] and following, in plain and already checked.
++ */
++#ifdef CONFIG_MF_DESFIRE_SUPPORT
++
++#include "Card.h"
++
++/* bits of the settings of the card and of an application */
++#define MAY_CHANGE_MASTER   0x01
++#define MAY_LIST            0x02
++#define MAY_CREATE          0x04
++#define MAY_CHANGE_SETTINGS 0x08
++
++static bool IsMaster(void) {
++    return Session.KeyNo == 0;
++}
++
++static uint8_t Need(uint8_t Setting) {
++    return IsMaster() || (App.Settings & Setting) ? ST_OK : ST_AUTHENTICATION;
++}
++
++uint8_t CmdSelect(uint8_t Count) {
++    /* EV2 can select two applications at once, that is missing */
++    if (Count != 3) {
++        return Count == 6 ? ST_PARAMETER : ST_LENGTH;
++    }
++    uint8_t No = AppFind(&Command[1]);
++    SessionClear();
++    IsoFile = 0xFF;
++    if (No == NO_APP) {
++        AppSelect(0);
++        return ST_NO_APPLICATION;
++    }
++    AppSelect(No);
++    AnswerBegin(MODE_PLAIN, 0);
++    return ST_OK;
++}
++
++uint8_t CmdCreateApplication(uint8_t Count) {
++    AppType New = { 0 };
++    const uint8_t *Data = &Command[1];
++    uint8_t Header = 5, No, Status;
++    if (Count < 5) {
++        return ST_LENGTH;
++    }
++    if (AppNo != 0) {
++        return ST_PERMISSION;
++    }
++    if ((Status = Need(MAY_CREATE)) != ST_OK) {
++        return Status;
++    }
++    if ((Data[4] & 0x10) && Card.Generation >= 2) {
++        /* more settings of EV2: only an application without them */
++        if (Data[5] & 0x0F) {
++            return ST_PARAMETER;
++        }
++        Header++;
++    }
++    if (Count > Header + 2 + sizeof(New.Name) || Count == Header + 1) {
++        return ST_LENGTH;
++    }
++    New.Used = 1;
++    memcpy(New.Aid, Data, 3);
++    New.Settings = Data[3];
++    New.Keys = Data[4] & ~0x10;
++    if ((New.Keys & 0x0F) > KEY_COUNT || (New.Keys & KEY_TYPE_MASK) == KEY_TYPE_MASK || (New.Keys & 0x0F) == 0) {
++        return ST_PARAMETER;
++    }
++    New.NameLen = 0xFF;
++    if (Count > Header) {
++        memcpy(New.IsoId, &Data[Header], 2);
++        New.NameLen = Count - Header - 2;
++        memcpy(New.Name, &Data[Header + 2], New.NameLen);
++    }
++    if (AppFind(New.Aid) != NO_APP) {
++        return ST_DUPLICATE;
++    }
++    for (No = 1; No < APP_COUNT; No++) {
++        AppType Entry;
++        AppRead(No, &Entry);
++        if (!Entry.Used) {
++            break;
++        }
++    }
++    if (No == APP_COUNT) {
++        return ST_COUNT;
++    }
++    New.KeyBlock = BlocksTake(KeyBlocks(New.Keys), true);
++    if (!New.KeyBlock) {
++        return ST_NO_MEMORY;
++    }
++    AppWrite(No, &New);
++    /* the keys are written as those of the selected application */
++    AppType Before = App;
++    App = New;
++    for (uint8_t i = 0; i < (New.Keys & 0x0F); i++) {
++        KeyWrite(i, Card.DefaultKey, Card.DefaultKey[24]);
++    }
++    App = Before;
++    AnswerBegin(MODE_COMMAND, 0);
++    return ST_OK;
++}
++
++uint8_t CmdDeleteApplication(uint8_t Count) {
++    if (Count != 3) {
++        return ST_LENGTH;
++    }
++    uint8_t No = AppFind(&Command[1]);
++    if (No == NO_APP || No == 0) {
++        return No == 0 ? ST_PERMISSION : ST_NO_APPLICATION;
++    }
++    if (AppNo == 0) {
++        if (!IsMaster()) {
++            return ST_AUTHENTICATION;
++        }
++        AppSelect(No);
++        AppDelete(No);
++        AppSelect(0);
++        AnswerBegin(MODE_COMMAND, 0);
++        return ST_OK;
++    }
++    /* an application can delete itself if the card allows it */
++    AppType Picc;
++    AppRead(0, &Picc);
++    if (AppNo != No || !(Picc.Settings & MAY_CREATE)) {
++        return ST_PERMISSION;
++    }
++    if (!IsMaster()) {
++        return ST_AUTHENTICATION;
++    }
++    AppDelete(No);
++    AnswerBegin(MODE_COMMAND, 0);
++    AppSelect(0);
++    return ST_OK;
++}
++
++uint8_t CmdGetApplicationIds(uint8_t Count) {
++    AppType Entry;
++    uint8_t Length = 0, Status;
++    if (Count != 0) {
++        return ST_LENGTH;
++    }
++    if (AppNo != 0) {
++        return ST_PERMISSION;
++    }
++    if ((Status = Need(MAY_LIST)) != ST_OK) {
++        return Status;
++    }
++    for (uint8_t i = 1; i < APP_COUNT; i++) {
++        AppRead(i, &Entry);
++        if (Entry.Used) {
++            memcpy(&Reply[Length], Entry.Aid, 3);
++            Length += 3;
++        }
++    }
++    AnswerBegin(MODE_COMMAND, Length);
++    return ST_OK;
++}
++
++static uint8_t NameNo;
++
++/* Puts the next application with an ISO 7816 identifier into Reply, its length to the end */
++bool NextDfName(void) {
++    AppType Entry;
++    while (++NameNo < APP_COUNT) {
++        AppRead(NameNo, &Entry);
++        if (Entry.Used && Entry.NameLen != 0xFF) {
++            memcpy(&Reply[0], Entry.Aid, 3);
++            memcpy(&Reply[3], Entry.IsoId, 2);
++            memcpy(&Reply[5], Entry.Name, Entry.NameLen);
++            Reply[REPLY_SIZE - 1] = 5 + Entry.NameLen;
++            return true;
++        }
++    }
++    return false;
++}
++
++uint8_t CmdGetDfNames(uint8_t Count) {
++    uint8_t Status;
++    if (Count != 0) {
++        return ST_LENGTH;
++    }
++    if (AppNo != 0) {
++        return ST_PERMISSION;
++    }
++    if ((Status = Need(MAY_LIST)) != ST_OK) {
++        return Status;
++    }
++    NameNo = 0;
++    AnswerBegin(MODE_COMMAND, NextDfName() ? Reply[REPLY_SIZE - 1] : 0);
++    return ST_OK;
++}
++
++uint8_t CmdFormat(uint8_t Count) {
++    if (Count != 0) {
++        return ST_LENGTH;
++    }
++    if (AppNo != 0 || (Card.Config & CONFIG_NO_FORMAT)) {
++        return ST_PERMISSION;
++    }
++    if (!IsMaster()) {
++        return ST_AUTHENTICATION;
++    }
++    StoreFormat();
++    AnswerBegin(MODE_COMMAND, 0);
++    return ST_OK;
++}
++
++uint8_t CmdGetVersion(uint8_t Count) {
++    if (Count != 0) {
++        return ST_LENGTH;
++    }
++    memcpy(Reply, Card.Version, sizeof(Card.Version));
++    if (Card.Config & CONFIG_RANDOM_UID) {
++        memset(&Reply[UID_OFFSET], 0, 7);
++    }
++    AnswerBegin(MODE_COMMAND, sizeof(Card.Version));
++    return ST_OK;
++}
++
++uint8_t CmdGetFreeMemory(uint8_t Count) {
++    uint16_t Free = (uint16_t)(Card.Capacity - Card.Charged) * BLOCK_SIZE;
++    if (Count != 0) {
++        return ST_LENGTH;
++    }
++    Reply[0] = Free & 0xFF;
++    Reply[1] = Free >> 8;
++    Reply[2] = 0;
++    AnswerBegin(MODE_COMMAND, 3);
++    return ST_OK;
++}
++
++uint8_t CmdGetUid(uint8_t Count) {
++    if (Count != 0) {
++        return ST_LENGTH;
++    }
++    if (Session.Kind == SESSION_NONE) {
++        return ST_AUTHENTICATION;
++    }
++    memcpy(Reply, &Card.Version[UID_OFFSET], 7);
++    AnswerBegin(MODE_FULL, 7);
++    return ST_OK;
++}
++
++uint8_t CmdSetConfiguration(uint8_t Count) {
++    const uint8_t *Data = &Command[2];
++    uint8_t Length = Count - 1;
++    if (AppNo != 0) {
++        return ST_PERMISSION;
++    }
++    switch (Command[1]) {
++        case 0x00:
++            if (Length != 1) {
++                return ST_LENGTH;
++            }
++            /* both bits can never be taken back */
++            Card.Config |= Data[0] & (CONFIG_NO_FORMAT | CONFIG_RANDOM_UID);
++            break;
++        case 0x01:
++            if (Length != sizeof(Card.DefaultKey)) {
++                return ST_LENGTH;
++            }
++            memcpy(Card.DefaultKey, Data, sizeof(Card.DefaultKey));
++            break;
++        case 0x02:
++            if (Length != Data[0] || Length < 1 || Length > sizeof(Card.Ats)) {
++                return ST_LENGTH;
++            }
++            memcpy(Card.Ats, Data, Length);
++            break;
++        default:
++            return ST_PARAMETER;
++    }
++    StoreSaveCard();
++    AnswerBegin(MODE_COMMAND, 0);
++    return ST_OK;
++}
++
++/* ---- keys ---- */
++
++uint8_t CmdGetKeySettings(uint8_t Count) {
++    uint8_t Status;
++    if (Count != 0) {
++        return ST_LENGTH;
++    }
++    if ((Status = Need(MAY_LIST)) != ST_OK) {
++        return Status;
++    }
++    Reply[0] = App.Settings;
++    Reply[1] = App.Keys;
++    AnswerBegin(MODE_COMMAND, 2);
++    return ST_OK;
++}
++
++uint8_t CmdChangeKeySettings(uint8_t Count) {
++    if (Count != 1) {
++        return ST_LENGTH;
++    }
++    if (!(App.Settings & MAY_CHANGE_SETTINGS)) {
++        return ST_PERMISSION;
++    }
++    App.Settings = Command[1];
++    AppWrite(AppNo, &App);
++    AnswerBegin(MODE_COMMAND, 0);
++    return ST_OK;
++}
++
++uint8_t CmdGetKeyVersion(uint8_t Count) {
++    if (Count != 1) {
++        return ST_LENGTH;
++    }
++    if ((Command[1] & 0x0F) >= (App.Keys & 0x0F)) {
++        return ST_NO_SUCH_KEY;
++    }
++    Reply[0] = KeyVersion(Command[1] & 0x0F);
++    AnswerBegin(MODE_COMMAND, 1);
++    return ST_OK;
++}
++
++/* The type of the key after ChangeKey. Only the key of the card itself can get another one. */
++static uint8_t NewKeyType(void) {
++    return AppNo == 0 ? Command[1] & KEY_TYPE_MASK : App.Keys & KEY_TYPE_MASK;
++}
++
++uint8_t ChangeKeyLength(void) {
++    uint8_t Type = NewKeyType();
++    return KeySize(Type) + (Type == KEY_TYPE_AES ? 1 : 0);
++}
++
++/* May the key be changed with this login? Asked before the data are decrypted */
++static uint8_t ChangeKeyAllowed(uint8_t No) {
++    uint8_t With = App.Settings >> 4;
++    if (No >= (App.Keys & 0x0F)) {
++        return ST_NO_SUCH_KEY;
++    }
++    if (No == 0) {
++        return !(App.Settings & MAY_CHANGE_MASTER) ? ST_PERMISSION : (IsMaster() ? ST_OK : ST_AUTHENTICATION);
++    }
++    if (With == 0x0F) {
++        return ST_PERMISSION;
++    }
++    if (With == 0x0E) {
++        return Session.KeyNo == No ? ST_OK : ST_AUTHENTICATION;
++    }
++    /* the key for changes itself is changed with the master key */
++    return Session.KeyNo == (No == With ? 0 : With) ? ST_OK : ST_AUTHENTICATION;
++}
++
++uint8_t CmdChangeKey(uint8_t Count) {
++    uint8_t No = Command[1] & (AppNo == 0 ? 0x3F : 0x0F), Type = NewKeyType(), Size = KeySize(Type);
++    uint8_t *Key = &Command[2], Kind = Session.Kind, Status = ChangeKeyAllowed(No);
++    bool Own = No == Session.KeyNo;
++    if (Status != ST_OK) {
++        return Status;
++    }
++    if (Type == KEY_TYPE_MASK || Count != 1 + ChangeKeyLength()) {
++        return Type == KEY_TYPE_MASK ? ST_PARAMETER : ST_LENGTH;
++    }
++    if (!Own) {
++        uint8_t Old[24];
++        uint32_t Crc = Kind == SESSION_D40 ? 0x6363 : 0xFFFFFFFF;
++        KeyRead(No, Old);
++        XorBytes(Key, Old, Size);
++        for (uint8_t i = 0; i < Size; i++) {
++            Crc = Kind == SESSION_D40 ? Crc16Add(Crc, Key[i]) : Crc32Add(Crc, Key[i]);
++        }
++        if (memcmp(Tail, &Crc, Kind == SESSION_D40 ? 2 : 4)) {
++            return ST_INTEGRITY;
++        }
++    }
++    if (AppNo == 0) {
++        App.Keys = (App.Keys & 0x0F) | Type;
++        AppWrite(0, &App);
++    }
++    KeyWrite(No, Key, Type == KEY_TYPE_AES ? Key[Size] : 0);
++    if (Own) {
++        /* the login ends with its key */
++        SessionClear();
++    }
++    AnswerBegin(MODE_COMMAND, 0);
++    return ST_OK;
++}
++
++#endif

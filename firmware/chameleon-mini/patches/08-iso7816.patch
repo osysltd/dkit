@@ -1,0 +1,239 @@
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/Iso7816.c
+@@ -0,0 +1,236 @@
++/*
++ * Iso7816.c - the commands of ISO 7816-4 that a DESFire card knows
++ *
++ * They only reach files that everybody may read or write. NFC Forum tags of type 4 use them.
++ */
++#ifdef CONFIG_MF_DESFIRE_SUPPORT
++
++#include "Card.h"
++
++#define SW_OK               0x9000
++#define SW_END              0x6282
++#define SW_LENGTH           0x6700
++#define SW_SECURITY         0x6982
++#define SW_CONDITIONS       0x6985
++#define SW_NOT_FOUND        0x6A82
++#define SW_NO_RECORD        0x6A83
++#define SW_NO_MEMORY        0x6A84
++#define SW_PARAMETER        0x6A86
++#define SW_COMMAND          0x6D00
++
++#define READ_LIMIT          59
++
++uint8_t IsoFile = 0xFF;
++
++static const uint8_t PROGMEM CardName[] = { 0xD2, 0x76, 0x00, 0x00, 0x85, 0x01 };
++
++static bool SelectByName(const uint8_t *Name, uint8_t Count) {
++    AppType Entry;
++    if ((Count == 6 || (Count == 7 && Name[6] <= 1)) && !memcmp_P(Name, CardName, 6)) {
++        /* 00 is the card. 01 is a tag with NDEF, only if there is an application for it */
++        if (Count == 6 || Name[6] == 0) {
++            AppSelect(0);
++            return true;
++        }
++    }
++    for (uint8_t i = 1; i < APP_COUNT; i++) {
++        AppRead(i, &Entry);
++        if (Entry.Used && Entry.NameLen == Count && Count > 0 && !memcmp(Entry.Name, Name, Count)) {
++            AppSelect(i);
++            return true;
++        }
++    }
++    return false;
++}
++
++static uint16_t Select(uint8_t P1, const uint8_t *Data, uint8_t Count) {
++    AppType Entry;
++    /* DESFire commands have the lower byte of an identifier first, here it comes last */
++    uint8_t Id[2] = { Count == 2 ? Data[1] : 0, Count == 2 ? Data[0] : 0 };
++    if (P1 == 0x04) {
++        if (!SelectByName(Data, Count)) {
++            return SW_NOT_FOUND;
++        }
++        IsoFile = 0xFF;
++        SessionClear();
++        return SW_OK;
++    }
++    if (P1 > 0x03) {
++        return SW_PARAMETER;
++    }
++    if (P1 == 0x03 || (Count == 0 && P1 == 0) || (Count == 2 && Data[0] == 0x3F && Data[1] == 0x00)) {
++        AppSelect(0);
++        IsoFile = 0xFF;
++        SessionClear();
++        return SW_OK;
++    }
++    if (Count != 2) {
++        return SW_LENGTH;
++    }
++    if (P1 != 0x01 && AppNo != 0 && FileFindIso(Id)) {
++        IsoFile = File.No;
++        return SW_OK;
++    }
++    if (P1 != 0x02) {
++        for (uint8_t i = 1; i < APP_COUNT; i++) {
++            AppRead(i, &Entry);
++            if (Entry.Used && Entry.NameLen != 0xFF && !memcmp(Entry.IsoId, Id, 2)) {
++                AppSelect(i);
++                IsoFile = 0xFF;
++                SessionClear();
++                return SW_OK;
++            }
++        }
++    }
++    return SW_NOT_FOUND;
++}
++
++/* Short: the lower five bits of the identifier, or 0 for the selected file */
++static uint16_t Open(uint8_t Short, uint8_t Rights) {
++    uint8_t Mode;
++    if (Short) {
++        uint8_t Block = App.FirstFile, Limit = FILE_COUNT;
++        IsoFile = 0xFF;
++        while (Block && Limit--) {
++            FileLoad(Block);
++            if ((App.Keys & APP_ISO_IDS) && (File.IsoId[0] & 0x1F) == Short) {
++                IsoFile = File.No;
++                break;
++            }
++            Block = File.Next;
++        }
++    }
++    if (IsoFile == 0xFF || !FileFind(IsoFile)) {
++        return Short ? SW_NOT_FOUND : SW_CONDITIONS;
++    }
++    if (FileAccess(Rights, &Mode) != ST_OK || Mode != MODE_PLAIN || Session.Kind != SESSION_NONE) {
++        return SW_SECURITY;
++    }
++    return SW_OK;
++}
++
++/* Command holds CLA INS P1 P2 and what follows */
++uint8_t Iso7816Command(uint8_t *Out, uint16_t Count) {
++    uint8_t Ins = Command[1], P1 = Command[2], P2 = Command[3], Lc = 0, Length = 0;
++    const uint8_t *Data = &Command[5];
++    uint16_t Le = 0, Status = SW_LENGTH, Address, Size, Offset;
++    bool HasLe = false;
++    if (Count < 4) {
++        goto End;
++    }
++    if (Count == 5) {
++        Le = Command[4] ? Command[4] : 256;
++        HasLe = true;
++    } else if (Count > 5) {
++        Lc = Command[4];
++        if (Count == 6 + Lc) {
++            Le = Command[5 + Lc] ? Command[5 + Lc] : 256;
++            HasLe = true;
++        } else if (Count != 5 + Lc) {
++            goto End;
++        }
++    }
++    switch (Ins) {
++        case 0xA4:
++            Status = Select(P1, Data, Lc);
++            break;
++        case 0xB0:
++        case 0xD6: {
++            bool Read = Ins == 0xB0;
++            uint8_t Short = (P1 & 0x80) ? P1 & 0x1F : 0;
++            if (Read ? (Lc || !HasLe) : !Lc) {
++                break;
++            }
++            Status = Open(Short, (Read ? ACCESS_READ : ACCESS_WRITE) | ACCESS_BOTH);
++            if (Status != SW_OK) {
++                break;
++            }
++            if (File.Type > FILE_BACKUP) {
++                Status = SW_CONDITIONS;
++                break;
++            }
++            Offset = ((P1 & 0x80) ? 0 : (uint16_t) P1 << 8) | P2;
++            if (Offset >= File.Size) {
++                Status = 0x6B00;
++                break;
++            }
++            Address = BlockAddress(File.Data) + Offset;
++            Size = File.Size - Offset;
++            if (Read) {
++                /* Le 00: as much as fits */
++                if (Le < 256 && Le > Size) {
++                    Status = SW_END;
++                }
++                Length = MIN(MIN(Le, Size), READ_LIMIT);
++                MemoryReadBlock(Out, Address, Length);
++            } else if (Lc > Size) {
++                Status = SW_NO_MEMORY;
++            } else {
++                if (File.Type == FILE_BACKUP) {
++                    Address += (File.Blocks / 2) * BLOCK_SIZE;
++                    File.Pending |= PENDING_WRITE;
++                    FileSave();
++                }
++                MemoryWriteBlock(Data, Address, Lc);
++            }
++            break;
++        }
++        case 0xB2:
++            if (Lc || !HasLe) {
++                break;
++            }
++            Status = Open(P2 >> 3, ACCESS_READ | ACCESS_BOTH);
++            if (Status != SW_OK) {
++                break;
++            }
++            if (File.Type < FILE_LINEAR || (P2 & 0x07) < 4 || (P2 & 0x07) > 5) {
++                Status = File.Type < FILE_LINEAR ? SW_CONDITIONS : SW_PARAMETER;
++                break;
++            }
++            /* record 1 is the newest, 0 means the same. P2 with 5: this one and all older ones */
++            if (RecordRange(P1 ? P1 - 1 : 0, (P2 & 0x07) == 4 ? 1 : 0, &Address, &Size) != ST_OK) {
++                Status = SW_NO_RECORD;
++                break;
++            }
++            Length = MIN(MIN(Le, Size), READ_LIMIT);
++            for (uint8_t i = 0; i < Length; i++) {
++                if (Address == BlockAddress(File.Data) + File.Record.Max * File.Record.Size) {
++                    Address = BlockAddress(File.Data);
++                }
++                MemoryReadBlock(&Out[i], Address++, 1);
++            }
++            break;
++        case 0xE2:
++            if (P1) {
++                Status = SW_PARAMETER;
++                break;
++            }
++            Status = Open(P2 >> 3, ACCESS_WRITE | ACCESS_BOTH);
++            if (Status == SW_OK) {
++                Status = RecordAppend(Data, Lc) == ST_OK ? SW_OK : SW_NO_MEMORY;
++            }
++            break;
++        case 0x84:
++            if (Lc == 0 && HasLe) {
++                Length = IsoChallenge(Out, Le);
++                Status = Length ? SW_OK : SW_LENGTH;
++            }
++            break;
++        case 0x82:
++            Status = IsoExternal(P2 & 0x0F, Data, Lc) ? SW_OK : SW_SECURITY;
++            break;
++        case 0x88:
++            Length = IsoInternal(P2 & 0x0F, Data, Lc, Out);
++            Status = Length ? SW_OK : SW_SECURITY;
++            break;
++        default:
++            Status = SW_COMMAND;
++            break;
++    }
++End:
++    Out[Length++] = Status >> 8;
++    Out[Length++] = Status & 0xFF;
++    return Length;
++}
++
++#endif

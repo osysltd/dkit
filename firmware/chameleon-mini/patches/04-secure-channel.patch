@@ -1,0 +1,439 @@
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/Channel.c
+@@ -0,0 +1,436 @@
++/*
++ * Channel.c - commands and answers on their way between the reader and the card
++ *
++ * Mode          0A                1A, AA                 71
++ * plain         nothing           CMAC of the answer     nothing
++ * checksum      4 byte MAC        8 byte CMAC            8 byte CMAC of both
++ * encrypted     CRC16             CRC32                  8 byte CMAC of both
++ * commands      nothing           CMAC of the answer     8 byte CMAC of both
++ *
++ * After 1A and AA each CMAC and each encryption starts with the end of the one before.
++ */
++#ifdef CONFIG_MF_DESFIRE_SUPPORT
++
++#include "Card.h"
++
++#define FRAME_DATA          59      /* a frame has 64 bytes */
++
++uint8_t Command[COMMAND_SIZE];
++uint8_t CommandCode;
++uint8_t Reply[REPLY_SIZE];
++uint8_t Tail[24];                   /* what follows the data of a command, in plain */
++
++static MacType Mac;
++static uint32_t Crc;
++
++static uint8_t MacSize(void) {
++    return Session.Kind == SESSION_NONE ? 0 : (Session.Kind == SESSION_D40 ? 4 : 8);
++}
++
++static void CrcStart(void) {
++    Crc = Session.Kind == SESSION_D40 ? 0x6363 : 0xFFFFFFFF;
++}
++
++static void CrcAdd(uint8_t Byte) {
++    Crc = Session.Kind == SESSION_D40 ? Crc16Add(Crc, Byte) : Crc32Add(Crc, Byte);
++}
++
++static void ChannelMacStart(uint8_t First) {
++    MacBegin(&Mac, Session.Kind == SESSION_EV2 ? Session.MacKey : Session.Key, Session.KeyType);
++    if (Session.Kind == SESSION_EV1) {
++        memcpy(Mac.State, Session.Iv, sizeof(Mac.State));
++    } else if (Session.Kind == SESSION_EV2) {
++        MacAdd(&Mac, &First, 1);
++        MacAdd(&Mac, (uint8_t *) &Session.Counter, 2);
++        MacAdd(&Mac, Session.Ti, sizeof(Session.Ti));
++    }
++}
++
++/* Puts the bytes that are sent into the first ones of Mac.State */
++static void ChannelMacEnd(void) {
++    MacEnd(&Mac, Session.Kind != SESSION_D40);
++    if (Session.Kind == SESSION_EV1) {
++        memcpy(Session.Iv, Mac.State, sizeof(Session.Iv));
++    } else if (Session.Kind == SESSION_EV2) {
++        for (uint8_t i = 0; i < 8; i++) {
++            Mac.State[i] = Mac.State[2 * i + 1];
++        }
++    }
++}
++
++/* ---- commands ---- */
++
++static struct {
++    uint8_t Mode, Header;
++    bool Stage, Encrypted, WithMac, MacSent;
++    uint16_t Length;                /* data bytes that will come, or LENGTH_UNKNOWN */
++    uint16_t Got;
++    uint16_t Raw;                   /* all bytes that will come, or LENGTH_UNKNOWN */
++    uint8_t Count, TailCount;
++    uint8_t Block[16];
++    uint8_t Part[32], PartCount;
++} In;
++
++static void StageFlush(void) {
++    MemoryWriteBlock(In.Part, STAGE_ADDR + In.Got - In.PartCount, In.PartCount);
++    In.PartCount = 0;
++}
++
++/* one byte of the command without encryption */
++static void Take(uint8_t Byte) {
++    if (In.Length == LENGTH_UNKNOWN && In.Encrypted) {
++        /* only the ATS in SetConfiguration has no fixed length, it is its first byte */
++        In.Length = Byte;
++    }
++    if (In.Got < In.Length) {
++        In.Got++;
++        if (In.Encrypted) {
++            CrcAdd(Byte);
++        } else if (In.WithMac) {
++            MacAdd(&Mac, &Byte, 1);
++        }
++        if (In.Stage) {
++            In.Part[In.PartCount++] = Byte;
++            if (In.PartCount == sizeof(In.Part)) {
++                StageFlush();
++            }
++        } else if (In.Header + In.Got < COMMAND_SIZE) {
++            Command[In.Header + In.Got] = Byte;
++        }
++    } else if (In.TailCount < sizeof(Tail)) {
++        Tail[In.TailCount++] = Byte;
++    }
++}
++
++void ReceiveBegin(uint8_t Mode, uint8_t Header, uint16_t Length, bool Stage) {
++    uint8_t Kind = Session.Kind;
++    memset(&In, 0, sizeof(In));
++    memset(Tail, 0, sizeof(Tail));
++    In.Mode = Mode;
++    In.Header = Header;
++    In.Length = Length;
++    In.Stage = Stage;
++    In.Encrypted = Mode == MODE_FULL && Kind != SESSION_NONE && Length > 0;
++    In.MacSent = (Kind == SESSION_EV2 && Mode != MODE_PLAIN) ||
++                 (Mode == MODE_MAC && Kind != SESSION_NONE && Length > 0);
++    In.WithMac = In.MacSent || (Kind == SESSION_EV1 && !In.Encrypted);
++    CrcStart();
++    if (In.WithMac) {
++        ChannelMacStart(Command[0]);
++        if (Kind == SESSION_EV1) {
++            MacAdd(&Mac, Command, 1);
++        }
++        if (Kind != SESSION_D40) {
++            MacAdd(&Mac, &Command[1], Header);
++        }
++    }
++    if (In.Encrypted) {
++        if (Kind == SESSION_EV1) {
++            for (uint8_t i = 0; i <= Header; i++) {
++                CrcAdd(Command[i]);
++            }
++        } else if (Kind == SESSION_EV2) {
++            Ev2Iv(false);
++        } else {
++            memset(Session.Iv, 0, sizeof(Session.Iv));
++        }
++    }
++    if (Length == LENGTH_UNKNOWN) {
++        In.Raw = LENGTH_UNKNOWN;
++    } else if (In.Encrypted) {
++        uint8_t Extra = Kind == SESSION_EV2 ? 1 : (Kind == SESSION_EV1 ? 4 : 2);
++        In.Raw = (Length + Extra + Session.Block - 1) / Session.Block * Session.Block;
++        In.Raw += In.MacSent ? MacSize() : 0;
++    } else {
++        In.Raw = Length + (In.MacSent ? MacSize() : 0);
++    }
++}
++
++uint16_t ReceivedLength(void) {
++    return In.Got;
++}
++
++static uint8_t ReceiveCheck(void) {
++    uint8_t Kind = Session.Kind, *Sent = Tail;
++    if (In.Stage) {
++        StageFlush();
++    }
++    if (In.Count || (In.Length != LENGTH_UNKNOWN && In.Got != In.Length)) {
++        return ST_LENGTH;
++    }
++    if (In.Encrypted && Kind != SESSION_EV2) {
++        uint8_t Size = Kind == SESSION_EV1 ? 4 : 2;
++        if (In.TailCount < Size) {
++            return ST_LENGTH;
++        }
++        /* AVR and this checksum have the same order of bytes */
++        if (memcmp(Tail, &Crc, Size)) {
++            return ST_INTEGRITY;
++        }
++        /* a second checksum is only there when a key is changed */
++        memmove(Tail, &Tail[Size], sizeof(Tail) - Size);
++        return ST_OK;
++    }
++    if (In.WithMac) {
++        ChannelMacEnd();
++        if (In.MacSent) {
++            Sent = In.Encrypted ? In.Block : Tail;
++            if (memcmp(Sent, Mac.State, MacSize())) {
++                return ST_INTEGRITY;
++            }
++        }
++    }
++    return ST_OK;
++}
++
++uint8_t ReceiveAdd(const uint8_t *Data, uint8_t Count) {
++    uint8_t MacLength = In.MacSent ? MacSize() : 0;
++    if (In.Raw == LENGTH_UNKNOWN) {
++        /* the whole command is in this frame */
++        if (Count < MacLength) {
++            return ST_LENGTH;
++        }
++        In.Raw = Count;
++        if (!In.Encrypted) {
++            In.Length = Count - MacLength;
++        }
++    }
++    if (Count > In.Raw) {
++        return ST_LENGTH;
++    }
++    while (Count--) {
++        uint8_t Byte = *Data++;
++        In.Raw--;
++        if (!In.Encrypted) {
++            Take(Byte);
++            continue;
++        }
++        In.Block[In.Count++] = Byte;
++        if (In.Raw < MacLength) {
++            /* the checksum behind the encrypted data stays in Block */
++            continue;
++        }
++        if (In.Count == Session.Block) {
++            if (In.MacSent) {
++                MacAdd(&Mac, In.Block, Session.Block);
++            }
++            CbcReceive(Session.Key, Session.KeyType, Session.Iv, In.Block, Session.Block, Session.Kind == SESSION_D40);
++            for (uint8_t i = 0; i < Session.Block; i++) {
++                Take(In.Block[i]);
++            }
++            In.Count = 0;
++        }
++    }
++    if (In.Raw > 0) {
++        return ST_MORE;
++    }
++    if (In.Encrypted && In.MacSent) {
++        In.Count -= MIN(In.Count, MacLength);
++    }
++    return ReceiveCheck();
++}
++
++/* ---- answers ---- */
++
++static struct {
++    bool Active, Encrypted, WithMac, OpenEnd;
++    uint8_t Mode;
++    bool Memory;
++    uint16_t Address, Left, Wrap, End;
++    uint16_t Sent;
++    uint8_t Position;               /* in Reply or in Cache */
++    uint8_t Cache[16], CacheCount;
++    uint8_t Tail[8], TailCount, TailSent;
++    uint8_t Block[16], Count, BlockSent;
++    bool Ended;
++} Out;
++
++bool AnswerActive(void) {
++    return Out.Active;
++}
++
++void AnswerStop(void) {
++    Out.Active = false;
++}
++
++static void Begin(uint8_t Mode, uint16_t Length) {
++    uint8_t Kind = Session.Kind, Zero = ST_OK;
++    memset(&Out, 0, sizeof(Out));
++    Out.Active = true;
++    Out.Mode = Mode;
++    Out.Left = Length;
++    Out.Encrypted = Mode == MODE_FULL && Kind != SESSION_NONE && Length > 0;
++    Out.WithMac = (Kind == SESSION_EV1 && !Out.Encrypted) || (Kind == SESSION_EV2 && Mode != MODE_PLAIN) ||
++                  (Kind == SESSION_D40 && Mode == MODE_MAC && Length > 0);
++    if (Kind == SESSION_EV2) {
++        Session.Counter++;
++    }
++    CrcStart();
++    if (Out.WithMac) {
++        ChannelMacStart(Zero);
++    }
++    if (Out.Encrypted) {
++        if (Kind == SESSION_EV2) {
++            Ev2Iv(true);
++        } else if (Kind == SESSION_D40) {
++            memset(Session.Iv, 0, sizeof(Session.Iv));
++        }
++    }
++}
++
++void AnswerBegin(uint8_t Mode, uint8_t Length) {
++    Begin(Mode, Length);
++}
++
++void AnswerBeginMemory(uint8_t Mode, uint16_t Address, uint16_t Length, uint16_t Wrap, uint16_t End, bool OpenEnd) {
++    Begin(Mode, Length);
++    Out.Memory = true;
++    Out.Address = Address;
++    Out.Wrap = Wrap;
++    Out.End = End;
++    Out.OpenEnd = OpenEnd;
++}
++
++static uint8_t NextByte(void) {
++    Out.Left--;
++    if (!Out.Memory) {
++        return Reply[Out.Position++];
++    }
++    if (Out.Position == Out.CacheCount) {
++        uint16_t Part = MIN(sizeof(Out.Cache), Out.Left + 1);
++        if (Out.Wrap && Out.Address == Out.End) {
++            Out.Address = Out.Wrap;
++        }
++        if (Out.Wrap) {
++            Part = MIN(Part, Out.End - Out.Address);
++        }
++        MemoryReadBlock(Out.Cache, Out.Address, Part);
++        Out.Address += Part;
++        Out.CacheCount = Part;
++        Out.Position = 0;
++    }
++    return Out.Cache[Out.Position++];
++}
++
++/* Fills Out.Tail once all data are on their way */
++static void DataEnd(void) {
++    uint8_t Zero = ST_OK;
++    Out.Ended = true;
++    if (Out.Encrypted) {
++        if (Session.Kind == SESSION_EV1) {
++            CrcAdd(ST_OK);
++        }
++        if (Session.Kind != SESSION_EV2) {
++            Out.TailCount = Session.Kind == SESSION_EV1 ? 4 : 2;
++            memcpy(Out.Tail, &Crc, Out.TailCount);
++        }
++        /* the padding shows the end if the reader did not say how much it wants */
++        if (Session.Kind == SESSION_EV2 || Out.OpenEnd) {
++            Out.Tail[Out.TailCount++] = 0x80;
++        }
++    } else if (Out.WithMac) {
++        if (Session.Kind == SESSION_EV1) {
++            MacAdd(&Mac, &Zero, 1);
++        }
++        ChannelMacEnd();
++        Out.TailCount = MacSize();
++        memcpy(Out.Tail, Mac.State, Out.TailCount);
++    }
++}
++
++/* Returns false after the last byte */
++static bool AnswerByte(uint8_t *Byte) {
++    if (!Out.Encrypted) {
++        if (Out.Left > 0) {
++            *Byte = NextByte();
++            if (Out.WithMac) {
++                MacAdd(&Mac, Byte, 1);
++            }
++            return true;
++        }
++        if (!Out.Ended) {
++            DataEnd();
++        }
++        if (Out.TailSent < Out.TailCount) {
++            *Byte = Out.Tail[Out.TailSent++];
++            return true;
++        }
++        return false;
++    }
++    if (Out.BlockSent == Out.Count) {
++        Out.BlockSent = Out.Count = 0;
++        if (Out.Left == 0 && Out.Ended && Out.TailSent == Out.TailCount) {
++            if (!Out.WithMac) {
++                return false;
++            }
++            /* the CMAC over the encrypted data */
++            Out.WithMac = false;
++            ChannelMacEnd();
++            Out.Count = MacSize();
++            memcpy(Out.Block, Mac.State, Out.Count);
++        } else {
++            while (Out.Count < Session.Block) {
++                uint8_t Next = 0;
++                if (Out.Left > 0) {
++                    Next = NextByte();
++                    CrcAdd(Next);
++                } else {
++                    if (!Out.Ended) {
++                        DataEnd();
++                    }
++                    if (Out.TailSent < Out.TailCount) {
++                        Next = Out.Tail[Out.TailSent++];
++                    }
++                }
++                Out.Block[Out.Count++] = Next;
++            }
++            if (Out.Left == 0 && !Out.Ended) {
++                DataEnd();
++            }
++            CbcSend(Session.Key, Session.KeyType, Session.Iv, Out.Block, Session.Block);
++            if (Out.WithMac) {
++                MacAdd(&Mac, Out.Block, Session.Block);
++            }
++        }
++    }
++    *Byte = Out.Block[Out.BlockSent++];
++    return true;
++}
++
++static bool AnswerDone(void) {
++    if (Out.Left > 0 || !Out.Ended || Out.TailSent < Out.TailCount) {
++        return false;
++    }
++    return !Out.Encrypted || (Out.BlockSent == Out.Count && !Out.WithMac);
++}
++
++uint8_t AnswerFrame(uint8_t *Frame, uint8_t *Count) {
++    uint8_t Limit = FRAME_DATA;
++    *Count = 0;
++    if (CommandCode == 0x60 && Out.Sent < 14) {
++        Limit = 7;                  /* the three parts of the version */
++    }
++    while (*Count < Limit) {
++        if (CommandCode == 0x6D && Out.Left == 0 && !Out.Ended && *Count > 0 && NextDfName()) {
++            /* one name in each frame */
++            Out.Position = 0;
++            Out.Left = Reply[REPLY_SIZE - 1];
++            return ST_MORE;
++        }
++        if (!AnswerByte(&Frame[*Count])) {
++            break;
++        }
++        (*Count)++;
++        Out.Sent++;
++    }
++    if (!Out.Ended && Out.Left == 0 && !Out.Encrypted && !(CommandCode == 0x6D)) {
++        DataEnd();
++    }
++    if (AnswerDone()) {
++        Out.Active = false;
++        return ST_OK;
++    }
++    return ST_MORE;
++}
++
++#endif

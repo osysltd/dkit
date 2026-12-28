@@ -1,0 +1,678 @@
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/Card.h
+@@ -0,0 +1,280 @@
++/*
++ * Card.h - MIFARE DESFire as a whole: the parts and what they give each other
++ *
++ *  Store.c     what is kept in the memory of the slot
++ *  Crypt.c     ciphers, checksums, session keys
++ *  Channel.c   checks and decrypts commands, protects answers
++ *  Login.c     the logins 0A, 1A, AA, 71, 77 and those of ISO 7816
++ *  Apps.c      commands for the card, applications and keys
++ *  Files.c     commands for files and transactions
++ *  Iso7816.c   the commands of ISO 7816-4
++ *  MifareDESFireCard.c  frames of ISO 14443 and the start of commands
++ */
++#ifndef DESFIRE_CARD_H_
++#define DESFIRE_CARD_H_
++
++#include "../../Common.h"
++#include "../../Memory.h"
++#include "../../Random.h"
++#include <avr/pgmspace.h>
++#include <string.h>
++
++/* ---- status bytes ---- */
++#define ST_OK               0x00
++#define ST_NO_CHANGES       0x0C
++#define ST_NO_MEMORY        0x0E
++#define ST_ILLEGAL_COMMAND  0x1C
++#define ST_INTEGRITY        0x1E
++#define ST_NO_SUCH_KEY      0x40
++#define ST_LENGTH           0x7E
++#define ST_PERMISSION       0x9D
++#define ST_PARAMETER        0x9E
++#define ST_NO_APPLICATION   0xA0
++#define ST_AUTHENTICATION   0xAE
++#define ST_MORE             0xAF
++#define ST_BOUNDARY         0xBE
++#define ST_COUNT            0xCE
++#define ST_DUPLICATE        0xDE
++#define ST_NO_FILE          0xF0
++
++/* ---- Store.c ----
++ * The first 8 KB of the FRAM are the active slot, MemoryStore() and MemoryRecall() move them to
++ * and from the flash. The next 8 KB are free, data of a write command wait there for its checksum.
++ */
++#define STAGE_ADDR          0x2000
++#define APP_COUNT           29      /* the card itself and 28 applications */
++#define KEY_COUNT           14
++#define FILE_COUNT          32
++#define BLOCK_SIZE          32
++#define HEAP_ADDR           0x0440
++#define HEAP_BLOCKS         ((MEMORY_SIZE_PER_SETTING - HEAP_ADDR) / BLOCK_SIZE)
++#define NO_APP              0xFF
++
++#define KEY_TYPE_MASK       0xC0
++#define KEY_TYPE_DES        0x00    /* DES and 3DES with two keys */
++#define KEY_TYPE_3K3DES     0x40
++#define KEY_TYPE_AES        0x80
++#define APP_ISO_IDS         0x20    /* files of this application have an ISO 7816 identifier */
++
++#define CONFIG_NO_FORMAT    0x01
++#define CONFIG_RANDOM_UID   0x02
++
++#define UID_OFFSET          14
++typedef struct {
++    uint16_t Magic;
++    uint8_t Version[28];            /* the answer to GetVersion, with the UID at UID_OFFSET */
++    uint8_t Atqa[2];
++    uint8_t Ats[20];                /* the first byte is the length */
++    uint8_t Config;
++    uint8_t Generation;             /* 0: DESFire, 1: EV1, 2: EV2 */
++    uint8_t Capacity;               /* in blocks */
++    uint8_t Charged;                /* blocks used by applications and data */
++    uint8_t DefaultKey[25];         /* key and version for new applications */
++} CardType;
++
++typedef struct {
++    uint8_t Used;
++    uint8_t Aid[3];
++    uint8_t Settings;
++    uint8_t Keys;                   /* number of keys, APP_ISO_IDS and the type of the keys */
++    uint8_t KeyBlock;
++    uint8_t FirstFile;
++    uint8_t IsoId[2];
++    uint8_t NameLen;                /* 0xFF: no ISO 7816 identifier */
++    uint8_t Name[16];
++} AppType;
++
++#define FILE_STANDARD       0
++#define FILE_BACKUP         1
++#define FILE_VALUE          2
++#define FILE_LINEAR         3
++#define FILE_CYCLIC         4
++
++#define PENDING_WRITE       0x01
++#define PENDING_CLEAR       0x02
++
++typedef struct {
++    uint8_t Next;
++    uint8_t No;
++    uint8_t Type;
++    uint8_t Mode;                   /* communication: 0 plain, 1 checksum, 3 encrypted */
++    uint8_t Access[2];
++    uint8_t IsoId[2];
++    uint8_t Data;                   /* first block and number of blocks */
++    uint8_t Blocks;
++    uint8_t Pending;                /* changes that wait for CommitTransaction */
++    union {
++        uint16_t Size;
++        struct {
++            int32_t Low, High;
++            uint8_t Limited;        /* bit 0: limited credit, bit 1: everybody may read */
++        } Value;
++        struct {
++            uint16_t Size, Max, Count, First;
++        } Record;
++    };
++} FileType;
++
++/* the data block of a value file */
++typedef struct {
++    int32_t Value, Limit;           /* valid now */
++    int32_t NewValue, NewLimit;     /* valid after CommitTransaction */
++    int32_t Debits;
++} ValueType;
++
++extern CardType Card;
++extern AppType App;                 /* the selected application */
++extern uint8_t AppNo;
++extern FileType File;               /* the file of the current command */
++extern uint8_t FileBlock;
++
++void StoreInit(uint8_t Generation, uint8_t StorageSize, bool Format);
++void StoreReload(void);
++void StoreSaveCard(void);
++void StoreFormat(void);
++uint16_t BlockAddress(uint8_t Block);
++uint8_t BlocksFor(uint32_t Bytes);
++uint8_t BlocksTake(uint8_t Count, bool Charge);
++void BlocksGive(uint8_t First, uint8_t Count, bool Charged);
++void AppRead(uint8_t No, AppType *Entry);
++void AppWrite(uint8_t No, const AppType *Entry);
++void FileLoad(uint8_t Block);
++uint8_t AppFind(const uint8_t *Aid);
++void AppSelect(uint8_t No);
++void AppDelete(uint8_t No);
++uint8_t KeySize(uint8_t Type);
++uint8_t KeyBlocks(uint8_t Keys);
++void KeyRead(uint8_t No, uint8_t *Key);
++uint8_t KeyVersion(uint8_t No);
++void KeyWrite(uint8_t No, const uint8_t *Key, uint8_t Version);
++bool FileFind(uint8_t No);
++bool FileFindIso(const uint8_t *IsoId);
++void FileSave(void);
++void FileDelete(void);
++void MemoryCopy(uint16_t To, uint16_t From, uint16_t Count);
++void TransactionEnd(bool Commit, bool *Changed);
++
++/* ---- Crypt.c ---- */
++#define SESSION_NONE        0
++#define SESSION_D40         1       /* login 0A: 4 byte MAC, CRC16 */
++#define SESSION_EV1         2       /* login 1A and AA: CMAC with a running start value, CRC32 */
++#define SESSION_EV2         3       /* login 71: CMAC with a counter */
++
++typedef struct {
++    uint8_t Kind;
++    uint8_t KeyNo;                  /* 0xFF: not logged in */
++    uint8_t KeyType;
++    uint8_t Block;                  /* 8 or 16 */
++    uint8_t Key[24];
++    uint8_t MacKey[16];
++    uint8_t Iv[16];
++    uint8_t Ti[4];
++    uint16_t Counter;
++} SessionType;
++
++typedef struct {
++    const uint8_t *Key;
++    uint8_t KeyType, Block, Count;
++    uint8_t State[16], Buffer[16];
++} MacType;
++
++extern SessionType Session;
++
++void SessionClear(void);
++void Cipher(const uint8_t *Key, uint8_t KeyType, uint8_t *Block, bool Encrypt);
++uint8_t CipherBlock(uint8_t KeyType);
++void XorBytes(uint8_t *To, const uint8_t *From, uint8_t Count);
++void CbcSend(const uint8_t *Key, uint8_t KeyType, uint8_t *Iv, uint8_t *Data, uint8_t Count);
++void CbcReceive(const uint8_t *Key, uint8_t KeyType, uint8_t *Iv, uint8_t *Data, uint8_t Count, bool Encrypt);
++void MacBegin(MacType *Mac, const uint8_t *Key, uint8_t KeyType);
++void MacAdd(MacType *Mac, const uint8_t *Data, uint8_t Count);
++void MacEnd(MacType *Mac, bool Cmac);
++void SessionKeyEv1(const uint8_t *RndA, const uint8_t *RndB, bool Single);
++void SessionKeyEv2(const uint8_t *Key, const uint8_t *RndA, const uint8_t *RndB);
++void Ev2Iv(bool Answer);
++uint32_t Crc32Add(uint32_t Crc, uint8_t Byte);
++uint16_t Crc16Add(uint16_t Crc, uint8_t Byte);
++
++/* ---- Channel.c ---- */
++#define MODE_PLAIN          0       /* like a file without protection */
++#define MODE_MAC            1
++#define MODE_FULL           3
++#define MODE_COMMAND        4       /* a command that is no access to a file */
++
++#define LENGTH_UNKNOWN      0xFFFF
++
++/* Command: the command byte, then its data */
++#define COMMAND_SIZE        262
++extern uint8_t Command[COMMAND_SIZE];
++extern uint8_t CommandCode;         /* stays when further frames overwrite Command */
++/* the place for short answers */
++#define REPLY_SIZE          (3 * (APP_COUNT - 1))
++extern uint8_t Reply[REPLY_SIZE];
++extern uint8_t Tail[24];
++
++/* A command: Begin with the bytes that are never encrypted, then all others in one or more
++ * frames. The data go to Command, or to STAGE_ADDR if Stage is set. */
++void ReceiveBegin(uint8_t Mode, uint8_t Header, uint16_t Length, bool Stage);
++uint8_t ReceiveAdd(const uint8_t *Data, uint8_t Count);     /* ST_MORE until everything is there */
++uint16_t ReceivedLength(void);
++
++/* An answer from Reply or from the memory. From a ring the data continue at Wrap after End. */
++void AnswerBegin(uint8_t Mode, uint8_t Length);
++void AnswerBeginMemory(uint8_t Mode, uint16_t Address, uint16_t Length, uint16_t Wrap, uint16_t End, bool OpenEnd);
++bool AnswerActive(void);
++void AnswerStop(void);
++uint8_t AnswerFrame(uint8_t *Frame, uint8_t *Count);        /* returns ST_MORE or ST_OK */
++
++/* ---- commands: they get the number of data bytes and return the status ---- */
++uint8_t LoginStart(uint8_t Count);
++bool LoginActive(void);
++void LoginStop(void);
++uint8_t LoginFinish(const uint8_t *Data, uint8_t Count);
++uint8_t IsoChallenge(uint8_t *Out, uint8_t Size);
++bool IsoExternal(uint8_t KeyNo, const uint8_t *Data, uint8_t Count);
++uint8_t IsoInternal(uint8_t KeyNo, const uint8_t *Data, uint8_t Count, uint8_t *Out);
++
++uint8_t CmdSelect(uint8_t Count);
++uint8_t CmdCreateApplication(uint8_t Count);
++uint8_t CmdDeleteApplication(uint8_t Count);
++uint8_t CmdGetApplicationIds(uint8_t Count);
++uint8_t CmdGetDfNames(uint8_t Count);
++bool NextDfName(void);
++uint8_t CmdFormat(uint8_t Count);
++uint8_t CmdGetVersion(uint8_t Count);
++uint8_t CmdGetFreeMemory(uint8_t Count);
++uint8_t CmdGetUid(uint8_t Count);
++uint8_t CmdSetConfiguration(uint8_t Count);
++uint8_t CmdGetKeySettings(uint8_t Count);
++uint8_t CmdChangeKeySettings(uint8_t Count);
++uint8_t CmdGetKeyVersion(uint8_t Count);
++uint8_t CmdChangeKey(uint8_t Count);
++uint8_t ChangeKeyLength(void);
++
++uint8_t CmdGetFileIds(uint8_t Count);
++uint8_t CmdGetIsoFileIds(uint8_t Count);
++uint8_t CmdGetFileSettings(uint8_t Count);
++uint8_t CmdChangeFileSettings(uint8_t Count);
++uint8_t CmdCreateFile(uint8_t Count);
++uint8_t CmdDeleteFile(uint8_t Count);
++uint8_t CmdRead(uint8_t Count);
++uint8_t CmdWrite(uint8_t Count);
++uint8_t CmdValue(uint8_t Count);
++uint8_t CmdClearRecords(uint8_t Count);
++uint8_t CmdTransaction(uint8_t Count);
++uint8_t WriteFinish(void);
++
++#define ACCESS_READ         0x01
++#define ACCESS_WRITE        0x02
++#define ACCESS_BOTH         0x04
++#define ACCESS_CHANGE       0x08
++uint8_t FileAccess(uint8_t Rights, uint8_t *Mode);
++uint8_t RecordRange(uint16_t Newest, uint16_t Count, uint16_t *Address, uint16_t *Length);
++uint8_t RecordAppend(const uint8_t *Data, uint8_t Count);
++uint16_t RecordAddress(uint16_t Index);
++
++/* the answer with its two status bytes; returns the length */
++uint8_t Iso7816Command(uint8_t *Out, uint16_t Count);
++extern uint8_t IsoFile;
++
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/Store.c
+@@ -0,0 +1,392 @@
++/*
++ * Store.c - what a DESFire card keeps: its settings, applications, keys and files
++ *
++ * 0000  settings of the card
++ * 0080  32 bytes for the card and each application
++ * 0420  one bit for each block that is in use
++ * 0440  blocks of 32 bytes for keys, descriptions of files and data
++ */
++#ifdef CONFIG_MF_DESFIRE_SUPPORT
++
++#include "Card.h"
++
++#define MAGIC               0xDF05
++#define APP_ADDR            0x0080
++#define MAP_ADDR            0x0420
++#define APP_SIZE            32
++
++CardType Card;
++AppType App;
++uint8_t AppNo = NO_APP;
++FileType File;
++uint8_t FileBlock;
++
++/* The terminal can write anything into a slot. What is read from there is checked here once, so
++ * that a damaged card gives wrong answers at worst. */
++
++uint16_t BlockAddress(uint8_t Block) {
++    if (Block == 0 || Block > HEAP_BLOCKS) {
++        Block = 1;
++    }
++    return HEAP_ADDR + (uint16_t)(Block - 1) * BLOCK_SIZE;
++}
++
++uint8_t BlocksFor(uint32_t Bytes) {
++    return Bytes > (uint32_t) HEAP_BLOCKS * BLOCK_SIZE ? 0xFF : (Bytes + BLOCK_SIZE - 1) / BLOCK_SIZE;
++}
++
++static void MapSet(uint8_t First, uint8_t Count, bool Used) {
++    uint8_t Map[HEAP_BLOCKS / 8 + 1];
++    MemoryReadBlock(Map, MAP_ADDR, sizeof(Map));
++    for (uint8_t i = First; i < HEAP_BLOCKS && Count--; i++) {
++        if (Used) {
++            Map[i / 8] |= 1 << (i % 8);
++        } else {
++            Map[i / 8] &= ~(1 << (i % 8));
++        }
++    }
++    MemoryWriteBlock(Map, MAP_ADDR, sizeof(Map));
++}
++
++/* Returns the first of Count blocks in a row, or 0. They are filled with zeros. */
++uint8_t BlocksTake(uint8_t Count, bool Charge) {
++    uint8_t Map[HEAP_BLOCKS / 8 + 1], Free = 0;
++    if (Count == 0 || Count > HEAP_BLOCKS || (Charge && Count > Card.Capacity - Card.Charged)) {
++        return 0;
++    }
++    MemoryReadBlock(Map, MAP_ADDR, sizeof(Map));
++    for (uint8_t i = 0; i < HEAP_BLOCKS; i++) {
++        Free = (Map[i / 8] & (1 << (i % 8))) ? 0 : Free + 1;
++        if (Free == Count) {
++            uint8_t Zero[BLOCK_SIZE] = { 0 }, First = i + 1 - Count;
++            MapSet(First, Count, true);
++            for (uint8_t j = First; j <= i; j++) {
++                MemoryWriteBlock(Zero, BlockAddress(j + 1), BLOCK_SIZE);
++            }
++            if (Charge) {
++                Card.Charged += Count;
++                StoreSaveCard();
++            }
++            return First + 1;
++        }
++    }
++    return 0;
++}
++
++void BlocksGive(uint8_t First, uint8_t Count, bool Charged) {
++    if (First == 0) {
++        return;
++    }
++    MapSet(First - 1, Count, false);
++    if (Charged) {
++        Card.Charged -= Count;
++        StoreSaveCard();
++    }
++}
++
++void MemoryCopy(uint16_t To, uint16_t From, uint16_t Count) {
++    uint8_t Buffer[64];
++    while (Count > 0) {
++        uint8_t Part = MIN(Count, sizeof(Buffer));
++        MemoryReadBlock(Buffer, From, Part);
++        MemoryWriteBlock(Buffer, To, Part);
++        To += Part;
++        From += Part;
++        Count -= Part;
++    }
++}
++
++/* ---- keys ---- */
++
++uint8_t KeySize(uint8_t Type) {
++    return (Type & KEY_TYPE_MASK) == KEY_TYPE_3K3DES ? 24 : 16;
++}
++
++/* the versions are in front of the keys */
++uint8_t KeyBlocks(uint8_t Keys) {
++    return BlocksFor((Keys & 0x0F) * (KeySize(Keys) + 1));
++}
++
++static uint16_t KeyAddress(uint8_t No) {
++    return BlockAddress(App.KeyBlock) + (App.Keys & 0x0F) + No * KeySize(App.Keys);
++}
++
++void KeyRead(uint8_t No, uint8_t *Key) {
++    MemoryReadBlock(Key, KeyAddress(No), KeySize(App.Keys));
++}
++
++uint8_t KeyVersion(uint8_t No) {
++    uint8_t Version;
++    MemoryReadBlock(&Version, BlockAddress(App.KeyBlock) + No, 1);
++    return Version;
++}
++
++void KeyWrite(uint8_t No, const uint8_t *Key, uint8_t Version) {
++    if ((App.Keys & KEY_TYPE_MASK) != KEY_TYPE_AES) {
++        /* the lowest bits of the first eight bytes of a DES key are its version */
++        for (uint8_t i = 0; i < 8; i++) {
++            Version = (Version << 1) | (Key[i] & 1);
++        }
++    }
++    MemoryWriteBlock(Key, KeyAddress(No), KeySize(App.Keys));
++    MemoryWriteBlock(&Version, BlockAddress(App.KeyBlock) + No, 1);
++}
++
++/* ---- applications ---- */
++
++void FileLoad(uint8_t Block) {
++    uint16_t Bytes;
++    bool Good;
++    MemoryReadBlock(&File, BlockAddress(Block), sizeof(File));
++    FileBlock = Block;
++    Bytes = File.Blocks * BLOCK_SIZE;
++    Good = File.Data >= 1 && File.Data + File.Blocks <= HEAP_BLOCKS + 1;
++    switch (File.Type) {
++        case FILE_STANDARD: Good = Good && File.Size <= Bytes; break;
++        case FILE_BACKUP: Good = Good && File.Size <= File.Blocks / 2 * BLOCK_SIZE; break;
++        case FILE_VALUE: Good = Good && File.Blocks; break;
++        default:
++            Good = Good && File.Type <= FILE_CYCLIC && File.Record.Size && File.Record.Max
++                && (uint32_t) File.Record.Size * File.Record.Max <= Bytes
++                && File.Record.Count <= File.Record.Max && File.Record.First < File.Record.Max;
++    }
++    if (!Good) {
++        File.Type = FILE_STANDARD;
++        File.Data = 1;
++        File.Blocks = 0;
++        File.Pending = 0;
++        File.Size = 0;
++    }
++}
++
++void AppRead(uint8_t No, AppType *Entry) {
++    MemoryReadBlock(Entry, APP_ADDR + No * APP_SIZE, sizeof(AppType));
++    uint8_t Keys = Entry->Keys & 0x0F;
++    if (Keys == 0 || Keys > KEY_COUNT || Entry->KeyBlock > HEAP_BLOCKS + 1 - KeyBlocks(Entry->Keys)) {
++        Entry->Keys = (Entry->Keys & 0xF0) | 1;
++        Entry->KeyBlock = 1;
++    }
++    if (Entry->NameLen > sizeof(Entry->Name)) {
++        Entry->NameLen = 0xFF;
++    }
++}
++
++void AppWrite(uint8_t No, const AppType *Entry) {
++    MemoryWriteBlock(Entry, APP_ADDR + No * APP_SIZE, sizeof(AppType));
++}
++
++uint8_t AppFind(const uint8_t *Aid) {
++    AppType Entry;
++    for (uint8_t i = 0; i < APP_COUNT; i++) {
++        AppRead(i, &Entry);
++        if (Entry.Used && !memcmp(Entry.Aid, Aid, sizeof(Entry.Aid))) {
++            return i;
++        }
++    }
++    return NO_APP;
++}
++
++void AppSelect(uint8_t No) {
++    if (AppNo != NO_APP) {
++        TransactionEnd(false, NULL);
++    }
++    AppNo = No;
++    AppRead(No, &App);
++    /* after a loss of power in a transaction */
++    TransactionEnd(false, NULL);
++}
++
++/* The application has to be selected */
++void AppDelete(uint8_t No) {
++    uint8_t Limit = FILE_COUNT;
++    while (App.FirstFile && Limit--) {
++        FileLoad(App.FirstFile);
++        FileDelete();
++    }
++    BlocksGive(App.KeyBlock, KeyBlocks(App.Keys), true);
++    App.Used = 0;
++    AppWrite(No, &App);
++}
++
++/* ---- files ---- */
++
++static bool FileWalk(uint8_t No, const uint8_t *IsoId) {
++    uint8_t Block = App.FirstFile, Limit = FILE_COUNT;
++    while (Block && Limit--) {
++        FileLoad(Block);
++        if (IsoId ? !memcmp(IsoId, File.IsoId, 2) : File.No == No) {
++            return true;
++        }
++        Block = File.Next;
++    }
++    return false;
++}
++
++bool FileFind(uint8_t No) {
++    return FileWalk(No, NULL);
++}
++
++bool FileFindIso(const uint8_t *IsoId) {
++    return (App.Keys & APP_ISO_IDS) && FileWalk(0, IsoId);
++}
++
++void FileSave(void) {
++    MemoryWriteBlock(&File, BlockAddress(FileBlock), sizeof(File));
++}
++
++void FileDelete(void) {
++    uint8_t Block = FileBlock, Next = File.Next;
++    BlocksGive(File.Data, File.Blocks, true);
++    if (App.FirstFile == Block) {
++        App.FirstFile = Next;
++        AppWrite(AppNo, &App);
++    } else {
++        uint8_t Before = App.FirstFile, Limit = FILE_COUNT;
++        while (Before && Limit--) {
++            FileLoad(Before);
++            if (File.Next == Block) {
++                File.Next = Next;
++                FileSave();
++                break;
++            }
++            Before = File.Next;
++        }
++    }
++    BlocksGive(Block, 1, false);
++}
++
++/* Makes the changes in all files of the application valid, or drops them */
++void TransactionEnd(bool Commit, bool *Changed) {
++    uint8_t Block = App.FirstFile, Limit = FILE_COUNT;
++    while (Block && Limit--) {
++        FileLoad(Block);
++        Block = File.Next;
++        if (!File.Pending) {
++            continue;
++        }
++        if (Changed) {
++            *Changed = true;
++        }
++        uint16_t Address = BlockAddress(File.Data);
++        if (File.Type == FILE_BACKUP) {
++            /* the first half is valid, the second one gets the changes */
++            uint16_t Half = (File.Blocks / 2) * BLOCK_SIZE;
++            MemoryCopy(Commit ? Address : Address + Half, Commit ? Address + Half : Address, File.Size);
++        } else if (File.Type == FILE_VALUE) {
++            ValueType Value;
++            MemoryReadBlock(&Value, Address, sizeof(Value));
++            if (Commit) {
++                Value.Value = Value.NewValue;
++                /* a limited credit gives back at most what the last transaction with a debit took */
++                Value.Limit = Value.Debits ? Value.Debits : Value.NewLimit;
++            }
++            Value.NewValue = Value.Value;
++            Value.NewLimit = Value.Limit;
++            Value.Debits = 0;
++            MemoryWriteBlock(&Value, Address, sizeof(Value));
++        } else if (Commit) {
++            if (File.Pending & PENDING_CLEAR) {
++                File.Record.Count = 0;
++            }
++            if (File.Pending & PENDING_WRITE) {
++                if (File.Type == FILE_CYCLIC && File.Record.Count == File.Record.Max - 1) {
++                    File.Record.First = (File.Record.First + 1) % File.Record.Max;
++                } else {
++                    File.Record.Count++;
++                }
++            }
++        }
++        File.Pending = 0;
++        FileSave();
++    }
++}
++
++/* ---- the card ---- */
++
++static void CardLoad(void) {
++    MemoryReadBlock(&Card, 0, sizeof(Card));
++    if (Card.Ats[0] < 1 || Card.Ats[0] > sizeof(Card.Ats)) {
++        Card.Ats[0] = 1;
++    }
++    if (Card.Generation > 2) {
++        Card.Generation = 2;
++    }
++}
++
++/* The terminal can write a whole card into the slot, it is only used if it is one */
++void StoreReload(void) {
++    uint16_t Magic;
++    MemoryReadBlock(&Magic, 0, sizeof(Magic));
++    if (Magic == MAGIC) {
++        CardLoad();
++    }
++}
++
++void StoreSaveCard(void) {
++    MemoryWriteBlock(&Card, 0, sizeof(Card));
++}
++
++/* Deletes everything but the settings of the card and its master key */
++void StoreFormat(void) {
++    AppType Empty = { 0 };
++    uint8_t Map[HEAP_BLOCKS / 8 + 1] = { 0 }, Key[25] = { 0 };
++    bool Keep = Card.Magic == MAGIC;
++    AppNo = 0;
++    if (Keep) {
++        AppRead(0, &App);
++        KeyRead(0, Key);
++        Key[24] = KeyVersion(0);
++    } else {
++        memset(&App, 0, sizeof(App));
++        App.Used = 1;
++        App.Settings = 0x0F;
++        App.Keys = 1 | KEY_TYPE_DES;
++        App.NameLen = 0xFF;
++        Card.Magic = MAGIC;
++    }
++    for (uint8_t i = 1; i < APP_COUNT; i++) {
++        AppWrite(i, &Empty);
++    }
++    MemoryWriteBlock(Map, MAP_ADDR, sizeof(Map));
++    Card.Charged = 0;
++    StoreSaveCard();
++    /* the largest key fits into this block, so that its type can be changed */
++    App.KeyBlock = BlocksTake(1, false);
++    KeyWrite(0, Key, Key[24]);
++    AppWrite(0, &App);
++}
++
++static const uint8_t PROGMEM Versions[3][2][5] = {
++    { { 0x04, 0x01, 0x01, 0x00, 0x02 }, { 0x04, 0x01, 0x01, 0x00, 0x06 } },
++    { { 0x04, 0x01, 0x01, 0x01, 0x00 }, { 0x04, 0x01, 0x01, 0x01, 0x04 } },
++    { { 0x04, 0x01, 0x01, 0x12, 0x00 }, { 0x04, 0x01, 0x01, 0x02, 0x01 } },
++};
++/* TA is 0: the Chameleon only knows 106 kbit/s */
++static const uint8_t PROGMEM DefaultAts[] = { 0x06, 0x75, 0x00, 0x81, 0x02, 0x80 };
++
++void StoreInit(uint8_t Generation, uint8_t StorageSize, bool Format) {
++    CardLoad();
++    if (Format || Card.Magic != MAGIC) {
++        memset(&Card, 0, sizeof(Card));
++        for (uint8_t i = 0; i < 2; i++) {
++            memcpy_P(&Card.Version[7 * i], Versions[Generation][i], 5);
++            Card.Version[7 * i + 5] = StorageSize;
++            Card.Version[7 * i + 6] = 0x05;
++        }
++        RandomGetBuffer(&Card.Version[UID_OFFSET], 12);
++        Card.Version[UID_OFFSET] = 0x04;
++        Card.Version[26] = 0x12;
++        Card.Version[27] = 0x20;
++        Card.Atqa[0] = 0x03;
++        Card.Atqa[1] = 0x44;
++        memcpy_P(Card.Ats, DefaultAts, sizeof(DefaultAts));
++        Card.Generation = Generation;
++        Card.Capacity = StorageSize == 0x16 ? 71 : 152;
++        StoreFormat();
++    }
++    SessionClear();
++    AppNo = NO_APP;
++    AppSelect(0);
++}
++
++#endif

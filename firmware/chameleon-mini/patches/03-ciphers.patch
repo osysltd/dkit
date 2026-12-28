@@ -1,0 +1,241 @@
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/Aes.c
+@@ -0,0 +1,39 @@
++/*
++ * Aes.c - one block of AES-128 with the hardware of the ATxmega
++ */
++#ifdef CONFIG_MF_DESFIRE_SUPPORT
++
++#include <avr/io.h>
++#include "Aes.h"
++
++static void AesRun(const uint8_t *In, const uint8_t *Key, uint8_t Control) {
++    AES.CTRL = AES_RESET_bm;
++    asm volatile("nop");
++    AES.CTRL = Control;
++    for (uint8_t i = 0; i < 16; i++) {
++        AES.KEY = Key[i];
++    }
++    for (uint8_t i = 0; i < 16; i++) {
++        AES.STATE = In[i];
++    }
++    AES.CTRL = Control | AES_START_bm;
++    while (!(AES.STATUS & (AES_SRIF_bm | AES_ERROR_bm)));
++}
++
++void AesBlock(const uint8_t *In, uint8_t *Out, const uint8_t *Key, bool Encrypt) {
++    uint8_t Last[16];
++    if (!Encrypt) {
++        /* decryption starts with the last round key, it is left over from an encryption */
++        AesRun(In, Key, 0);
++        for (uint8_t i = 0; i < 16; i++) {
++            Last[i] = AES.KEY;
++        }
++        Key = Last;
++    }
++    AesRun(In, Key, Encrypt ? 0 : AES_DECRYPT_bm);
++    for (uint8_t i = 0; i < 16; i++) {
++        Out[i] = AES.STATE;
++    }
++}
++
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/Aes.h
+@@ -0,0 +1,9 @@
++#ifndef DESFIRE_AES_H_
++#define DESFIRE_AES_H_
++
++#include <stdint.h>
++#include <stdbool.h>
++
++void AesBlock(const uint8_t *In, uint8_t *Out, const uint8_t *Key, bool Encrypt);
++
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/Crypt.c
+@@ -0,0 +1,184 @@
++/*
++ * Crypt.c - ciphers, checksums and session keys of DESFire
++ */
++#ifdef CONFIG_MF_DESFIRE_SUPPORT
++
++#include "Card.h"
++#include "../CryptoTDEA.h"
++#include "Aes.h"
++
++SessionType Session;
++
++void SessionClear(void) {
++    memset(&Session, 0, sizeof(Session));
++    Session.KeyNo = 0xFF;
++}
++
++uint8_t CipherBlock(uint8_t KeyType) {
++    return KeyType == KEY_TYPE_AES ? 16 : 8;
++}
++
++void XorBytes(uint8_t *To, const uint8_t *From, uint8_t Count) {
++    while (Count--) {
++        *To++ ^= *From++;
++    }
++}
++
++void Cipher(const uint8_t *Key, uint8_t KeyType, uint8_t *Block, bool Encrypt) {
++    uint8_t Out[16] = { 0 };
++    /* for DES the plain text is always the first parameter */
++    if (KeyType == KEY_TYPE_AES) {
++        if (Encrypt) {
++            AesBlock(Block, Out, Key, true);
++        } else {
++            AesBlock(Block, Out, Key, false);
++        }
++    } else if (KeyType == KEY_TYPE_3K3DES) {
++        if (Encrypt) {
++            CryptoEncrypt3KTDEA(Block, Out, Key);
++        } else {
++            CryptoDecrypt3KTDEA(Out, Block, Key);
++        }
++    } else {
++        if (Encrypt) {
++            CryptoEncrypt2KTDEA(Block, Out, Key);
++        } else {
++            CryptoDecrypt2KTDEA(Out, Block, Key);
++        }
++    }
++    memcpy(Block, Out, CipherBlock(KeyType));
++}
++
++void CbcSend(const uint8_t *Key, uint8_t KeyType, uint8_t *Iv, uint8_t *Data, uint8_t Count) {
++    uint8_t Size = CipherBlock(KeyType);
++    for (; Count >= Size; Count -= Size, Data += Size) {
++        XorBytes(Data, Iv, Size);
++        Cipher(Key, KeyType, Data, true);
++        memcpy(Iv, Data, Size);
++    }
++}
++
++/* Encrypt: after the login 0A the reader decrypts what it sends, so the card has to encrypt */
++void CbcReceive(const uint8_t *Key, uint8_t KeyType, uint8_t *Iv, uint8_t *Data, uint8_t Count, bool Encrypt) {
++    uint8_t Size = CipherBlock(KeyType), Next[16];
++    for (; Count >= Size; Count -= Size, Data += Size) {
++        memcpy(Next, Data, Size);
++        Cipher(Key, KeyType, Data, Encrypt);
++        XorBytes(Data, Iv, Size);
++        memcpy(Iv, Next, Size);
++    }
++}
++
++/* ---- CMAC, and the older MAC that is the same without its two extra keys ---- */
++
++void MacBegin(MacType *Mac, const uint8_t *Key, uint8_t KeyType) {
++    memset(Mac, 0, sizeof(MacType));
++    Mac->Key = Key;
++    Mac->KeyType = KeyType;
++    Mac->Block = CipherBlock(KeyType);
++}
++
++static void MacBlock(MacType *Mac) {
++    XorBytes(Mac->State, Mac->Buffer, Mac->Block);
++    Cipher(Mac->Key, Mac->KeyType, Mac->State, true);
++    memset(Mac->Buffer, 0, sizeof(Mac->Buffer));
++    Mac->Count = 0;
++}
++
++void MacAdd(MacType *Mac, const uint8_t *Data, uint8_t Count) {
++    while (Count--) {
++        if (Mac->Count == Mac->Block) {
++            MacBlock(Mac);
++        }
++        Mac->Buffer[Mac->Count++] = *Data++;
++    }
++}
++
++static void Double(uint8_t *Data, uint8_t Size) {
++    uint8_t Carry = 0;
++    for (uint8_t i = Size; i-- > 0;) {
++        uint8_t Next = Data[i] >> 7;
++        Data[i] = (Data[i] << 1) | Carry;
++        Carry = Next;
++    }
++    if (Carry) {
++        Data[Size - 1] ^= Size == 16 ? 0x87 : 0x1B;
++    }
++}
++
++/* The result is in Mac->State */
++void MacEnd(MacType *Mac, bool Cmac) {
++    if (Cmac) {
++        uint8_t Subkey[16] = { 0 };
++        Cipher(Mac->Key, Mac->KeyType, Subkey, true);
++        Double(Subkey, Mac->Block);
++        if (Mac->Count < Mac->Block) {
++            Mac->Buffer[Mac->Count] = 0x80;
++            Double(Subkey, Mac->Block);
++        }
++        XorBytes(Mac->Buffer, Subkey, Mac->Block);
++    }
++    MacBlock(Mac);
++}
++
++/* ---- session keys ---- */
++
++/* Single: both halves of the key are the same, then only one DES key comes out */
++void SessionKeyEv1(const uint8_t *RndA, const uint8_t *RndB, bool Single) {
++    uint8_t *Key = Session.Key;
++    uint8_t Step = Session.KeyType == KEY_TYPE_3K3DES ? 6 : (Session.KeyType == KEY_TYPE_AES ? 12 : (Single ? 0 : 4));
++    memcpy(&Key[0], &RndA[0], 4);
++    memcpy(&Key[4], &RndB[0], 4);
++    memcpy(&Key[8], &RndA[Step], 4);
++    memcpy(&Key[12], &RndB[Step], 4);
++    if (Session.KeyType == KEY_TYPE_3K3DES) {
++        memcpy(&Key[16], &RndA[12], 4);
++        memcpy(&Key[20], &RndB[12], 4);
++    }
++}
++
++void SessionKeyEv2(const uint8_t *Key, const uint8_t *RndA, const uint8_t *RndB) {
++    MacType Mac;
++    uint8_t Vector[32] = { 0xA5, 0x5A, 0x00, 0x01, 0x00, 0x80 };
++    memcpy(&Vector[6], &RndA[0], 8);
++    XorBytes(&Vector[8], &RndB[0], 6);
++    memcpy(&Vector[14], &RndB[6], 10);
++    memcpy(&Vector[24], &RndA[8], 8);
++    for (uint8_t i = 0; i < 2; i++) {
++        MacBegin(&Mac, Key, KEY_TYPE_AES);
++        MacAdd(&Mac, Vector, sizeof(Vector));
++        MacEnd(&Mac, true);
++        memcpy(i ? Session.MacKey : Session.Key, Mac.State, 16);
++        Vector[0] = 0x5A;
++        Vector[1] = 0xA5;
++    }
++}
++
++/* the start value for encrypted data after the login 71 */
++void Ev2Iv(bool Answer) {
++    memset(Session.Iv, 0, sizeof(Session.Iv));
++    Session.Iv[0] = Answer ? 0x5A : 0xA5;
++    Session.Iv[1] = Answer ? 0xA5 : 0x5A;
++    memcpy(&Session.Iv[2], Session.Ti, 4);
++    Session.Iv[6] = Session.Counter & 0xFF;
++    Session.Iv[7] = Session.Counter >> 8;
++    Cipher(Session.Key, KEY_TYPE_AES, Session.Iv, true);
++}
++
++/* ---- checksums ---- */
++
++uint32_t Crc32Add(uint32_t Crc, uint8_t Byte) {
++    Crc ^= Byte;
++    for (uint8_t i = 0; i < 8; i++) {
++        Crc = (Crc & 1) ? (Crc >> 1) ^ 0xEDB88320UL : Crc >> 1;
++    }
++    return Crc;
++}
++
++uint16_t Crc16Add(uint16_t Crc, uint8_t Byte) {
++    Byte ^= Crc & 0xFF;
++    Byte ^= Byte << 4;
++    return (Crc >> 8) ^ ((uint16_t) Byte << 8) ^ ((uint16_t) Byte << 3) ^ (Byte >> 4);
++}
++
++#endif

@@ -1,0 +1,212 @@
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -125,6 +125,9 @@
+     LOGIN_ANSWER
+ } LoginState;
+ static uint8_t LoginKey, LoginTries;
++uint8_t ReadCount;
++static uint8_t ReadDump[240], ReadIndex, ReadTries, ReadNonce[4];
++static enum { READ_SELECT, READ_NONCE, READ_AUTH, READ_DATA } ReadState;
+ 
+ uint16_t addParityBits(uint8_t *Buffer, uint16_t BitCount) {
+     if (BitCount == 7)
+@@ -203,6 +206,8 @@
+     LoginState = LOGIN_SELECT;
+     LoginKey = 0;
+     LoginTries = 0;
++    ReadState = READ_SELECT;
++    ReadTries = 0;
+ }
+ 
+ void Reader14443AAppTask(void) {
+@@ -573,10 +578,108 @@
+     return addParityBits(Buffer, 4 * BITS_PER_BYTE);
+ }
+ 
++/* The answer of the terminal is the blocks as hex, or NO DATA */
++static uint16_t Reader14443A_ReadEnd(bool Found) {
++    char Answer[2 * sizeof(ReadDump) + 2] = "NO DATA";
++    if (Found) {
++        BufferToHexString(Answer, sizeof(Answer), ReadDump, ReadCount * 16);
++    }
++    CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, Answer);
++    Reader14443AAppReset();
++    CodecReaderFieldStop();
++    return 0;
++}
++
++/* Sends the command to read one block, encrypted with the running key stream */
++static uint16_t ReadBlock(uint8_t *Buffer, uint8_t Block) {
++    Buffer[0] = 0x30;
++    Buffer[1] = Block;
++    ISO14443AAppendCRCA(Buffer, 2);
++    addParityBits(Buffer, 4 * BITS_PER_BYTE);
++    Crypto1EncryptWithParity(Buffer, 4 * 9);
++    return 4 * 9;
++}
++
++/* Reads blocks of one sector of a MIFARE Classic card after a login with a known key.
++ * ReaderSendBuffer: command 60 or 61, first block, number of blocks, then the six key bytes. */
++static uint16_t Reader14443A_ReadMf(uint8_t *Buffer, uint16_t BitCount) {
++    uint8_t Expected[4], i;
++
++    if (ReadState == READ_DATA) {
++        if (BitCount == 18 * 9) {
++            Crypto1EncryptWithParity(Buffer, 18 * 9);
++            if (checkParityBits(Buffer, BitCount)) {
++                removeParityBits(Buffer, BitCount);
++                if (ISO14443_CRCA(Buffer, 18) == 0) {
++                    memcpy(&ReadDump[ReadIndex * 16], Buffer, 16);
++                    if (++ReadIndex >= ReadCount) {
++                        return Reader14443A_ReadEnd(true);
++                    }
++                    return ReadBlock(Buffer, ReaderSendBuffer[1] + ReadIndex);
++                }
++            }
++        }
++        return Reader14443A_ReadEnd(false);
++    }
++
++    if (ReadState == READ_AUTH) {
++        ReadState = READ_SELECT;
++        if (BitCount == 4 * 9) {
++            Crypto1EncryptWithParity(Buffer, 4 * 9);
++            memcpy(Expected, ReadNonce, 4);
++            Crypto1PRNG(Expected, 96);
++            if (checkParityBits(Buffer, BitCount)) {
++                removeParityBits(Buffer, BitCount);
++                if (!memcmp(Buffer, Expected, 4)) {
++                    ReadIndex = 0;
++                    ReadState = READ_DATA;
++                    return ReadBlock(Buffer, ReaderSendBuffer[1]);
++                }
++            }
++        }
++        return Reader14443A_ReadEnd(false);
++    }
++
++    if (ReadState == READ_NONCE) {
++        ReadState = READ_SELECT;
++        if (BitCount == 4 * 9 && checkParityBits(Buffer, BitCount)) {
++            removeParityBits(Buffer, BitCount);
++            memcpy(ReadNonce, Buffer, 4);
++            memcpy(Expected, ReadNonce, 4);
++            Crypto1Setup(&ReaderSendBuffer[3], &CardCharacteristics.UID[CardCharacteristics.UIDSize - 4], Expected);
++            for (i = 0; i < 4; i++) {
++                Buffer[i] = RandomGetByte();
++            }
++            memcpy(&Buffer[4], ReadNonce, 4);
++            Crypto1PRNG(&Buffer[4], 64);
++            addParityBits(Buffer, 8 * BITS_PER_BYTE);
++            Crypto1ReaderAuthWithParity(Buffer);
++            ReadState = READ_AUTH;
++            return 8 * 9;
++        }
++        return Reader14443A_ReadEnd(false);
++    }
++
++    if (ReaderState <= STATE_HALT && ++ReadTries > 50) {
++        return Reader14443A_ReadEnd(false);
++    }
++    BitCount = Reader14443A_Select(Buffer, BitCount);
++    if (!Selected) {
++        return BitCount;
++    }
++    Buffer[0] = ReaderSendBuffer[0];
++    Buffer[1] = ReaderSendBuffer[1];
++    ISO14443AAppendCRCA(Buffer, 2);
++    ReadState = READ_NONCE;
++    return addParityBits(Buffer, 4 * BITS_PER_BYTE);
++}
++
+ uint16_t Reader14443AAppProcess(uint8_t *Buffer, uint16_t BitCount) {
+     switch (Reader14443CurrentCommand) {
+         case Reader14443_Check_Keys:
+             return Reader14443A_CheckKeys(Buffer, BitCount);
++        case Reader14443_Read_Mf:
++            return Reader14443A_ReadMf(Buffer, BitCount);
+ 
+         case Reader14443_Send: {
+             if (ReaderSendBitCount) {
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.h
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.h
+@@ -12,6 +12,8 @@
+ /* CHECK_KEYS: 60 or 61, the block and keys of six bytes in ReaderSendBuffer */
+ #define READER_KEYS_MAX     40
+ extern uint8_t ReaderKeyCount;
++/* READ_MF: number of blocks to read */
++extern uint8_t ReadCount;
+ 
+ void Reader14443AAppInit(void);
+ void Reader14443AAppReset(void);
+@@ -36,7 +38,8 @@
+     Reader14443_Identify,
+     Reader14443_Identify_Clone,
+     Reader14443_Clone_MF_Ultralight,
+-    Reader14443_Check_Keys
++    Reader14443_Check_Keys,
++    Reader14443_Read_Mf
+ } Reader14443Command;
+ 
+ 
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -276,6 +276,13 @@
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
++        .Command	= COMMAND_READ_MF,
++        .ExecFunc 	= NO_FUNCTION,
++        .ExecParamFunc = CommandExecParamReadMf,
++        .SetFunc 	= NO_FUNCTION,
++        .GetFunc 	= NO_FUNCTION
++    },
++    {
+         .Command	= COMMAND_GETUID,
+         .ExecFunc 	= CommandExecGetUid,
+         .ExecParamFunc = NO_FUNCTION,
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.c
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.c
+@@ -571,6 +571,30 @@
+ #endif
+ }
+ 
++/* READ_MF 600004FFFFFFFFFFFF: command 60 (key A, 61 is key B), first block 00, four blocks, key.
++ * Reads blocks of one sector after a login and answers with their hex, or NO DATA. */
++CommandStatusIdType CommandExecParamReadMf(char *OutMessage, const char *InParams) {
++#ifndef CONFIG_ISO14443A_READER_SUPPORT
++    return COMMAND_ERR_INVALID_USAGE_ID;
++#else
++    if (GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER) {
++        return COMMAND_ERR_INVALID_USAGE_ID;
++    }
++    if (strlen(InParams) != 18 || HexStringToBuffer(ReaderSendBuffer, 9, InParams) != 9) {
++        return COMMAND_ERR_INVALID_PARAM_ID;
++    }
++    if ((ReaderSendBuffer[0] & 0xFE) != 0x60 || ReaderSendBuffer[2] == 0 || ReaderSendBuffer[2] > 15) {
++        return COMMAND_ERR_INVALID_PARAM_ID;
++    }
++    ApplicationReset();
++    ReadCount = ReaderSendBuffer[2];
++    Reader14443CurrentCommand = Reader14443_Read_Mf;
++    Reader14443ACodecStart();
++    CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
++    return TIMEOUT_COMMAND;
++#endif
++}
++
+ CommandStatusIdType CommandExecGetUid(char *OutMessage) { // this function is for reading the uid in reader mode
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.h
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.h
+@@ -168,6 +168,9 @@
+ #define COMMAND_CHECK_KEYS	"CHECK_KEYS"
+ CommandStatusIdType CommandExecParamCheckKeys(char *OutMessage, const char *InParams);
+ 
++#define COMMAND_READ_MF		"READ_MF"
++CommandStatusIdType CommandExecParamReadMf(char *OutMessage, const char *InParams);
++
+ #define COMMAND_GETUID		"GETUID"
+ CommandStatusIdType CommandExecGetUid(char *OutMessage);
+ 

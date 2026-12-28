@@ -24,7 +24,7 @@ needed to prepare the files.
 |---|---|---|
 | [Droidian nightly for vidofnir](https://github.com/droidian-images/droidian/releases/tag/nightly), the file `droidian-OFFICIAL-phosh-phone-volla_vidofnir-api32-arm64-next_20261115.zip` | 1.7 GB | `userdata.img`, `boot.img`, `vendor_boot.img` from the folder `data` |
 | [Halium 12 Bootstrap from Volla](https://volla.tech/filedump/volla-vidofnir-12.0-ubports-installer-bootstrap-v3.zip) | 0.5 GB | `super.img`, only to make `vendor.img` from it (step 2) |
-| this repository | 10 MB | `install-droidian-x23.sh` and, if you want them, the folders `wlan_…` |
+| this repository | 10 MB | `install-droidian-x23.sh` and, if you want them, the folder `drivers` |
 
 - **Ignore the rest of both archives.** `flash_all.sh` and the other images are
   for replacing Volla OS in the internal storage.
@@ -67,22 +67,19 @@ boot.img
 vendor_boot.img
 vendor.img
 install-droidian-x23.sh
-wlan_monitor               optional folders
-wlan_rt2800usb
-wlan_mt7601u
-wlan_rtl8xxxu
-wlan_8188eu
+drivers                    optional, the whole folder
 ```
 
-The installer adds the drivers it finds in these folders and skips the rest:
+The installer adds the Wi-Fi drivers it finds in `drivers`. You can leave out
+folders you do not need:
 
 | Folder | Driver for |
 |---|---|
-| [`wlan_monitor`](wlan_monitor/README.md) | the built-in Wi-Fi, with monitor mode. Without it the normal driver stays. |
-| [`wlan_rt2800usb`](wlan_rt2800usb/README.md) | USB adapters with Ralink RT2870 to RT5572, for example ASUS USB-N13 |
-| [`wlan_mt7601u`](wlan_mt7601u/README.md) | USB adapters with MediaTek MT7601U |
-| [`wlan_rtl8xxxu`](wlan_rtl8xxxu/README.md) | USB adapters with Realtek RTL8192EU |
-| [`wlan_8188eu`](wlan_8188eu/README.md) | USB adapters with Realtek RTL8188EU, RTL8188EUS, RTL8188ETV |
+| [`drivers/wlan_monitor`](drivers/wlan_monitor/README.md) | the built-in Wi-Fi, with monitor mode. Without it the normal driver stays. |
+| [`drivers/wlan_rt2800usb`](drivers/wlan_rt2800usb/README.md) | USB adapters with Ralink RT2870 to RT5572, for example ASUS USB-N13 |
+| [`drivers/wlan_mt7601u`](drivers/wlan_mt7601u/README.md) | USB adapters with MediaTek MT7601U |
+| [`drivers/wlan_rtl8xxxu`](drivers/wlan_rtl8xxxu/README.md) | USB adapters with Realtek RTL8192EU |
+| [`drivers/wlan_8188eu`](drivers/wlan_8188eu/README.md) | USB adapters with Realtek RTL8188EU, RTL8188EUS, RTL8188ETV |
 
 Tested on the phone with monitor mode and injection: ASUS USB-N13, MT7601U,
 RTL8192EU and RTL8188ETV. Details are in the folders.
@@ -148,8 +145,9 @@ Copy the repository to the phone and run the scripts in Droidian:
 
 | Command | What it does |
 |---|---|
-| `sudo bash scripts/install-pentest.sh` | Installs airodump-ng, Horst, Kismet, Termshark, hcxdumptool, OneShot, Reaver, Wifite, Nmap, Zenmap, mitmproxy, Bettercap and WHAD for an nRF52840 dongle, puts their icons on the home screen and adds the USB Wi-Fi drivers. Kismet comes from the package source of its project, and its web page opens only on the phone itself. Recordings are saved in `~/pentest`. It also turns off the screen off power saver, which breaks USB devices; the icon **Power saver** switches it on for longer battery life and off again. Bettercap gets two icons: one opens it in a terminal, **Bettercap on/off** runs it in the background. `--remove` removes the icons. |
-| `sudo bash scripts/ssh-icon.sh` | Puts an icon on the home screen that switches SSH on and off. `--remove` removes it. |
+| `sudo bash scripts/install-pentest.sh` | Installs airodump-ng, Horst, Kismet, Termshark, hcxdumptool, OneShot, Reaver, Wifite, Nmap, Zenmap, mitmproxy, Bettercap, WHAD for an nRF52840 dongle, a menu for a ChameleonMini, the Proxmark3 client and lists of known card keys, puts their icons into the folder **Pentest** of the app list and adds the USB Wi-Fi drivers. The icon **NFC** switches the NFC chip on, shows what kind of card is held to the phone sends the APDUs you type and checks a MIFARE DESFire card for known keys. **Chameleon** shows the card slots of a ChameleonMini RevG or ChameleonTiny on USB, saves and loads cards, checks a MIFARE Classic card for known keys and sends commands; its auto mode waits for a card, reads and clones a MIFARE Classic into a slot, copies it to the phone and logs every card. **Proxmark3** recognizes cards with a Proxmark3 on USB, finds the keys of a MIFARE Classic, saves the card, opens the console and writes the firmware. **Key lists** downloads the newest lists of known keys from the project Proxmark3. Kismet comes from the package source of its project, and its web page opens only on the phone itself. Recordings are saved in `~/pentest`. It also turns off the screen off power saver, which breaks USB devices; the icon **Power saver** switches it on for longer battery life and off again. Bettercap gets two icons: one opens it in a terminal, **Bcap on/off** runs it in the background. `--remove` removes the icons. |
+| `sudo bash scripts/install-pentest.sh nmap nfc` | Installs only these tools. Their names are the files in `scripts/pentest/tools`; to add a tool, add a file there. |
+| `sudo bash scripts/ssh-icon.sh` | Puts an icon into the folder **Pentest** that switches SSH on and off. `--remove` removes it. |
 | `sudo bash scripts/ssh-network.sh deny` | SSH only over the USB cable. `allow` opens it for Wi-Fi and mobile data again. |
 | `sudo bash scripts/ssh-autostart.sh off` | SSH does not start with the system. `on` brings it back. |
 
@@ -182,14 +180,19 @@ To remove Droidian, delete its entry in Volla Boot Manager.
 
 - `install-droidian-x23.sh` – the installer. Boot Manager runs it, do not start
   it by hand. Its header lists everything it adds to Droidian.
-- [`wlan_monitor/`](wlan_monitor/README.md) – the built-in Wi-Fi driver with
+- [`drivers/wlan_monitor/`](drivers/wlan_monitor/README.md) – the built-in Wi-Fi driver with
   monitor mode, its patch and build scripts
-- [`wlan_rt2800usb/`](wlan_rt2800usb/README.md),
-  [`wlan_mt7601u/`](wlan_mt7601u/README.md),
-  [`wlan_rtl8xxxu/`](wlan_rtl8xxxu/README.md),
-  [`wlan_8188eu/`](wlan_8188eu/README.md) – drivers for USB Wi-Fi adapters
-- [`e104-bt5040u/`](e104-bt5040u/README.md) – sniffer firmware for the nRF52840
+- [`drivers/wlan_rt2800usb/`](drivers/wlan_rt2800usb/README.md),
+  [`drivers/wlan_mt7601u/`](drivers/wlan_mt7601u/README.md),
+  [`drivers/wlan_rtl8xxxu/`](drivers/wlan_rtl8xxxu/README.md),
+  [`drivers/wlan_8188eu/`](drivers/wlan_8188eu/README.md) – drivers for USB Wi-Fi adapters
+- [`firmware/e104-bt5040u/`](firmware/e104-bt5040u/README.md) – sniffer firmware for the nRF52840
   dongle and a script that writes it
-- `scripts/` – tools with icons, SSH switches
+- [`firmware/chameleon-mini/`](firmware/chameleon-mini/README.md) – firmware for the ChameleonMini
+  RevG with MIFARE Classic and DESFire in one
+- [`firmware/proxmark3/`](firmware/proxmark3/README.md) – client for the phone and firmware for the
+  Proxmark3 RDV1, RDV2, RDV3 and Easy
+- `scripts/` – installer for the tools with icons, SSH switches
+- `scripts/pentest/` – the tools, one file each, and the code they share
 
 The images are not in the repository because of their size.

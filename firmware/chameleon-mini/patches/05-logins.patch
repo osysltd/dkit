@@ -1,0 +1,192 @@
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/Login.c
+@@ -0,0 +1,189 @@
++/*
++ * Login.c - the logins of DESFire
++ *
++ * 0A  DES and 3DES, the first cards       1A  DES, 3DES and 3K3DES, since EV1
++ * AA  AES, since EV1                      71, 77  AES, since EV2
++ */
++#ifdef CONFIG_MF_DESFIRE_SUPPORT
++
++#include "Card.h"
++
++static struct {
++    uint8_t Command;                /* 0: no login has been started */
++    uint8_t KeyNo, KeyType, Size;
++    uint8_t Rnd[16];
++    uint8_t Iv[16];
++} Login;
++
++bool LoginActive(void) {
++    return Login.Command != 0;
++}
++
++void LoginStop(void) {
++    Login.Command = 0;
++}
++
++static void RotateLeft(uint8_t *Data, uint8_t Size) {
++    uint8_t First = Data[0];
++    memmove(&Data[0], &Data[1], Size - 1);
++    Data[Size - 1] = First;
++}
++
++/* Both halves of the key are the same, apart from the bits for the version */
++static bool IsSingleDes(const uint8_t *Key) {
++    for (uint8_t i = 0; i < 8; i++) {
++        if ((Key[i] ^ Key[i + 8]) & 0xFE) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static void SessionOpen(uint8_t Kind, uint8_t KeyNo, uint8_t KeyType) {
++    Session.Kind = Kind;
++    Session.KeyNo = KeyNo;
++    Session.KeyType = KeyType;
++    Session.Block = CipherBlock(KeyType);
++    memset(Session.Iv, 0, sizeof(Session.Iv));
++}
++
++/* The command byte is in Command[0], the number of the key behind it */
++uint8_t LoginStart(uint8_t Count) {
++    uint8_t Cmd = Command[0], KeyNo = Command[1] & 0x0F, Type = App.Keys & KEY_TYPE_MASK, Key[24];
++    bool Next = Cmd == 0x77;
++    if (Count < 1 || (Count > 1 && Cmd != 0x71)) {
++        return ST_LENGTH;
++    }
++    if (Next && Session.Kind != SESSION_EV2) {
++        return ST_ILLEGAL_COMMAND;
++    }
++    if (!Next) {
++        SessionClear();
++    }
++    if (KeyNo >= (App.Keys & 0x0F)) {
++        return ST_NO_SUCH_KEY;
++    }
++    if (Cmd == 0x0A ? Type != KEY_TYPE_DES : (Cmd == 0x1A ? Type == KEY_TYPE_AES : Type != KEY_TYPE_AES)) {
++        return ST_AUTHENTICATION;
++    }
++    Login.Command = Cmd;
++    Login.KeyNo = KeyNo;
++    Login.KeyType = Type;
++    Login.Size = Type == KEY_TYPE_DES ? 8 : 16;
++    RandomGetBuffer(Login.Rnd, sizeof(Login.Rnd));
++    KeyRead(KeyNo, Key);
++    memset(Login.Iv, 0, sizeof(Login.Iv));
++    memcpy(Reply, Login.Rnd, Login.Size);
++    CbcSend(Key, Type, Login.Iv, Reply, Login.Size);
++    if (Cmd == 0x0A || Cmd == 0x71 || Next) {
++        memset(Login.Iv, 0, sizeof(Login.Iv));
++    }
++    return ST_MORE;
++}
++
++/* The second frame. Leaves the answer in Reply and its length in Reply[REPLY_SIZE - 1] */
++uint8_t LoginFinish(const uint8_t *Data, uint8_t Count) {
++    uint8_t Cmd = Login.Command, Size = Login.Size, Key[24], Both[32], Length = Size;
++    uint8_t *RndA = Both, *RndB = &Both[Size];
++    Login.Command = 0;
++    if (Count != 2 * Size) {
++        SessionClear();
++        return ST_LENGTH;
++    }
++    KeyRead(Login.KeyNo, Key);
++    memcpy(Both, Data, Count);
++    CbcReceive(Key, Login.KeyType, Login.Iv, Both, Count, Cmd == 0x0A);
++    RotateLeft(Login.Rnd, Size);
++    if (memcmp(RndB, Login.Rnd, Size)) {
++        SessionClear();
++        return ST_AUTHENTICATION;
++    }
++    /* back to the number as it was made */
++    memmove(&RndB[1], &Login.Rnd[0], Size - 1);
++    RndB[0] = Login.Rnd[Size - 1];
++
++    SessionOpen(Cmd == 0x0A ? SESSION_D40 : (Cmd == 0x1A || Cmd == 0xAA ? SESSION_EV1 : SESSION_EV2),
++                Login.KeyNo, Login.KeyType);
++    if (Session.Kind == SESSION_EV2) {
++        SessionKeyEv2(Key, RndA, RndB);
++    } else {
++        SessionKeyEv1(RndA, RndB, Login.KeyType == KEY_TYPE_DES && IsSingleDes(Key));
++    }
++    RotateLeft(RndA, Size);
++    if (Cmd == 0x71) {
++        RandomGetBuffer(Session.Ti, sizeof(Session.Ti));
++        Session.Counter = 0;
++        memset(Reply, 0, 32);
++        memcpy(&Reply[0], Session.Ti, 4);
++        memcpy(&Reply[4], RndA, 16);
++        Length = 32;
++    } else {
++        memcpy(Reply, RndA, Size);
++    }
++    if (Session.Kind != SESSION_EV1) {
++        memset(Login.Iv, 0, sizeof(Login.Iv));
++    }
++    CbcSend(Key, Login.KeyType, Login.Iv, Reply, Length);
++    Reply[REPLY_SIZE - 1] = Length;
++    return ST_OK;
++}
++
++/* ---- the login of ISO 7816-4 in three commands ----
++ * Challenge gives a number, External checks that the reader knows the key, Internal shows that
++ * the card knows it, too.
++ */
++static struct {
++    uint8_t Step, KeyNo, Size;
++    uint8_t RndCard[16], RndReader[16];
++} Iso;
++
++uint8_t IsoChallenge(uint8_t *Out, uint8_t Size) {
++    SessionClear();
++    Iso.Step = 0;
++    if (Size != 8 && Size != 16) {
++        return 0;
++    }
++    RandomGetBuffer(Iso.RndCard, Size);
++    memcpy(Out, Iso.RndCard, Size);
++    Iso.Step = 1;
++    Iso.Size = Size;
++    return Size;
++}
++
++bool IsoExternal(uint8_t KeyNo, const uint8_t *Data, uint8_t Count) {
++    uint8_t Key[24], Iv[16] = { 0 }, Both[32], Type = App.Keys & KEY_TYPE_MASK;
++    bool Good = Iso.Step == 1 && Count == 2 * Iso.Size && KeyNo < (App.Keys & 0x0F) &&
++                Iso.Size == (Type == KEY_TYPE_DES ? 8 : 16);
++    Iso.Step = 0;
++    if (!Good) {
++        return false;
++    }
++    KeyRead(KeyNo, Key);
++    memcpy(Both, Data, Count);
++    CbcReceive(Key, Type, Iv, Both, Count, false);
++    if (memcmp(&Both[Iso.Size], Iso.RndCard, Iso.Size)) {
++        return false;
++    }
++    memcpy(Iso.RndReader, Both, Iso.Size);
++    Iso.KeyNo = KeyNo;
++    Iso.Step = 2;
++    return true;
++}
++
++uint8_t IsoInternal(uint8_t KeyNo, const uint8_t *Data, uint8_t Count, uint8_t *Out) {
++    uint8_t Key[24], Iv[16] = { 0 }, Type = App.Keys & KEY_TYPE_MASK;
++    bool Good = Iso.Step == 2 && Count == Iso.Size && KeyNo == Iso.KeyNo;
++    Iso.Step = 0;
++    if (!Good) {
++        return 0;
++    }
++    KeyRead(KeyNo, Key);
++    memmove(&Out[Count], Data, Count);
++    RandomGetBuffer(Out, Count);
++    SessionOpen(SESSION_EV1, KeyNo, Type);
++    SessionKeyEv1(Iso.RndReader, Out, Type == KEY_TYPE_DES && IsSingleDes(Key));
++    CbcSend(Key, Type, Iv, Out, 2 * Count);
++    return 2 * Count;
++}
++
++#endif

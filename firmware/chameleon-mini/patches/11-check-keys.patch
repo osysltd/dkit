@@ -1,0 +1,228 @@
+--- a/Firmware/Chameleon-Mini/Application/Crypto1.c
++++ b/Firmware/Chameleon-Mini/Application/Crypto1.c
+@@ -443,6 +443,8 @@
+     Feedback ^= Feedback >> 2;
+     Feedback ^= Feedback >> 1;
+ 
++    Feedback ^= In;
++
+     /* Now the shifting of the Crypto1 state gets more complicated when
+      * split up into even/odd parts. After some hard thinking, one can
+      * see that after one LFSR clock cycle
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -7,6 +7,7 @@
+ #include "../Codec/Reader14443-2A.h"
+ #include "Crypto1.h"
+ #include "../System.h"
++#include "../Random.h"
+ 
+ #include "../Terminal/Terminal.h"
+ 
+@@ -24,6 +25,7 @@
+ 
+ uint8_t ReaderSendBuffer[CODEC_BUFFER_SIZE];
+ uint16_t ReaderSendBitCount;
++uint8_t ReaderKeyCount;
+ 
+ static bool Selected = false;
+ Reader14443Command Reader14443CurrentCommand = Reader14443_Do_Nothing;
+@@ -117,6 +119,13 @@
+ static CardType CardCandidates[ARRAY_COUNT(CardIdentificationList)];
+ static uint8_t CardCandidatesIdx = 0;
+ 
++static enum {
++    LOGIN_SELECT,
++    LOGIN_NONCE,
++    LOGIN_ANSWER
++} LoginState;
++static uint8_t LoginKey, LoginTries;
++
+ uint16_t addParityBits(uint8_t *Buffer, uint16_t BitCount) {
+     if (BitCount == 7)
+         return 7;
+@@ -191,6 +200,9 @@
+     ReaderState = STATE_IDLE;
+     Reader14443CurrentCommand = Reader14443_Do_Nothing;
+     Selected = false;
++    LoginState = LOGIN_SELECT;
++    LoginKey = 0;
++    LoginTries = 0;
+ }
+ 
+ void Reader14443AAppTask(void) {
+@@ -483,8 +495,89 @@
+     return false;
+ }
+ 
++/* The answer of the terminal is the UID, the SAK and Text */
++static uint16_t Reader14443A_CheckEnd(const char *Text) {
++    char Answer[40] = "NO CARD";
++    if (Text) {
++        BufferToHexString(Answer, sizeof(Answer), CardCharacteristics.UID, CardCharacteristics.UIDSize);
++        snprintf_P(Answer + 2 * CardCharacteristics.UIDSize, 16, PSTR(" %02X %s"), CardCharacteristics.SAK, Text);
++    }
++    CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, Answer);
++    Reader14443AAppReset();
++    CodecReaderFieldStop();
++    return 0;
++}
++
++/* Logs in to a MIFARE Classic card with one key after another. A card does not answer a login with a
++ * wrong key and has to be selected again then. */
++static uint16_t Reader14443A_CheckKeys(uint8_t *Buffer, uint16_t BitCount) {
++    static uint8_t Nonce[4];
++    uint8_t Expected[4], i;
++    char Text[4];
++
++    if (LoginState == LOGIN_ANSWER) {
++        if (BitCount == 4 * 9) {
++            Crypto1EncryptWithParity(Buffer, 4 * 9);
++            memcpy(Expected, Nonce, sizeof(Expected));
++            Crypto1PRNG(Expected, 96);
++            bool Good = checkParityBits(Buffer, BitCount);
++            removeParityBits(Buffer, BitCount);
++            if (Good && !memcmp(Buffer, Expected, sizeof(Expected))) {
++                snprintf_P(Text, sizeof(Text), PSTR("%u"), LoginKey);
++                return Reader14443A_CheckEnd(Text);
++            }
++        }
++        LoginKey++;
++        LoginTries = 0;
++        LoginState = LOGIN_SELECT;
++        Selected = false;
++        ReaderState = STATE_IDLE;
++        BitCount = 0;
++    } else if (LoginState == LOGIN_NONCE) {
++        LoginState = LOGIN_SELECT;
++        if (BitCount == 4 * 9 && checkParityBits(Buffer, BitCount)) {
++            removeParityBits(Buffer, BitCount);
++            memcpy(Nonce, Buffer, sizeof(Nonce));
++            /* the last four bytes of the UID. The nonce is encrypted in place. */
++            memcpy(Expected, Nonce, sizeof(Expected));
++            Crypto1Setup(&ReaderSendBuffer[2 + 6 * LoginKey], &CardCharacteristics.UID[CardCharacteristics.UIDSize - 4], Expected);
++            for (i = 0; i < 4; i++) {
++                Buffer[i] = RandomGetByte();
++            }
++            memcpy(&Buffer[4], Nonce, sizeof(Nonce));
++            Crypto1PRNG(&Buffer[4], 64);
++            addParityBits(Buffer, 8 * BITS_PER_BYTE);
++            Crypto1ReaderAuthWithParity(Buffer);
++            LoginState = LOGIN_ANSWER;
++            return 8 * 9;
++        }
++        Selected = false;
++        ReaderState = STATE_IDLE;
++        BitCount = 0;
++    }
++
++    if (ReaderState <= STATE_HALT && ++LoginTries > 50) {
++        return Reader14443A_CheckEnd(NULL);
++    }
++    BitCount = Reader14443A_Select(Buffer, BitCount);
++    if (!Selected) {
++        return BitCount;
++    }
++    if (LoginKey >= ReaderKeyCount) {
++        return Reader14443A_CheckEnd("NONE");
++    }
++    Buffer[0] = ReaderSendBuffer[0];
++    Buffer[1] = ReaderSendBuffer[1];
++    ISO14443AAppendCRCA(Buffer, 2);
++    LoginState = LOGIN_NONCE;
++    return addParityBits(Buffer, 4 * BITS_PER_BYTE);
++}
++
+ uint16_t Reader14443AAppProcess(uint8_t *Buffer, uint16_t BitCount) {
+     switch (Reader14443CurrentCommand) {
++        case Reader14443_Check_Keys:
++            return Reader14443A_CheckKeys(Buffer, BitCount);
++
+         case Reader14443_Send: {
+             if (ReaderSendBitCount) {
+                 memcpy(Buffer, ReaderSendBuffer, (ReaderSendBitCount + 7) / 8);
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.h
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.h
+@@ -9,6 +9,10 @@
+ extern uint8_t ReaderSendBuffer[];
+ extern uint16_t ReaderSendBitCount;
+ 
++/* CHECK_KEYS: 60 or 61, the block and keys of six bytes in ReaderSendBuffer */
++#define READER_KEYS_MAX     40
++extern uint8_t ReaderKeyCount;
++
+ void Reader14443AAppInit(void);
+ void Reader14443AAppReset(void);
+ void Reader14443AAppTask(void);
+@@ -31,7 +35,8 @@
+     Reader14443_Read_MF_Ultralight,
+     Reader14443_Identify,
+     Reader14443_Identify_Clone,
+-    Reader14443_Clone_MF_Ultralight
++    Reader14443_Clone_MF_Ultralight,
++    Reader14443_Check_Keys
+ } Reader14443Command;
+ 
+ 
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -269,6 +269,13 @@
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
++        .Command	= COMMAND_CHECK_KEYS,
++        .ExecFunc 	= NO_FUNCTION,
++        .ExecParamFunc = CommandExecParamCheckKeys,
++        .SetFunc 	= NO_FUNCTION,
++        .GetFunc 	= NO_FUNCTION
++    },
++    {
+         .Command	= COMMAND_GETUID,
+         .ExecFunc 	= CommandExecGetUid,
+         .ExecParamFunc = NO_FUNCTION,
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.c
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.c
+@@ -546,6 +546,31 @@
+ #endif
+ }
+ 
++/* CHECK_KEYS 6003FFFFFFFFFFFFA0A1A2A3A4A5: key A (61: key B) of block 3, up to 40 keys. Answers with
++ * the UID, the SAK and the number of the first key that is right, or NONE. */
++CommandStatusIdType CommandExecParamCheckKeys(char *OutMessage, const char *InParams) {
++#ifndef CONFIG_ISO14443A_READER_SUPPORT
++    return COMMAND_ERR_INVALID_USAGE_ID;
++#else
++    uint16_t Length = strlen(InParams);
++    if (GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER) {
++        return COMMAND_ERR_INVALID_USAGE_ID;
++    }
++    if (Length < 4 || (Length - 4) % 12 || Length > 4 + 12 * READER_KEYS_MAX) {
++        return COMMAND_ERR_INVALID_PARAM_ID;
++    }
++    ApplicationReset();
++    if (HexStringToBuffer(ReaderSendBuffer, Length / 2, InParams) != Length / 2 || (ReaderSendBuffer[0] & 0xFE) != 0x60) {
++        return COMMAND_ERR_INVALID_PARAM_ID;
++    }
++    ReaderKeyCount = (Length - 4) / 12;
++    Reader14443CurrentCommand = Reader14443_Check_Keys;
++    Reader14443ACodecStart();
++    CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
++    return TIMEOUT_COMMAND;
++#endif
++}
++
+ CommandStatusIdType CommandExecGetUid(char *OutMessage) { // this function is for reading the uid in reader mode
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.h
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.h
+@@ -165,6 +165,9 @@
+ #define COMMAND_SEND		"SEND"
+ CommandStatusIdType CommandExecParamSend(char *OutMessage, const char *InParams);
+ 
++#define COMMAND_CHECK_KEYS	"CHECK_KEYS"
++CommandStatusIdType CommandExecParamCheckKeys(char *OutMessage, const char *InParams);
++
+ #define COMMAND_GETUID		"GETUID"
+ CommandStatusIdType CommandExecGetUid(char *OutMessage);
+ 

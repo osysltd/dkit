@@ -15,12 +15,13 @@
 #       the Android 12 drivers, taken from Volla's "Halium 12 Bootstrap"
 #   install-droidian-x23.sh
 #       this file
-# Optional folders of this repository, copied to the same place. What is there
-# and matches the kernel gets installed, what is missing is skipped:
-#   wlan_monitor
+# Optional: the folder "drivers" of this repository, copied to the same place, or
+# only some of the folders in it. What is there and matches the kernel gets
+# installed, what is missing is skipped:
+#   drivers/wlan_monitor
 #       a monitor-mode build of the built-in Wi-Fi driver, it replaces the stock
 #       one at the first start
-#   wlan_rt2800usb, wlan_mt7601u, wlan_rtl8xxxu, wlan_8188eu
+#   drivers/wlan_rt2800usb, wlan_mt7601u, wlan_rtl8xxxu, wlan_8188eu
 #       drivers for USB Wi-Fi adapters, with the firmware they need
 #
 # INSTALLATION IN BOOT MANAGER
@@ -169,8 +170,8 @@ done
 # A module is used only if its vermagic matches this kernel. Nothing breaks if it
 # is missing or does not match: Droidian then starts without it.
 KREL="$(zcat < "$T/kernel" 2>/dev/null | strings -n 8 | grep -m1 -oE '[0-9]+\.[0-9]+\.[0-9]+-volla-vidofnir')"
-optional() { # folder in the repository, file: prints where it is on the phone
-	for d in "$DL/droidian/$1" "$DL/droidian" "$DL/$1" "$DL" "$(dirname "$BOOT")"; do
+optional() { # folder in "drivers", file: prints where it is on the phone
+	for d in "$DL/droidian/drivers/$1" "$DL/droidian/$1" "$DL/droidian" "$DL/drivers/$1" "$DL/$1" "$DL" "$(dirname "$BOOT")"; do
 		[ -f "$d/$2" ] && echo "$d/$2" && return 0
 	done
 	return 1

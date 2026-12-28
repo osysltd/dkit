@@ -1,0 +1,238 @@
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/SetHeader.c
+@@ -0,0 +1,29 @@
++/*
++ * SetHeader.c - the terminal command that changes what a DESFire card says about itself
++ */
++#ifdef CONFIG_MF_DESFIRE_SUPPORT
++
++#include "../../Terminal/Terminal.h"
++#include "../../Terminal/Commands.h"
++#include "../../Settings.h"
++#include "MifareDESFireCard.h"
++#include "SetHeader.h"
++
++CommandStatusIdType CommandDESFireSetHeaderProperty(char *OutMessage, const char *InParams) {
++    ConfigurationEnum Active = GlobalSettings.ActiveSettingPtr->Configuration;
++    const char *Value = strchr(InParams, ' ');
++    char Name[12];
++    uint8_t Data[20];
++    if (Active < CONFIG_MF_DESFIRE || Active > CONFIG_MF_DESFIRE_4KEV2) {
++        return COMMAND_ERR_INVALID_USAGE_ID;
++    }
++    if (Value == NULL || Value - InParams >= (int) sizeof(Name) || strlen(Value + 1) > 2 * sizeof(Data)) {
++        return COMMAND_ERR_INVALID_PARAM_ID;
++    }
++    memcpy(Name, InParams, Value - InParams);
++    Name[Value - InParams] = 0;
++    uint8_t Count = HexStringToBuffer(Data, sizeof(Data), Value + 1);
++    return MifareDesfireSetHeader(Name, Data, Count) ? COMMAND_INFO_OK_ID : COMMAND_ERR_INVALID_PARAM_ID;
++}
++
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/DESFireCard/SetHeader.h
+@@ -0,0 +1,10 @@
++#ifndef DESFIRE_CARD_TERMINAL_H_
++#define DESFIRE_CARD_TERMINAL_H_
++
++#include "../../Terminal/CommandLine.h"
++
++/* DF_SETHDR=name bytes, for example DF_SETHDR=ATS 067500810280 */
++#define DFCOMMAND_SET_HEADER    "DF_SETHDR"
++CommandStatusIdType CommandDESFireSetHeaderProperty(char *OutMessage, const char *InParams);
++
++#endif
+--- a/Firmware/Chameleon-Mini/Application/ISO14443-3A.c
++++ b/Firmware/Chameleon-Mini/Application/ISO14443-3A.c
+@@ -7,55 +7,6 @@
+ 
+ #include "ISO14443-3A.h"
+ 
+-#ifdef CONFIG_MF_DESFIRE_SUPPORT
+-#include "DESFire/DESFireISO14443Support.h"
+-
+-bool ISO14443ASelectDesfire(void *Buffer, uint16_t *BitCount, uint8_t *UidCL, uint8_t UidByteCount, uint8_t SAKValue) {
+-    if (BitCount == NULL || ASBYTES(*BitCount) < 2) {
+-        *BitCount = 0;
+-        return false;
+-    }
+-    uint8_t *DataPtr = (uint8_t *) Buffer;
+-    uint8_t NVB = DataPtr[1];
+-    /* According to the NXP Application Note AN10833, bit 6 of the SAK
+-     * (mask of 0x20) indicates whether the PICC is compliant with the
+-     * ISO/IEC14443-4 standard. The Mifare DESFire tags set this bit to one.
+-     * Reference (section 2.2, page 7):
+-     * https://www.nxp.com/docs/en/application-note/AN10833.pdf
+-     */
+-    SAKValue = MAKE_ISO14443A_4_COMPLIANT(SAKValue);
+-    switch (NVB) {
+-        case ISO14443A_NVB_AC_START:
+-            /* Start of anticollision procedure.
+-             * Send whole UID CLn + BCC
+-             */
+-            memcpy(&DataPtr[0], &UidCL[0], UidByteCount);
+-            DataPtr[ISO14443A_CL_BCC_OFFSET] = ISO14443A_CALC_BCC(DataPtr);
+-            *BitCount = ISO14443A_CL_FRAME_SIZE;
+-            return true;
+-        case ISO14443A_NVB_AC_END:
+-            /* End of anticollision procedure.
+-             * Send SAK CLn if we are selected.
+-             */
+-            if (!memcmp(&DataPtr[2], &UidCL[0], UidByteCount)) {
+-                DataPtr[0] = SAKValue;
+-                ISO14443AAppendCRCA(Buffer, 1);
+-                *BitCount = ISO14443A_SAK_FRAME_SIZE;
+-                return true;
+-            } else {
+-                /* We have not been selected. Don't send anything. */
+-                *BitCount = 0;
+-                return false;
+-            }
+-        default:
+-            break;
+-    }
+-    /* No anticollision supported */
+-    *BitCount = 0;
+-    return false;
+-}
+-#endif /* CONFIG_MF_DESFIRE_SUPPORT */
+-
+ #define USE_HW_CRC
+ #ifdef USE_HW_CRC
+ uint16_t ISO14443AAppendCRCA(void *Buffer, uint16_t ByteCount) {
+--- a/Firmware/Chameleon-Mini/Application/ISO14443-3A.h
++++ b/Firmware/Chameleon-Mini/Application/ISO14443-3A.h
+@@ -119,10 +119,6 @@
+     }
+ }
+ 
+-#ifdef CONFIG_MF_DESFIRE_SUPPORT
+-bool ISO14443ASelectDesfire(void *Buffer, uint16_t *BitCount, uint8_t *UidCL, uint8_t UidByteCount, uint8_t SAKValue);
+-#endif
+-
+ INLINE
+ bool ISO14443AWakeUp(void *Buffer, uint16_t *BitCount, uint16_t ATQAValue, bool FromHalt) {
+     uint8_t *DataPtr = (uint8_t *) Buffer;
+--- a/Firmware/Chameleon-Mini/Configuration.c
++++ b/Firmware/Chameleon-Mini/Configuration.c
+@@ -14,7 +14,7 @@
+ #include "LEDHook.h"
+ 
+ #ifdef CONFIG_MF_DESFIRE_SUPPORT
+-#include "Application/MifareDESFire.h"
++#include "Application/DESFireCard/MifareDESFireCard.h"
+ #endif
+ 
+ /* Map IDs to text */
+@@ -458,7 +458,7 @@
+         .ApplicationGetUidFunc = MifareDesfireGetUid,
+         .ApplicationSetUidFunc = MifareDesfireSetUid,
+         .UidSize = ISO14443A_UID_SIZE_DOUBLE,
+-        .MemorySize = MIFARE_CLASSIC_4K_MEM_SIZE,
++        .MemorySize = MEMORY_SIZE_PER_SETTING,
+         .ReadOnly = false
+     },
+     [CONFIG_MF_DESFIRE_2KEV1] = {
+@@ -474,7 +474,7 @@
+         .ApplicationGetUidFunc = MifareDesfireGetUid,
+         .ApplicationSetUidFunc = MifareDesfireSetUid,
+         .UidSize = ISO14443A_UID_SIZE_DOUBLE,
+-        .MemorySize = 2 * MIFARE_CLASSIC_1K_MEM_SIZE,
++        .MemorySize = MEMORY_SIZE_PER_SETTING,
+         .ReadOnly = false
+     },
+     [CONFIG_MF_DESFIRE_4KEV1] = {
+@@ -490,7 +490,7 @@
+         .ApplicationGetUidFunc = MifareDesfireGetUid,
+         .ApplicationSetUidFunc = MifareDesfireSetUid,
+         .UidSize = ISO14443A_UID_SIZE_DOUBLE,
+-        .MemorySize = MIFARE_CLASSIC_4K_MEM_SIZE,
++        .MemorySize = MEMORY_SIZE_PER_SETTING,
+         .ReadOnly = false
+     },
+     [CONFIG_MF_DESFIRE_4KEV2] = {
+@@ -506,7 +506,7 @@
+         .ApplicationGetUidFunc = MifareDesfireGetUid,
+         .ApplicationSetUidFunc = MifareDesfireSetUid,
+         .UidSize = ISO14443A_UID_SIZE_DOUBLE,
+-        .MemorySize = MIFARE_CLASSIC_4K_MEM_SIZE,
++        .MemorySize = MEMORY_SIZE_PER_SETTING,
+         .ReadOnly = false
+     },
+ #endif
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -257,20 +257,7 @@
+ 		Application/ISO15693-A.c \
+ 		Application/EM4233.c \
+ 		Application/Sniff15693.c
+-SRC	    +=  Application/DESFire/../MifareDESFire.c \
+-                Application/DESFire/DESFireApplicationDirectory.c \
+-                Application/DESFire/DESFireChameleonTerminal.c \
+-                Application/DESFire/DESFireCrypto.c \
+-                Application/DESFire/DESFireFile.c \
+-                Application/DESFire/DESFireGallagher.c \
+-                Application/DESFire/DESFireGallagherTools.c \
+-                Application/DESFire/DESFireISO14443Support.c \
+-                Application/DESFire/DESFireISO7816Support.c \
+-                Application/DESFire/DESFireInstructions.c \
+-                Application/DESFire/DESFireLogging.c \
+-                Application/DESFire/DESFireMemoryOperations.c \
+-                Application/DESFire/DESFirePICCControl.c \
+-                Application/DESFire/DESFireUtils.c
++SRC         +=  $(wildcard Application/DESFireCard/*.c)
+ SRC         +=  Tests/CryptoTests.c \
+ 		Tests/ChameleonTerminal.c
+ LUFA_SRC     =  $(LUFA_SRC_USB) \
+--- a/Firmware/Chameleon-Mini/Settings.h
++++ b/Firmware/Chameleon-Mini/Settings.h
+@@ -14,10 +14,6 @@
+ #include "LED.h"
+ #include "Memory.h"
+ 
+-#ifdef CONFIG_MF_DESFIRE_SUPPORT
+-#include "Application/DESFire/DESFirePICCHeaderLayout.h"
+-#endif
+-
+ #include <avr/eeprom.h>
+ 
+ /* NOTE: Free up extra space needed by DESFire configurations: */
+@@ -43,9 +39,6 @@
+     LEDHookEnum LEDGreenFunction;                      /// Green LED function for this setting.
+     uint16_t PendingTaskTimeout;                       /// Timeout for timeout commands for this setting, in multiples of 100 ms.
+     uint16_t ReaderThreshold;                          /// Reader threshold
+-#ifdef CONFIG_MF_DESFIRE_SUPPORT
+-    DESFirePICCInfoType PiccHeaderData;                /// Header data for the DESFire tag
+-#endif
+ } SettingsEntryType;
+ 
+ typedef struct {
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -348,7 +348,13 @@
+ #include "../Tests/ChameleonTerminalInclude.c"
+ #endif
+ #if defined(CONFIG_MF_DESFIRE_SUPPORT) && !defined(DISABLE_DESFIRE_TERMINAL_COMMANDS)
+-#include "../Application/DESFire/DESFireChameleonTerminalInclude.c"
++    {
++        .Command        = DFCOMMAND_SET_HEADER,
++        .ExecFunc       = NO_FUNCTION,
++        .ExecParamFunc  = NO_FUNCTION,
++        .SetFunc        = CommandDESFireSetHeaderProperty,
++        .GetFunc        = NO_FUNCTION
++    },
+ #endif
+     {
+         /* This has to be last element */
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.h
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.h
+@@ -206,7 +206,7 @@
+ #endif
+ 
+ #if defined(CONFIG_MF_DESFIRE_SUPPORT) && !defined(DISABLE_DESFIRE_TERMINAL_COMMANDS)
+-#include "../Application/DESFire/DESFireChameleonTerminal.h"
++#include "../Application/DESFireCard/SetHeader.h"
+ #endif
+ 
+ #define COMMAND_LIST_END    ""
