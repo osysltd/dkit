@@ -27,7 +27,7 @@ DESFire is written anew here and does what the data sheets of these cards descri
 Not there: the EV2 commands for transaction MAC, delegated applications, several key sets
 and proximity check. `71` and `77` need an AES key.
 
-Tested on a ChameleonMini RevG, version `2026-12-28+Classic5`:
+Tested on a ChameleonMini RevG with version `2026-12-28+Classic5`, unless it says otherwise:
 
 - USB: cards in all six slots stay the same after changing slots and after a restart, also
   with DESFire cards next to MIFARE Classic.
@@ -45,6 +45,10 @@ Tested on a ChameleonMini RevG, version `2026-12-28+Classic5`:
 - On a real card the auto mode read and cloned a MIFARE Classic 1K with the default key: all
   32 keys found, no block unread, and the slot memory then matched the saved dump byte for
   byte, with the UID, SAK and rebuilt sector trailers of the card.
+
+- `2026-12-28+Classic6` waits up to 320 ms for the answer to `SEND`, which ISO 14443-4 cards
+  need. Writing it and loading a card into a slot is tested on the device, reading a bank
+  card or a DESFire only on a PC against simulated cards.
 
 Not tested: emulating a cloned MIFARE Classic towards a real reader, because the NFC service
 of Droidian cannot read this card.
@@ -124,7 +128,7 @@ Only use it with your own cards and readers.
 | File | SHA-256 |
 |---|---|
 | `Chameleon-Mini-MifareDESFire.eep` | `e6e5046516877df4ab78ce0c51d8134ddf11c5f9981ee4b8f29277928b211cbb` |
-| `Chameleon-Mini-MifareDESFire.hex` | `b05449c180d3653a4f7c4969769f8201641f0fc9991ac9a525573f9c41bfae23` |
+| `Chameleon-Mini-MifareDESFire.hex` | `ac71d391169497044e9cc1f12a0f80df942d3cbf72fac9e01f0604fef4884c56` |
 
 `patches` holds the changes to the source, one patch for each part, `LICENSE.chameleonmini.txt`
 is the licence of the firmware.
@@ -137,7 +141,7 @@ With avr-gcc 5.4.0 and avr-libc 2.0.0 from Debian 12, in the folder of the sourc
 ```sh
 for p in path/to/patches/*.patch; do patch -p1 < "$p"; done
 cd Firmware/Chameleon-Mini
-make mifare-desfire SLOTS=6 COMMIT_ID=b337a8f BUILD_DATE='\"2026-12-28+Classic5\"'
+make mifare-desfire SLOTS=6 COMMIT_ID=b337a8f BUILD_DATE='\"2026-12-28+Classic6\"'
 ```
 
 It takes 80100 of 81920 bytes. `SLOTS=5` leaves room for more. The message that

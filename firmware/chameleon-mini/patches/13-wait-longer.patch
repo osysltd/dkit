@@ -1,0 +1,62 @@
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -684,11 +684,14 @@
+         case Reader14443_Send: {
+             if (ReaderSendBitCount) {
+                 memcpy(Buffer, ReaderSendBuffer, (ReaderSendBitCount + 7) / 8);
++                // an ISO 14443-4 card may take 309 ms with FWI 10, the commands before need 4 ms
++                Reader_FWT = ReaderSendBitCount > 16 ? 320 : ISO14443A_RX_PENDING_TIMEOUT;
+                 uint16_t tmp = addParityBits(Buffer, ReaderSendBitCount);
+                 ReaderSendBitCount = 0;
+                 return tmp;
+             }
+ 
++            Reader_FWT = ISO14443A_RX_PENDING_TIMEOUT;
+             if (BitCount == 0) {
+                 char tmpBuf[] = "NO DATA";
+                 Reader14443CurrentCommand = Reader14443_Do_Nothing;
+--- a/Firmware/Chameleon-Mini/Codec/Reader14443-2A.c
++++ b/Firmware/Chameleon-Mini/Codec/Reader14443-2A.c
+@@ -268,6 +268,31 @@
+     return;
+ }
+ 
++/* Too short for an answer: noise. Go on waiting for the card until the time is over. */
++static void Reader14443A_ListenAgain(void) {
++    CODEC_TIMER_LOADMOD.CTRLA = TC_CLKSEL_OFF_gc;
++    CODEC_TIMER_LOADMOD.CTRLD = 0;
++    CODEC_TIMER_LOADMOD.CNT = 0;
++    CODEC_TIMER_LOADMOD.CCA = 95;
++    CODEC_TIMER_LOADMOD.INTFLAGS = TC1_CCAIF_bm;
++    CODEC_TIMER_LOADMOD.INTCTRLB = TC_CCAINTLVL_HI_gc;
++    CODEC_TIMER_TIMESTAMPS.CNT = 0;
++    CODEC_TIMER_TIMESTAMPS.INTFLAGS = TC1_CCAIF_bm;
++    CODEC_TIMER_TIMESTAMPS.INTCTRLB = TC_CCAINTLVL_LO_gc;
++
++    CodecBufferPtr = CodecBuffer;
++    BitCount = 1; // as in the interrupt that starts to listen after a frame was sent
++    SampleRegister = 0x00;
++    CodecBufferIdx = 0;
++    BitCountUp = 0;
++    State = STATE_IDLE;
++    Flags.RxDone = false;
++    Flags.RxPending = true;
++
++    ACA.STATUS = AC_AC1IF_bm;
++    ACA.AC1CTRL = AC_HSMODE_bm | AC_HYSMODE_NO_gc | AC_INTMODE_FALLING_gc | AC_INTLVL_HI_gc | AC_ENABLE_bm;
++}
++
+ void Reader14443ACodecTask(void) {
+     if (Flags.RxPending && SYSTICK_DIFF(RxPendingSince) > Reader_FWT + 1) {
+         Reader14443A_EOC();
+@@ -282,6 +307,10 @@
+             return;
+         if (Flags.RxDone && BitCount > 0) { // decode the raw received data
+             if (BitCount < ISO14443A_RX_MINIMUM_BITCOUNT * 2) {
++                if (SYSTICK_DIFF(RxPendingSince) <= Reader_FWT) {
++                    Reader14443A_ListenAgain();
++                    return;
++                }
+                 BitCount = 0;
+             } else {
+                 uint8_t TmpCodecBuffer[CODEC_BUFFER_SIZE];
