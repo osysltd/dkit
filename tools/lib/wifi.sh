@@ -9,7 +9,7 @@ external() { # the first Wi-Fi interface on USB
 	return 1
 }
 take() { # frees an interface for the tools; a USB adapter leaves the built-in Wi-Fi connected
-	if [ "$1" = wlan0 ]; then
+	if [ "$1" = "$WIFI" ]; then
 		systemctl stop NetworkManager wpa_supplicant
 	else
 		nmcli device set "$1" managed no
@@ -19,12 +19,10 @@ take() { # frees an interface for the tools; a USB adapter leaves the built-in W
 
 mon_on() { # interface, channel or nothing
 	local i
-	if [ "$1" = wlan0 ] && ! grep -q ' nic_rxd_v1_fill_radiotap' /proc/kallsyms; then
-		stop "The stock Wi-Fi driver is loaded, it has no monitor mode. Install wlan_mt6789_monitor.ko."
-	fi
+	[ "$1" != "$WIFI" ] || builtin_monitor || stop "$NO_MONITOR"
 	take "$1"
-	if [ "$1" = wlan0 ]; then
-		for i in wlan0 wlan1 p2p0 ap0; do ip link set "$i" down 2>/dev/null; done
+	if [ "$1" = "$WIFI" ]; then
+		for i in $WIFI_ALL; do ip link set "$i" down 2>/dev/null; done
 	else
 		ip link set "$1" down
 	fi
@@ -67,7 +65,7 @@ adapter() {
 
 mon_command() { # on [channel] | off
 	case "$1" in
-	on) number "$2"; mon_on "$(external || echo wlan0)" "$2"
+	on) number "$2"; mon_on "$(external || echo "$WIFI")" "$2"
 	    echo "Monitor mode is on. Back to normal Wi-Fi: mon off";;
 	off) mon_off; echo "Normal Wi-Fi is on.";;
 	*) usage;;

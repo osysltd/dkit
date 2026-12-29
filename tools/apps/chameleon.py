@@ -4,7 +4,7 @@ import serial
 from serial.tools import list_ports
 import emv
 
-OUT = os.environ.get('OUT') or os.path.expanduser('~/x23-data')
+OUT = os.environ.get('OUT') or os.path.expanduser('~/dkit-data')
 SOH, EOT, ACK, NAK, ESC = b'\x01', b'\x04', b'\x06', b'\x15', b'\x1b'
 BLOCK = 128
 
@@ -159,7 +159,7 @@ def show_logins():
         f.write('\n'.join(lines) + '\n')
     print('\n'.join(lines) + '\nSaved: ' + name + '\nThe program mfkey32v2 calculates the keys from these lines.')
 
-def known_keys(kind): # from "x23 keys" and your own list, without repeats
+def known_keys(kind): # from "dkit keys" and your own list, without repeats
     found = {}
     for name in ('my_%s.dic' % kind, '%s_default_keys.dic' % kind):
         try:
@@ -188,7 +188,7 @@ def check_keys():
     keys = known_keys('mfc')
     keys = [k for k in keys if len(k) == 6]
     if not keys:
-        raise Failed('there are no key lists yet, get them with the icon Key lists or: x23 keys')
+        raise Failed('there are no key lists yet, get them with the icon Key lists or: dkit keys')
     first = reader_slot()
     before = command('CONFIG?')
     try:
@@ -518,7 +518,7 @@ def auto():
         raise Failed('the firmware on this device cannot read cards')
     keys = [k for k in known_keys('mfc') if len(k) == 6]
     if not keys:
-        raise Failed('there are no key lists yet, get them with the icon Key lists or: x23 keys')
+        raise Failed('there are no key lists yet, get them with the icon Key lists or: dkit keys')
     every = slots()
     reader = command('SETTING?')
     before = command('CONFIG?')

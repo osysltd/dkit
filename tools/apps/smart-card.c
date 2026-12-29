@@ -8,7 +8,7 @@
  *
  * Built on a PC, no toolchain is needed on the phone:
  *   clang --target=aarch64-linux-gnu -O2 -Wall -fPIC -fvisibility=hidden -shared -nostdlib \
- *     -fuse-ld=lld -Wl,-z,now,-s,-soname,x23-usb-read-cap.so -o smart-card.so smart-card.c
+ *     -fuse-ld=lld -Wl,-z,now,-s,-soname,dkit-usb-read-cap.so -o smart-card.so smart-card.c
  */
 #define RTLD_LAZY 1
 #define CAP 16384

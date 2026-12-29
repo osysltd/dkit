@@ -9,7 +9,7 @@ ORDER=166
 PACKAGES="xz-utils libreadline8t64 libbz2-1.0 liblz4-1 zlib1g"
 ROOT=no
 
-RULE=/etc/udev/rules.d/70-x23-proxmark3.rules
+RULE=/etc/udev/rules.d/70-dkit-proxmark3.rules
 PM3=/opt/proxmark3
 
 setup() { # ModemManager would send modem commands to it

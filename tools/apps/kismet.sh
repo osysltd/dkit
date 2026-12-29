@@ -13,8 +13,8 @@ ROOT=yes
 KEY_SHA=3496a7b046c133a8be8682f851aacb3e68dace45fd6324f3506e2591c79c2568
 
 setup() {
-	local key=/usr/share/keyrings/x23-kismet.asc
-	local source=/etc/apt/sources.list.d/x23-kismet.sources pin=/etc/apt/preferences.d/x23-kismet
+	local key=/usr/share/keyrings/dkit-kismet.asc
+	local source=/etc/apt/sources.list.d/dkit-kismet.sources pin=/etc/apt/preferences.d/dkit-kismet
 	fetch https://www.kismetwireless.net/repos/kismet-release.gpg.key "$key" "$KEY_SHA" || return 1
 	# only the packages of Kismet may come from there
 	cat > "$pin" <<'END'
@@ -39,7 +39,7 @@ END
 		rm -f "$pin" "$source"
 		return 1
 	fi
-	mkdir -p /etc/kismet/kismet_site.d && cat > /etc/kismet/kismet_site.d/x23.conf <<'END'
+	mkdir -p /etc/kismet/kismet_site.d && cat > /etc/kismet/kismet_site.d/dkit.conf <<'END'
 # Added by tools/install.sh: the web page is only for the phone itself
 httpd_bind_address=127.0.0.1
 log_types=kismet,pcapng
@@ -48,7 +48,7 @@ END
 
 run() {
 	command -v kismet > /dev/null || stop "Kismet is not installed. Run tools/install.sh again."
-	i="$(external || echo wlan0)"
+	i="$(external || echo "$WIFI")"
 	guard; mon_on "$i"
 	mkdir -p "$OUT"
 	set -- -c "$i"

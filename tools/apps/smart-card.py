@@ -6,7 +6,7 @@ from smartcard.CardConnection import CardConnection
 from smartcard.Exceptions import CardConnectionException, NoCardException
 from smartcard.System import readers
 
-OUT = os.environ.get('OUT') or os.path.expanduser('~/x23-data')
+OUT = os.environ.get('OUT') or os.path.expanduser('~/dkit-data')
 PSE = b'1PAY.SYS.DDF01'
 KINDS = (('A000000308000010000100', 'PIV, a card for signing in'), ('A000000397425446590201', 'GIDS, a Windows smart card'),
          ('A000000063504B43532D3135', 'PKCS#15, keys and certificates'), ('D27600012401', 'OpenPGP'),

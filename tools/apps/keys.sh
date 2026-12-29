@@ -12,7 +12,7 @@ ROOT=no
 setup() {
 	local home
 	home="$(getent passwd "$OWNER" | cut -d: -f6)" &&
-		runuser -u "$OWNER" -- env "OUT=$home/x23-data" python3 - < "$SRC/apps/keys.py"
+		runuser -u "$OWNER" -- env "OUT=$home/dkit-data" python3 - < "$SRC/apps/keys.py"
 }
 
 run() { OUT="$OUT" python3 "$DIR/apps/keys.py"; }

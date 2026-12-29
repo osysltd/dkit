@@ -1,4 +1,4 @@
-# The built-in Wi-Fi is enough. With one channel it records to ~/x23-data.
+# The built-in Wi-Fi is enough. With one channel it records to ~/dkit-data.
 
 NAME="Airodump"
 COMMENT="Wi-Fi networks, clients and handshakes"
@@ -11,7 +11,7 @@ ROOT=yes
 run() {
 	echo "Networks and clients. With a channel it also records, for example a handshake."
 	c="$(ask "Channel, or Enter for all: ")"; number "$c"
-	i="$(external || echo wlan0)"
+	i="$(external || echo "$WIFI")"
 	guard; mon_on "$i" "$c"
 	if [ -n "$c" ]; then
 		mkdir -p "$OUT"; f="$OUT/channel-$c-$(date +%Y%m%d-%H%M%S)"

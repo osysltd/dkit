@@ -1,7 +1,7 @@
 # Used by the tools: questions, messages and the folder for recordings
 
 OWNER="${SUDO_USER:-$(id -un)}"
-OUT="$(getent passwd "$OWNER" | cut -d: -f6)/x23-data"
+OUT="$(getent passwd "$OWNER" | cut -d: -f6)/dkit-data"
 
 ask() { local a; read -r -p "$1" a; echo "$a"; }
 pause() { [ ! -t 0 ] || read -r -p "Press Enter to close "; }

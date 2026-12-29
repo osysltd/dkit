@@ -10,8 +10,8 @@ ORDER=168
 PACKAGES="pcscd libccid pcsc-tools opensc openssl python3-pyscard"
 ROOT=no
 
-PCSCD=/etc/systemd/system/pcscd.service.d/x23.conf
-ACCESS=/etc/polkit-1/rules.d/50-x23-smart-card.rules
+PCSCD=/etc/systemd/system/pcscd.service.d/dkit.conf
+ACCESS=/etc/polkit-1/rules.d/50-dkit-smart-card.rules
 
 setup() { # without smart-card.so the answers of every card are lost, see smart-card.c
 	mkdir -p "${PCSCD%/*}" &&

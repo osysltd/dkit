@@ -1,4 +1,4 @@
-# Saves the result in ~/x23-data.
+# Saves the result in ~/dkit-data.
 
 NAME="Nmap"
 COMMENT="Devices, ports and services in your network"

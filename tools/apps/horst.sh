@@ -11,7 +11,7 @@ ROOT=yes
 run() {
 	echo "Live view of one channel, or of all channels. Q ends it."
 	c="$(ask "Channel, or Enter for all: ")"; number "$c"
-	i="$(external || echo wlan0)"
+	i="$(external || echo "$WIFI")"
 	guard; mon_on "$i" "${c:-1}"
 	if [ -n "$c" ]; then horst -i "$i"; else horst -i "$i" -s; fi
 }

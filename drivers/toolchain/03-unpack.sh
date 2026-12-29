@@ -1,9 +1,20 @@
-cd /root/x23
-[ -d hdr ] || dpkg-deb -x dl/linux-headers-5.10.168-volla-vidofnir.deb hdr
-[ -d tc ] || dpkg-deb -x dl/clang-android-12.0-r416183b.deb tc
-H=$(ls -d hdr/usr/src/*/ | head -1); echo "H=$H"; ls $H; ls -l $H/Module.symvers $H/.config; wc -l $H/Module.symvers
-C=$(find tc -name clang -path '*bin*' | head -1); echo "C=$C"; $C --version | head -2
-file $H/scripts/basic/fixdep $H/scripts/mod/modpost | cut -c1-140
-grep -E "CLANG_VERSION|CC_VERSION|CFI|LTO|MODVERSIONS|LOCALVERSION|MTK_COMBO|WLAN_DRV|TRIM_UNUSED|MODULE_SIG" $H/.config
-cat $H/include/config/kernel.release; grep -E "wlan|conninfra|wmt" $H/Module.symvers | awk '{print $3}' | sort | uniq -c
-[ -d kern ] || git clone -q --no-checkout "$1" kern; cd kern && git rev-parse HEAD && git ls-tree --name-only HEAD | tr '\n' ' '
+# Unpacks the headers and the compiler and gets the kernel source
+set -e
+. "$(dirname "$0")/kernel.sh"
+cd "$W"
+N=$(sha256sum < "dl/$HEADERS.deb")
+if [ -d hdr ] && [ ! -f hdr.sum ] && belongs "hdr/usr/src/$HEADERS"; then
+	echo "$N" > hdr.sum # unpacked before 2026-12-29
+fi
+if [ "$(cat hdr.sum 2>/dev/null)" != "$N" ]; then # other headers, also with the same release
+	rm -rf hdr k
+	dpkg-deb -x "dl/$HEADERS.deb" hdr
+	echo "$N" > hdr.sum
+fi
+[ -d "tc/usr/lib/llvm-${CLANG#clang-}" ] || { rm -rf tc; dpkg-deb -x "dl/$CLANG.deb" tc; }
+[ -d kern ] || git clone -q --no-checkout "$SOURCE" kern
+git -C kern cat-file -e "$COMMIT^{commit}" 2>/dev/null || git -C kern fetch -q origin
+git -C kern cat-file -e "$COMMIT^{commit}"
+clang --version | head -1
+grep -E "CC_VERSION_TEXT|CFI_CLANG=|LTO_CLANG=|MODVERSIONS|MODULE_SIG=" "hdr/usr/src/$HEADERS/.config"
+echo "Kernel $RELEASE, source $COMMIT"

@@ -23,21 +23,30 @@ setup() {
 
 run() {
 	[ -x /opt/whad/bin/wsniff ] || stop "WHAD is not installed. Run tools/install.sh again."
-	echo "Looking for the dongle ..."
-	/opt/whad/bin/whadup 2>/dev/null | grep -q uart0 || stop "No nRF52840 with the firmware ButteRFly was found. Connect the dongle. To write the firmware: sudo python3 /opt/e104-bt5040u/flash.py"
-	echo "  1  table of the Bluetooth LE devices, then read one of them"
+	echo "  1  table of the LE devices and who connects to whom, then read or find one"
 	echo "  2  wait for a new connection, follow and record it"
 	echo "  3  every packet of these devices, as it comes in"
-	echo "  4  who connects to whom: each host and the clients that joined it"
+	echo "  4  trackers near you: AirTag, SmartTag, Tile and others"
+	echo "  5  earlier tables, compare two of them (needs no dongle)"
+	echo "  6  how safe was a recorded connection (needs no dongle)"
 	m="$(ask "Enter = 1: ")"
+	case "$m" in
+	''|[1-4]) ;;
+	5) python3 "$DIR/lib/ble.py" "$OUT"; return;;
+	6) python3 "$DIR/lib/ble_record.py" "$OUT"; return;;
+	*) stop "There is no $m.";;
+	esac
+	echo "Looking for the dongle ..."
+	/opt/whad/bin/whadup 2>/dev/null | grep -q uart0 || stop "No nRF52840 with the firmware ButteRFly was found. Connect the dongle. To write the firmware: sudo python3 /opt/e104-bt5040u/flash.py"
 	echo "Starting, the first time this takes up to half a minute. Ctrl+C ends it."
 	trap : INT
 	case "$m" in
 	''|1) /opt/whad/bin/python "$DIR/apps/nrf52840.py" uart0 "$OUT";;
-	2) mkdir -p "$OUT"; f="$OUT/ble-$(date +%Y%m%d-%H%M%S).pcap"
-	   /opt/whad/bin/wsniff -i uart0 -o "$f" ble -f; echo; echo "Saved: $f";;
+	2) umask 077 # a recording can hold personal data
+	   mkdir -p "$OUT"; f="$OUT/ble-$(date +%Y%m%d-%H%M%S).pcap"
+	   /opt/whad/bin/wsniff -i uart0 -o "$f" ble -f; echo; echo "Saved: $f"
+	   python3 "$DIR/lib/ble_record.py" "$f";;
 	3) /opt/whad/bin/wsniff -i uart0 ble -a;;
-	4) /opt/whad/bin/python "$DIR/apps/nrf52840.py" --links uart0;;
-	*) stop "There is no $m.";;
+	4) /opt/whad/bin/python "$DIR/apps/nrf52840.py" --trackers uart0 "$OUT";;
 	esac
 }

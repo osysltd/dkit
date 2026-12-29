@@ -1,9 +1,9 @@
-# The part of keys.sh that downloads all lists from the main branch of Proxmark3 to ~/x23-data/keys
+# The part of keys.sh that downloads all lists from the main branch of Proxmark3 to ~/dkit-data/keys
 import json, os, re, sys, urllib.request
 
 REPO = 'RfidResearchGroup/proxmark3'
 FOLDER = 'client/dictionaries'
-OUT = (os.environ.get('OUT') or os.path.expanduser('~/x23-data')) + '/keys'
+OUT = (os.environ.get('OUT') or os.path.expanduser('~/dkit-data')) + '/keys'
 
 def get(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'python'}), timeout=60) as r:

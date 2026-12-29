@@ -1,7 +1,7 @@
 # Used by tools/install.sh: packages, downloads, drivers and icons
 
 APPS=/usr/local/share/applications
-ICONS=/usr/local/share/icons/x23
+ICONS=/usr/local/share/icons/dkit
 LIB="$(dirname "${BASH_SOURCE[0]}")"
 
 say() { echo "-- $*"; }
@@ -78,7 +78,7 @@ icon() { # id, name, comment, color, drawing, command
 <g fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">$5</g>
 </svg>
 END
-	cat > "$APPS/x23-$1.desktop" <<END
+	cat > "$APPS/dkit-$1.desktop" <<END
 [Desktop Entry]
 Type=Application
 Name=$2
@@ -89,10 +89,10 @@ Terminal=false
 Categories=Network;Security;
 X-Purism-FormFactor=Workstation;Mobile;
 END
-	chmod 644 "$ICONS/$1.svg" "$APPS/x23-$1.desktop"
+	chmod 644 "$ICONS/$1.svg" "$APPS/dkit-$1.desktop"
 }
 remove_icon() {
-	rm -f "${APPS:?}/x23-${1:?}.desktop" "${ICONS:?}/${1:?}.svg"
+	rm -f "${APPS:?}/dkit-${1:?}.desktop" "${ICONS:?}/${1:?}.svg"
 	rmdir "$ICONS" 2>/dev/null
 	return 0
 }

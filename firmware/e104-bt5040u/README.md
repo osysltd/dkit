@@ -62,7 +62,9 @@ bootloader package that includes the SoftDevice.
 ## Use
 
 The icon **nRF52840** on the phone: a table of the devices around with name, address and
-signal, the recording of a new connection, or every packet as it comes in. By hand:
+signal, the recording of a new connection, every packet as it comes in, who connects to
+whom, or only trackers. [More about the tables](../../tools/README.md#more-about-the-bluetooth-tables).
+By hand:
 
 ```sh
 /opt/whad/bin/whadup                                    # is the dongle there?
@@ -73,12 +75,18 @@ signal, the recording of a new connection, or every packet as it comes in. By ha
 After Ctrl+C the rows of the table have numbers. Type one, and the dongle connects to
 the device, lists its services and reads every value the device gives away without
 pairing. Name, maker, model, versions and battery are repeated at the end. The report is
-saved as `~/x23-data/ble-<time>.txt`, with the long values in full. The dongle does not
-write and does not pair, so values that need pairing stay closed, and values that a
-device only sends as notifications are listed but not received. Many devices do not
+saved as `~/dkit-data/ble-<time>.txt`, with the long values in full. At the end it
+says what a stranger could learn from the device. The dongle does not pair, so values
+that need pairing stay closed. It writes only if you ask for notifications, like a pulse:
+that is a subscription, which is taken back at the end. Many devices do not
 answer: beacons take no connections, others are asleep or connected to their phone.
 Tested with the X23 itself and with a Xiaomi phone that announced itself with the app
 nRF Connect. The dongle does not see extended advertising and classic Bluetooth.
+
+After a recording, or later from the menu, the tool says how safe the connection was: did
+encryption start, how were the devices paired, how many messages could anybody read. It
+does not look for keys and does not show the messages. By hand, on any computer:
+`python3 tools/lib/ble_record.py file.pcap`.
 
 Only connect to your own devices, and only record their connections.
 

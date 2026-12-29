@@ -1,4 +1,4 @@
-# Opens a recording from ~/x23-data or the live traffic of the phone.
+# Opens a recording from ~/dkit-data or the live traffic of the phone.
 
 NAME="Termshark"
 COMMENT="Look into recorded or live packets"

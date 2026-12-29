@@ -3,7 +3,7 @@ import ctypes, os, re, sys, time
 from gi.repository import Gio, GLib
 
 NFCD = 'org.sailfishos.nfc.daemon'
-OUT = os.environ.get('OUT') or os.path.expanduser('~/x23-data')
+OUT = os.environ.get('OUT') or os.path.expanduser('~/dkit-data')
 KINDS = {1: 'Type 1', 2: 'Type 2, for example NTAG or MIFARE Ultralight', 4: 'Type 3, FeliCa',
          8: 'ISO 14443-4, type A', 16: 'ISO 14443-4, type B', 32: 'another NFC device'}
 APPS = (('payment card', b'2PAY.SYS.DDF01'), ('passport or ID card', bytes.fromhex('A0000002471001')),
@@ -60,7 +60,7 @@ def describe(tag):
         print('Found: ' + name + (', ' + ', '.join(dict.fromkeys(brands)) if brands else ''))
     return True
 
-def known_keys(kind): # from "x23 keys" and your own list, without repeats
+def known_keys(kind): # from "dkit keys" and your own list, without repeats
     found = {}
     for name in ('my_%s.dic' % kind, '%s_default_keys.dic' % kind):
         try:
@@ -117,7 +117,7 @@ def key_kind(tag, no): # the login that the card accepts for this key, 0: none o
 def check_keys(tag):
     keys = known_keys('mfdes')
     if not keys:
-        print('There are no key lists yet, get them with the icon Key lists or: x23 keys')
+        print('There are no key lists yet, get them with the icon Key lists or: dkit keys')
         return
     # the lowest bits of a DES key do not count
     masked = lambda k: bytes(b & 0xFE for b in k)

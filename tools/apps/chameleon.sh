@@ -9,12 +9,12 @@ ORDER=165
 PACKAGES="python3-serial dfu-programmer"
 ROOT=no
 
-RULE=/etc/udev/rules.d/70-x23-chameleon.rules
+RULE=/etc/udev/rules.d/70-dkit-chameleon.rules
 
 setup() { # ModemManager would send modem commands to it
 	local firmware
 	if firmware="$(folder firmware/chameleon-mini)"; then
-		mkdir -p /opt/chameleon-mini && rm -f /opt/chameleon-mini/mifare-desfire.patch &&
+		mkdir -p /opt/chameleon-mini &&
 			cp "$firmware"/*.hex "$firmware"/*.eep "$firmware"/*.md "$firmware"/*.txt /opt/chameleon-mini/ || return 1
 	fi
 	echo 'ATTRS{idVendor}=="16d0", ATTRS{idProduct}=="04b2", ENV{ID_MM_DEVICE_IGNORE}="1"' > "$RULE" &&

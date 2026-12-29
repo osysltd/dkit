@@ -1,9 +1,9 @@
 """Table of the Bluetooth devices around, LE and classic, for the tool bluetooth.
 
-python3 bluetooth.py [folder]. It uses the built-in adapter through BlueZ. After the table
+python3 bluetooth.py [--trackers] [folder]. It uses the built-in adapter through BlueZ. After the table
 a device can be chosen. Of an LE device it lists the services and reads every value it gives
 away, of a classic one it asks which services there are (SDP). The report is also written to
-a file in the folder (~/x23-data). It never pairs: it talks to the device itself, because
+a file in the folder (~/dkit-data). It never pairs: it talks to the device itself, because
 BlueZ would pair on its own when a value needs that. It writes to a device only if you ask
 for notifications: that is a subscription, which is taken back at the end.
 """
@@ -18,37 +18,17 @@ from gi.repository import Gio, GLib
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
 import ble # pylint: disable=wrong-import-position
-from ble import clean, short # pylint: disable=wrong-import-position
+from ble import SERVICES, clean, short, title, uuid_text # pylint: disable=wrong-import-position
 
 BLUEZ, ADAPTER, DEVICE = 'org.bluez', 'org.bluez.Adapter1', 'org.bluez.Device1'
 PROPERTIES, OBJECTS = 'org.freedesktop.DBus.Properties', 'org.freedesktop.DBus.ObjectManager'
-AGENT = '/x23/bluetooth'
+AGENT = '/dkit/bluetooth'
 GONE = 60 # BlueZ only reports changes, so a device may be quiet for longer than with the dongle
 PATIENCE = 15 # seconds for one answer
 CLASSES = {1: 'computer', 2: 'phone', 3: 'network', 4: 'audio/video', 5: 'keyboard or mouse',
            6: 'printer or camera', 7: 'wearable', 8: 'toy', 9: 'health'}
 AUDIO = {1: 'headset', 2: 'hands-free', 4: 'microphone', 5: 'loudspeaker', 6: 'headphones', 7: 'portable audio',
          8: 'car audio', 9: 'set-top box', 10: 'hi-fi', 15: 'display'}
-SERVICES = {
-    0x1101: 'Serial Port', 0x1103: 'Dial-up Networking', 0x1104: 'IrMC Sync', 0x1105: 'Object Push',
-    0x1106: 'File Transfer', 0x1108: 'Headset', 0x110A: 'Audio Source', 0x110B: 'Audio Sink',
-    0x110C: 'Remote Control Target', 0x110D: 'Advanced Audio', 0x110E: 'Remote Control',
-    0x110F: 'Remote Control Controller', 0x1112: 'Headset Gateway', 0x1115: 'Network User',
-    0x1116: 'Network Access Point', 0x1117: 'Network Group', 0x111E: 'Hands-Free', 0x111F: 'Hands-Free Gateway',
-    0x1124: 'Keyboard or Mouse (HID)', 0x112D: 'SIM Access', 0x112E: 'Phone Book Client',
-    0x112F: 'Phone Book Server', 0x1130: 'Phone Book Access', 0x1131: 'Headset', 0x1132: 'Message Server',
-    0x1133: 'Message Notification', 0x1134: 'Message Access', 0x1200: 'Device Identification',
-    0x1203: 'Generic Audio', 0x1303: 'Video Source', 0x1304: 'Video Sink',
-    0x1800: 'Generic Access', 0x1801: 'Generic Attribute', 0x1802: 'Immediate Alert', 0x1803: 'Link Loss',
-    0x1804: 'Tx Power', 0x1805: 'Current Time', 0x1808: 'Glucose', 0x1809: 'Health Thermometer',
-    0x180A: 'Device Information', 0x180D: 'Heart Rate', 0x180E: 'Phone Alert Status', 0x180F: 'Battery',
-    0x1810: 'Blood Pressure', 0x1811: 'Alert Notification', 0x1812: 'Human Interface Device',
-    0x1814: 'Running Speed and Cadence', 0x1816: 'Cycling Speed and Cadence', 0x1818: 'Cycling Power',
-    0x1819: 'Location and Navigation', 0x181A: 'Environmental Sensing', 0x181B: 'Body Composition',
-    0x181C: 'User Data', 0x181D: 'Weight Scale', 0x1822: 'Pulse Oximeter', 0x1826: 'Fitness Machine',
-    0x1844: 'Volume Control', 0x184E: 'Audio Stream Control', 0x184F: 'Broadcast Audio Scan',
-    0x1850: 'Published Audio Capabilities', 0x1855: 'Telephony and Media Audio',
-    0xFE2C: 'Google Fast Pair', 0xFE59: 'Nordic Firmware Update', 0xFE95: 'Xiaomi', 0xFEF3: 'Google'}
 VALUES = {
     0x2A00: 'Device Name', 0x2A01: 'Appearance', 0x2A04: 'Preferred Connection Parameters', 0x2A05: 'Service Changed',
     0x2A06: 'Alert Level', 0x2A07: 'Tx Power Level', 0x2A19: 'Battery Level', 0x2A1C: 'Temperature Measurement',
@@ -79,32 +59,12 @@ class AnswerLost(Exception):
     """No answer in time. A late one could be taken for the next answer, so this ends the reading."""
 
 
-def title(uuid, names):
-    number = short(uuid)
-    if number is None:
-        return str(uuid)
-    return '%s (0x%04X)' % (names[number], number) if number in names else '0x%04X' % number
-
-
 # --- the table, from BlueZ
 
 def class_name(number):
     """What a classic device says it is"""
     major, minor = number >> 8 & 31, number >> 2 & 63
     return AUDIO.get(minor, CLASSES[4]) if major == 4 else CLASSES.get(major, '')
-
-
-def hint(device):
-    """Something to recognize a device without a name by"""
-    kind = class_name(device.get('Class', 0)) or ble.KINDS.get(device.get('Appearance', 0) >> 6, '')
-    if kind and kind != ble.KINDS[0]:
-        return kind
-    for number in device.get('ManufacturerData', {}):
-        return ble.MAKERS.get(number, 'maker 0x%04x' % number)
-    for uuid in [*device.get('ServiceData', {}), *device.get('UUIDs', [])]:
-        if short(uuid) in ble.SERVICES:
-            return ble.SERVICES[short(uuid)]
-    return ''
 
 
 class Devices:
@@ -143,8 +103,38 @@ class Devices:
         self.call('/org/bluez', 'org.bluez.AgentManager1', 'RequestDefaultAgent', '(o)', AGENT)
         self.restore = bool(self.settings.get('Pairable'))
         self.pairable(False)
-        self.call(self.adapter, ADAPTER, 'SetDiscoveryFilter', '(a{sv})', {'Transport': GLib.Variant('s', 'auto')})
-        self.call(self.adapter, ADAPTER, 'StartDiscovery')
+
+    def search(self, table, screen):
+        """Fills the table until Ctrl+C. Returns False if Bluetooth was switched off."""
+        self.table = table
+        way, again = 'auto', 0
+        if isinstance(table, ble.Trackers):
+            way, again = 'le', 2
+        elif isinstance(table, ble.Finder):
+            way, again = ('le', 1) if 'LE' in self.device(table.key).get('kinds', ()) else ('bredr', 0)
+        # With a limit for the signal BlueZ reports every change of it, not only big ones
+        wanted = {'Transport': GLib.Variant('s', way), 'RSSI': GLib.Variant('n', -127)}
+        try:
+            self.call(self.adapter, ADAPTER, 'SetDiscoveryFilter', '(a{sv})', wanted)
+            self.call(self.adapter, ADAPTER, 'StartDiscovery')
+            while self.settings.get('Powered'):
+                self.wait(again or 1)
+                if screen:
+                    ble.draw(table)
+                if again and self.settings.get('Powered'):
+                    # The chip reports a device once in 10 seconds, but anew after each start
+                    self.stop()
+                    try:
+                        self.call(self.adapter, ADAPTER, 'StartDiscovery')
+                    except GLib.Error:
+                        self.wait(1) # the message that Bluetooth was switched off may come later
+                        if self.settings.get('Powered'):
+                            raise
+            return False
+        except KeyboardInterrupt:
+            return True
+        finally:
+            self.stop()
 
     def stop(self):
         """Ends the search, BlueZ forgets the strangers by itself."""
@@ -189,8 +179,8 @@ class Devices:
             device['kinds'].add('LE')
         kind = 'both' if len(device['kinds']) > 1 else 'class' if 'classic' in device['kinds'] else 'LE'
         key = device['Address'].lower(), device.get('AddressType') == 'random'
-        self.table.update(key, device['RSSI'], clean(device.get('Name', '').encode('utf-8', 'replace')), hint(device),
-                          bool(device.get('Connectable', True)) or 'classic' in device['kinds'], kind)
+        self.table.update(key, device['RSSI'], hint=class_name(device.get('Class', 0)), kind=kind,
+                          opens=bool(device.get('Connectable', True)) or 'classic' in device['kinds'], info=information(device))
 
     def wait(self, seconds):
         end = time.monotonic() + seconds
@@ -253,12 +243,6 @@ class Item:
         self.__dict__.update(values)
 
 
-def uuid_text(raw):
-    """A UUID as LE sends it, last byte first"""
-    text = raw[::-1].hex()
-    return text if len(raw) == 2 else '-'.join((text[:8], text[8:12], text[12:16], text[16:20], text[20:]))
-
-
 class LowEnergy(Link):
     """Reads the services and values of an LE device. It only sends questions."""
     def __init__(self, address, random):
@@ -288,7 +272,7 @@ class LowEnergy(Link):
             handle = data[1:3] if len(data) > 2 else b'\0\0'
             self.send(b'\x01' + data[:1] + handle + (b'\x0a' if data[0] in (4, 6, 8, 16) else b'\x06'))
 
-    def subscribe(self, handle, value):
+    def subscribe(self, _characteristic, handle, value):
         """The only thing this program ever writes: 1 notify, 2 indicate, 0 nothing any more"""
         self.ask(struct.pack('<BHH', 0x12, handle, value))
 
@@ -493,23 +477,17 @@ def list_records(records, report):
 
 # --- the report about one device
 
-def announced(device, report):
-    """What it tells everybody, this needs no connection"""
-    report.add('\nWhat it announces:')
+def information(device):
+    """What BlueZ knows from the advertisements, in the form of ble.advertised()"""
+    uuid = lambda text: text.lower() if short(text) is None else short(text)
+    info = {'makers': {n: bytes(v) for n, v in device.get('ManufacturerData', {}).items()},
+            'data': {uuid(u): bytes(v) for u, v in device.get('ServiceData', {}).items()},
+            'services': [uuid(u) for u in device.get('UUIDs', [])]}
     name = clean(device.get('Name', '').encode('utf-8', 'replace'))
-    lines = [('Name', name or '-'), ('Signal', '%d dBm' % device['RSSI'] if 'RSSI' in device else '-')]
-    if device.get('Class'):
-        lines.append(('Kind', '%s (0x%06x)' % (class_name(device['Class']) or 'unknown', device['Class'])))
-    if device.get('Appearance'):
-        lines.append(('Appearance', ble.show(struct.pack('<H', device['Appearance']), 'kind')))
-    for number, value in device.get('ManufacturerData', {}).items():
-        lines.append(('Maker', '%s: %s' % (ble.MAKERS.get(number, '0x%04x' % number), bytes(value).hex(' '))))
-    for uuid, value in device.get('ServiceData', {}).items():
-        lines.append(('Data', '%s: %s' % (title(uuid, SERVICES), bytes(value).hex(' '))))
-    for uuid in device.get('UUIDs', []):
-        lines.append(('Service', title(uuid, SERVICES)))
-    for name, text in lines:
-        report.add('  %-14s %s' % (name, text))
+    for key, value in (('name', name), ('appearance', device.get('Appearance')), ('tx', device.get('TxPower'))):
+        if value not in (None, '', 0):
+            info[key] = value
+    return info
 
 
 def connect(kind, *arguments):
@@ -523,64 +501,26 @@ def connect(kind, *arguments):
             time.sleep(1)
 
 
-def pulse(value):
-    """Heart rate, the number is one or two bytes long"""
-    if len(value) < 2 or value[0] & 1 and len(value) < 3:
-        return ble.show(value)
-    return '%d per minute  %s' % (value[1] | (value[2] << 8 if value[0] & 1 else 0), value.hex(' '))
-
-
-def notifications(link, found, seconds, report):
-    """Subscribes to everything the device offers, shows what comes and takes it back."""
-    report.add('\nNotifications, for %d seconds:' % seconds)
-    names, handles = {}, []
-    try:
-        for c, handle in found:
-            if not c.properties & 0x30:
-                continue
-            try:
-                link.subscribe(handle, 1 if c.properties & 0x10 else 2)
-                handles.append(handle)
-                names[c.value_handle] = c
-            except Refused as e:
-                report.add('  %s: %s' % (c.name, e.reason))
-        print('  Subscribed to %d of %d. Ctrl+C ends it.' % (len(handles), len(found)), flush=True)
-        start, count = time.monotonic(), 0
-        for number, value in link.listen(start + seconds) if handles else ():
-            c = names.get(number)
-            if not c:
-                continue
-            count += 1
-            how = ble.ABOUT.get(short(c.uuid), ('', ''))[1]
-            text = pulse(value) if short(c.uuid) == 0x2A37 else ble.show(value, how)
-            report.add('  %5.1f s  %s\n           %s' % (time.monotonic() - start, c.name, text))
-        report.add('  Received: %d' % count)
-    except KeyboardInterrupt:
-        report.add('  Stopped.')
-    for handle in handles:
-        try:
-            link.subscribe(handle, 0)
-        except Refused:
-            pass # it also ends with the connection
-
-
-def read_low_energy(key, report, seconds):
+def read_low_energy(key, report, seconds, info):
     print('\nConnecting over Bluetooth LE ...', flush=True)
     link = connect(LowEnergy, *key)
     try:
         state = {}
         ble.read_all(link, report, state)
+        if link.encrypted():
+            report.add('The connection was encrypted: this phone and the device were paired before,\n'
+                       'so this does not show what a stranger can read.')
+        elif state.get('found'):
+            ble.check(key, info, state, report)
         if seconds and state.get('news'):
-            notifications(link, state['news'], seconds, report)
+            ble.notifications(link, state['news'], seconds, report)
         elif seconds:
             report.add('\nIt has no notifications.')
-        if link.encrypted():
-            report.add('The connection was encrypted: this phone and the device were paired before.')
     finally:
         link.close()
 
 
-def read_classic(key, report, _seconds=0):
+def read_classic(key, report, _seconds, _info):
     print('\nConnecting over classic Bluetooth ...', flush=True)
     link = connect(Classic, key[0])
     try:
@@ -589,32 +529,24 @@ def read_classic(key, report, _seconds=0):
         link.close()
 
 
-def ask_seconds():
-    """How long to wait for notifications, 0 without them"""
-    while True:
-        answer = input('Also wait for notifications, like a pulse? The phone subscribes to them,\n'
-                       'this writes a setting to the device. Seconds, or Enter = no: ').strip()
-        if not answer:
-            return 0
-        if answer.isdecimal() and 0 < int(answer) <= 3600:
-            return int(answer)
-        print('Type a number from 1 to 3600.')
-
-
 def look(devices, key, folder):
     device = devices.device(key)
     kinds = device.get('kinds', set())
     seconds = 0
     if 'LE' in kinds and device.get('Connectable', True):
         try:
-            seconds = ask_seconds()
+            seconds = ble.ask_seconds('phone')
         except (EOFError, KeyboardInterrupt):
             print()
             return
     report = ble.Report(folder, 'Bluetooth device %s (%s, %s)' % (
         key[0], ' and '.join(sorted(kinds)), 'random' if key[1] else 'public'), 'bt')
     try:
-        announced(device, report)
+        info = information(device)
+        more = [('Address', ble.address_kind(key))]
+        if device.get('Class'):
+            more.append(('Kind', '%s (0x%06x)' % (class_name(device['Class']) or 'unknown', device['Class'])))
+        ble.announced(report, info, device.get('RSSI'), more)
         for kind, step in (('classic', read_classic), ('LE', read_low_energy)):
             if kind not in kinds:
                 continue
@@ -622,7 +554,7 @@ def look(devices, key, folder):
                 report.add('\nOver Bluetooth LE it only announces itself, it takes no connections.')
                 continue
             try:
-                step(key, report, seconds)
+                step(key, report, seconds, info)
             except (ConnectionLost, AnswerLost, Refused) as e:
                 report.add('\nNot complete: %s.' % {'ConnectionLost': 'the connection broke off. A device that insists on pairing does that',
                            'AnswerLost': 'it does not answer any more'}.get(type(e).__name__, str(e)))
@@ -636,7 +568,8 @@ def look(devices, key, folder):
 
 
 def main():
-    folder = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/x23-data')
+    trackers = '--trackers' in sys.argv
+    folder = next((a for a in sys.argv[1:] if not a.startswith('--')), os.path.expanduser('~/dkit-data'))
     for number in (signal.SIGHUP, signal.SIGTERM): # so that close() also runs if the window is closed
         signal.signal(number, lambda *_: sys.exit(1))
     screen = sys.stdout.isatty()
@@ -644,25 +577,32 @@ def main():
         devices = Devices()
     except (LookupError, GLib.Error) as e:
         sys.exit(getattr(e, 'message', None) or e.args[0])
-    try:
-        lost = False
-        try:
-            devices.start()
-            while devices.settings.get('Powered'):
-                devices.wait(1)
-                if screen:
-                    ble.draw(devices.table)
-            lost = True
-        except KeyboardInterrupt:
-            pass
-        devices.stop()
-        ble.result(devices.table, screen)
-        if lost:
+
+    def search(table, text):
+        there = devices.search(table, screen)
+        ble.result(table, screen, text)
+        return there
+
+    def find(key):
+        with table.lock:
+            name = ble.label(table.devices[key])
+        if not search(ble.Finder(key, name), 'Search ended:'):
             sys.exit('\nBluetooth was switched off.')
-        keys = [key for key, _ in sorted(devices.table.devices.items(), key=ble.order)]
+        print()
+
+    try:
+        devices.start()
+        table = ble.Trackers(ble.seen_trackers(folder)) if trackers else ble.Table('type', GONE)
+        there = search(table, 'Trackers of this run:' if trackers else 'All devices of this run:')
+        ble.keep(table, 'bluetooth-tags' if trackers else 'bluetooth', folder, not trackers)
+        if not there:
+            sys.exit('\nBluetooth was switched off.')
+        if trackers:
+            return
+        keys = [key for key, _ in sorted(table.devices.items(), key=ble.order)]
         if keys and sys.stdin.isatty():
             print('\nLook at one of your own devices: the phone connects to it and reads what it gives away.')
-            ble.choose(keys, lambda key: look(devices, key, folder))
+            ble.choose(keys, lambda key: look(devices, key, folder), find)
     except GLib.Error as e:
         sys.exit('Bluetooth does not work: ' + e.message)
     finally:

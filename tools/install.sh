@@ -1,13 +1,13 @@
 #!/bin/bash
-# Wi-Fi, Bluetooth and NFC test tools with icons for Droidian on the Volla Phone X23
-# (vidofnir). Run it in Droidian, with internet:
+# Wi-Fi, Bluetooth and NFC test tools with icons for a phone with Droidian.
+# Run it there, with internet:
 #
 #   sudo bash install.sh               install all tools and their icons
 #   sudo bash install.sh nmap nfc      only these, others stay as they are
 #   sudo bash install.sh --remove      remove the icons and commands, the
 #                                      packages and drivers stay
 #
-# The icons start "x23 <tool>". Each tool is one file, apps/<tool>.sh. To add
+# The icons start "dkit <tool>". Each tool is one file, apps/<tool>.sh. To add
 # a tool, add a file with
 #
 #   NAME, COMMENT, COLOR, ICON, ORDER   its icon and the place in the folder Tools
@@ -19,12 +19,15 @@
 # There is one more command:
 #
 #   mon on [channel]   monitor mode, on the USB adapter if one is plugged in,
-#                      otherwise on the built-in Wi-Fi with wlan_mt6789_monitor.ko
+#                      otherwise on the built-in Wi-Fi if its driver can do that
 #   mon off            normal Wi-Fi again
 #
 # The built-in Wi-Fi only listens. Reaver, Wifite and hcxdumptool send their own frames
 # and need a USB Wi-Fi adapter. The drivers come from this repository: if the folder
 # "drivers" is next to the folder "tools" (or in it), they are installed, too.
+#
+# What only one phone has is in devices/<code name>.sh. Tested with the Volla Phone X23
+# (vidofnir). Other phones use devices/generic.sh until they have a file of their own.
 #
 # The tool power-saver also turns off the "screen off power saver" of Droidian, which
 # breaks USB devices while the screen is off. Its icon switches it on for longer battery
@@ -33,12 +36,14 @@
 # Only test networks, devices and cards you own or are allowed to test.
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
-DEST=/usr/local/lib/x23-tools
+DEST=/usr/local/lib/dkit
 BIN=/usr/local/bin
-OLD=/usr/local/lib/x23-pentest # the names until 2026-12-28, with the command pentest
 
 [ -f "$SRC/lib/install.sh" ] || { echo "ERROR: the folder lib is missing next to this script" >&2; exit 1; }
 . "$SRC/lib/install.sh"
+. "$SRC/lib/device.sh"
+load_device "$SRC/devices"
+[ "$DEVICE_FILE" != generic ] || say "$DEVICE has no file in the folder devices, so only the general functions will work"
 
 all_tools() { # in the order of the icons
 	local f
@@ -55,23 +60,6 @@ hook() { # tool, setup | remove: runs this function of the tool if it has one
 	)
 }
 
-move_data() { # the recordings were in ~/pentest
-	local home
-	home="$(getent passwd "$OWNER" | cut -d: -f6)"
-	[ -n "$home" ] && [ -d "$home/pentest" ] || return 0
-	if [ -e "$home/x23-data" ]; then
-		say "$home/pentest was not moved, because $home/x23-data is there already. Move the files yourself."
-	elif runuser -u "$OWNER" -- mv -T "$home/pentest" "$home/x23-data"; then
-		say "The recordings are now in $home/x23-data, before they were in $home/pentest"
-	else
-		say "$home/pentest was not moved to $home/x23-data"
-	fi
-}
-remove_old() {
-	[ "$(readlink "$BIN/pentest")" != "$OLD/pentest.sh" ] || rm -f "${BIN:?}/pentest"
-	rm -rf "${OLD:?}" "${OLD:?}.new"
-}
-
 if [ "$1" = --remove ]; then
 	[ $# = 1 ] || die "--remove removes all icons, it takes no names"
 	TOOLS="$(all_tools)"
@@ -80,9 +68,8 @@ if [ "$1" = --remove ]; then
 		hook "$t" remove || say "$t was not set back"
 		remove_icon "$t"
 	done
-	rm -f "${BIN:?}/x23" "${BIN:?}/mon"
+	rm -f "${BIN:?}/dkit" "${BIN:?}/mon"
 	rm -rf "${DEST:?}" "${DEST:?}.new"
-	remove_old
 	say "The icons and commands are removed. The packages, the USB Wi-Fi drivers and the tools in /opt stay."
 	exit 0
 fi
@@ -91,12 +78,6 @@ for t in "$@"; do
 	[ -f "$SRC/apps/$t.sh" ] || die "there is no tool $t. The tools are: $(all_tools | tr '\n' ' ')"
 done
 TOOLS="${*:-$(all_tools)}"
-if [ $# != 0 ] && [ -d "$OLD/tools" ]; then
-	TOOLS="$(for t in $(all_tools); do
-		if [ -f "$OLD/tools/$t.sh" ] || printf '%s\n' "$@" | grep -qx -- "$t"; then echo "$t"; fi
-	done)"
-	say "The tools are installed under older names, so all of them are updated"
-fi
 
 # --- packages and downloads
 
@@ -105,7 +86,6 @@ say "Installing the packages"
 apt-get -q update || say "the package lists were not updated, trying with the old ones"
 install_packages iw $(for t in $TOOLS; do (. "$SRC/apps/$t.sh"; echo "$PACKAGES"); done) || die "the packages were not installed"
 
-move_data
 for t in $TOOLS; do
 	say "Setting up $t"
 	hook "$t" setup || { say "$t was not set up, its icon will not work. The other tools are not affected."; FAILED="$FAILED $t"; }
@@ -119,18 +99,17 @@ usb_driver 8188eu
 # --- commands and icons
 
 say "Adding the commands and icons"
-rm -rf "${DEST:?}.new" && mkdir -p "$DEST.new/lib" "$DEST.new/apps" || die "cannot write to $DEST.new"
+rm -rf "${DEST:?}.new" && mkdir -p "$DEST.new/lib" "$DEST.new/apps" "$DEST.new/devices" || die "cannot write to $DEST.new"
 [ $# = 0 ] || [ ! -d "$DEST/apps" ] || cp "$DEST"/apps/* "$DEST.new/apps/"
-cp "$SRC/x23.sh" "$DEST.new/" && cp "$SRC/lib/common.sh" "$SRC/lib/wifi.sh" "$SRC/lib/emv.py" "$SRC/lib/ble.py" "$DEST.new/lib/" || die "cannot copy the commands"
+cp "$SRC/dkit.sh" "$DEST.new/" && cp "$SRC"/devices/*.sh "$DEST.new/devices/" && cp "$SRC/lib/common.sh" "$SRC/lib/device.sh" "$SRC/lib/wifi.sh" "$SRC/lib/emv.py" "$SRC/lib/ble.py" "$SRC/lib/ble_record.py" "$DEST.new/lib/" || die "cannot copy the commands"
 for t in $TOOLS; do cp "$SRC/apps/$t".* "$DEST.new/apps/" || die "cannot copy $t"; done
 for f in "$DEST.new"/*.sh "$DEST.new"/*/*.sh; do bash -n "$f" || die "${f##*/} is damaged"; done
-chmod -R u=rwX,go=rX "$DEST.new" && chmod 755 "$DEST.new/x23.sh"
+chmod -R u=rwX,go=rX "$DEST.new" && chmod 755 "$DEST.new/dkit.sh"
 rm -rf "${DEST:?}" && mv "$DEST.new" "$DEST" || die "cannot write to $DEST"
-ln -sfn "$DEST/x23.sh" "$BIN/x23" && ln -sfn "$DEST/x23.sh" "$BIN/mon" || die "cannot write to $BIN"
-remove_old
+ln -sfn "$DEST/dkit.sh" "$BIN/dkit" && ln -sfn "$DEST/dkit.sh" "$BIN/mon" || die "cannot write to $BIN"
 
 for t in $TOOLS; do
-	(. "$SRC/apps/$t.sh"; icon "$t" "$NAME" "$COMMENT" "$COLOR" "$ICON" "$BIN/x23 $t")
+	(. "$SRC/apps/$t.sh"; icon "$t" "$NAME" "$COMMENT" "$COLOR" "$ICON" "$BIN/dkit $t")
 done
 
 [ -z "$FAILED" ] || say "Not set up, look above for the reason:$FAILED"

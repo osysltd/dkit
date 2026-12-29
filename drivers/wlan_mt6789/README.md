@@ -80,10 +80,8 @@ On Debian (also in WSL), as root, from this folder. The scripts work in
 
 ```sh
 bash ../toolchain/01-apt.sh
-bash ../toolchain/02-get.sh arm64 linux-headers-5.10.168-volla-vidofnir
-bash ../toolchain/02-get.sh amd64 clang-android-12.0-r416183b
-bash ../toolchain/03-unpack.sh https://github.com/droidian-devices/linux-android-volla-vidofnir.git
-git -C /root/x23/kern update-ref --no-deref HEAD 51a647e4f350877a48a595916bd0ee77d2f63f7f
+bash ../toolchain/02-get.sh
+bash ../toolchain/03-unpack.sh
 bash build/01-tree.sh
 bash build/02-hdrs.sh
 bash build/03-patch.sh
@@ -100,13 +98,20 @@ With this kernel commit the result is identical to the module in the repository:
 f7cd871bed6ccfb7f565d1bb44b204a32e8f274a74bf450294d7f525b073b114
 ```
 
-For another kernel version, change the package name and the commit. `modinfo`
-must then show a `vermagic` equal to that of the kernel.
+`../build-all.sh` does all of this for all drivers and compares the results with the
+files in the repository.
+
+### Another kernel version
+
+Change `RELEASE` and `COMMIT` in [`../toolchain/kernel.sh`](../toolchain/kernel.sh) and
+run `build-all.sh --update` as root. It replaces the drivers in the repository only if
+all five have the `vermagic` of the kernel and need nothing that the kernel does not
+export. If a patch no longer fits, it stops and shows where.
 
 ## Files
 
 - `patches/monitor.patch` – the change to the `gen4m` source, 10 files
-- [`../toolchain`](../toolchain) – packages, compiler and headers, kernel source, for all drivers
+- [`../toolchain`](../toolchain) – version of the kernel, compiler, headers and source, for all drivers
 - `build/01` to `04` – source tree, headers, patch, build; `05` compares the result with the
   stock driver, built the same way as `stock` before the patch
 - `build/patch.js` – makes the changes of `monitor.patch` in a source tree:

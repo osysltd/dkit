@@ -149,17 +149,18 @@ sudo bash tools/install.sh nmap nfc     # only these
 sudo bash tools/install.sh --remove     # removes the icons
 ```
 
-It adds the USB Wi-Fi drivers and puts the icons into the folder **Tools** of the app
-list:
+It adds the USB Wi-Fi drivers and the command `dkit` (device kit), and puts the icons into
+the folder **Tools** of the app list:
 
 - Wi-Fi: Airodump, Horst, Kismet, Termshark, hcxdumptool, OneShot, Reaver, Wifite
 - network: Nmap, Zenmap, mitmproxy, Bettercap
 - Bluetooth: a table of the devices around, a pairing demo, the nRF52840 dongle
 - cards: NFC, ChameleonMini, Proxmark3, USB smart card readers, lists of known keys
-- phone: switches for SSH and for the screen off power saver
+- phone: a check of the known weak points, saved kernel crashes, switches for SSH and for
+  the screen off power saver
 
 What each icon does is in [`tools/README.md`](tools/README.md).
-Recordings are saved in `~/x23-data`. The installer also turns off the screen off power
+Recordings are saved in `~/dkit-data`. The installer also turns off the screen off power
 saver, which breaks USB devices.
 
 SSH is on by default and reachable from every network the phone is in. The icon
@@ -168,6 +169,9 @@ means no SSH at all: tap the icon again to open it. Only test networks
 and devices you own or are allowed to test.
 
 ## If something goes wrong
+
+If Droidian starts but something does not work, tap the icon **Doctor** or run `dkit doctor`:
+it checks most of the points below and says what to do.
 
 Volla OS stays available: restart and choose it in the boot menu. If the menu
 does not come up, take the card out.
@@ -205,9 +209,12 @@ To remove Droidian, delete its entry in Volla Boot Manager.
   RevG with MIFARE Classic and DESFire in one
 - [`firmware/proxmark3/`](firmware/proxmark3/README.md) – client for the phone and firmware for the
   Proxmark3 RDV1, RDV2, RDV3 and Easy
-- `drivers/toolchain/` – downloads the compiler and the kernel headers to build the drivers
+- `drivers/build-all.sh` – builds all drivers and compares them with those in the repository
+- `drivers/toolchain/` – the version of the kernel, and the download of the compiler, the
+  headers and the source
 - `tools/install.sh` – installer for the tools with icons
 - [`tools/`](tools/README.md) – the tools, one file each, and the code
   they share
+- `tests/run.sh` – the tests, they run on a PC with Linux or WSL and need no phone
 
 The images are not in the repository because of their size.

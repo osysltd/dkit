@@ -23,7 +23,7 @@ left out because of their size.
 [`tools/install.sh`](../../tools/install.sh) unpacks the client to
 `/opt/proxmark3` and adds the icon **Proxmark3** with a menu: recognize a card, find the
 keys of a MIFARE Classic and save it, open the console, write the firmware. Saved cards
-are in `~/x23-data/proxmark3`. The console without the menu:
+are in `~/dkit-data/proxmark3`. The console without the menu:
 
 ```sh
 /opt/proxmark3/bin/proxmark3 /dev/ttyACM0

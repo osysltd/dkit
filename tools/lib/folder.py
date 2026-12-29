@@ -3,7 +3,7 @@
 import ast, subprocess, sys
 
 FOLDERS = ['org.gnome.desktop.app-folders', 'folder-children']
-FOLDER = 'org.gnome.desktop.app-folders.folder:/org/gnome/desktop/app-folders/folders/x23/'
+FOLDER = 'org.gnome.desktop.app-folders.folder:/org/gnome/desktop/app-folders/folders/dkit/'
 
 def read(schema, key):
     text = subprocess.run(['gsettings', 'get', schema, key], capture_output=True, text=True, check=True).stdout
@@ -13,7 +13,7 @@ def write(schema, key, value):
     if value != read(schema, key):
         subprocess.run(['gsettings', 'set', schema, key, str(value) if value else '@as []'], check=True)
 
-ours = ['x23-%s.desktop' % t for t in sys.argv[2:]]
+ours = ['dkit-%s.desktop' % t for t in sys.argv[2:]]
 apps, folders = read(FOLDER, 'apps'), read(*FOLDERS)
 if sys.argv[1] == 'add':
     apps += [i for i in ours if i not in apps]
@@ -22,9 +22,7 @@ else:
 if apps:
     write(FOLDER, 'name', 'Tools')
     write(FOLDER, 'apps', apps)
-    write(*FOLDERS, folders + ['x23'] * ('x23' not in folders))
+    write(*FOLDERS, folders + ['dkit'] * ('dkit' not in folders))
 else:
-    write(*FOLDERS, [f for f in folders if f != 'x23'])
+    write(*FOLDERS, [f for f in folders if f != 'dkit'])
     subprocess.run(['gsettings', 'reset-recursively', FOLDER], check=True)
-# older versions of the scripts put them into the favorites
-write('sm.puri.phosh', 'favorites', [i for i in read('sm.puri.phosh', 'favorites') if i not in ours])

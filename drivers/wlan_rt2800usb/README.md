@@ -62,11 +62,13 @@ On Debian (also in WSL), as root, from the root of the repository:
 
 ```sh
 bash drivers/toolchain/01-apt.sh
-bash drivers/toolchain/02-get.sh arm64 linux-headers-5.10.168-volla-vidofnir
-bash drivers/toolchain/02-get.sh amd64 clang-android-12.0-r416183b
-bash drivers/toolchain/03-unpack.sh https://github.com/droidian-devices/linux-android-volla-vidofnir.git
+bash drivers/toolchain/02-get.sh
+bash drivers/toolchain/03-unpack.sh
 bash drivers/wlan_rt2800usb/build/build.sh
 ```
+
+`drivers/build-all.sh` builds all drivers at once. The version of the kernel is in
+[`../toolchain/kernel.sh`](../toolchain/kernel.sh).
 
 ## Files
 

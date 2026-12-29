@@ -15,9 +15,9 @@ run() {
 	m="$(ask "Enter = 1: ")"
 	trap : INT
 	case "$m" in
-	''|1) bettercap -iface wlan0 -eval "net.probe on; set ticker.commands 'clear; net.show'; set ticker.period 3; ticker on";;
-	2) bettercap -iface wlan0 -eval "ble.recon on; set ticker.commands 'clear; ble.show'; set ticker.period 3; ticker on";;
-	3) bettercap -iface wlan0;;
+	''|1) bettercap -iface "$WIFI" -eval "net.probe on; set ticker.commands 'clear; net.show'; set ticker.period 3; ticker on";;
+	2) bettercap -iface "$WIFI" -eval "ble.recon on; set ticker.commands 'clear; ble.show'; set ticker.period 3; ticker on";;
+	3) bettercap -iface "$WIFI";;
 	*) stop "There is no $m.";;
 	esac
 }

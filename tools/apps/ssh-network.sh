@@ -12,7 +12,7 @@ ORDER=182
 PACKAGES=""
 ROOT=yes
 
-CONF=/etc/ssh/sshd_config.d/10-x23-usb-only.conf
+CONF=/etc/ssh/sshd_config.d/10-dkit-usb-only.conf
 USB_IP=10.15.19.82        # the phone, set by /usr/bin/usb-tethering
 USB_NET=10.15.19.0/24
 SSHD=/usr/sbin/sshd

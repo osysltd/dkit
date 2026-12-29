@@ -93,15 +93,15 @@ written again if something goes wrong.
 
 ## Use
 
-The icon **Chameleon** on the phone, or `x23 chameleon`: choose the slot and its card
-type, save the card to a file in `~/x23-data` or load one, and type commands such as
+The icon **Chameleon** on the phone, or `dkit chameleon`: choose the slot and its card
+type, save the card to a file in `~/dkit-data` or load one, and type commands such as
 `UID?`, `UID=RANDOM` or `HELP`. `DF_SETHDR` changes what a DESFire card says about itself, for
 example `DF_SETHDR=ATS 067500810280`, with the names `ATS`, `ATQA`, `ManuID`, `HwType`,
 `HwSubtype`, `HwVers`, `HwProtoType`, `SwType`, `SwSubtype`, `SwVers`, `SwProtoType`,
 `BatchNo` and `ProdDate`.
 
 `auto: read, clone and log cards` keeps the device in reader mode and waits for a card. When
-one arrives it reads what it can and writes a line to a log in `~/x23-data/auto`: a MIFARE
+one arrives it reads what it can and writes a line to a log in `~/dkit-data/auto`: a MIFARE
 Classic card is read with the keys of the icon **Key lists**, its dump is written to the next
 slot (the oldest is overwritten when all slots are full) and saved as a `.bin`, so the slot
 emulates the card and the buttons still switch between the captured cards. The green LED

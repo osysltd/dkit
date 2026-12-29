@@ -1,9 +1,9 @@
 #!/bin/bash
-# Added by tools/install.sh as the commands "x23" and "mon". Starts one tool from
+# Added by tools/install.sh as the commands "dkit" and "mon". Starts one tool from
 # the folder apps, prepares Wi-Fi for it and puts normal Wi-Fi back when the tool ends
 # or its window is closed.
 #
-#   x23 <tool>         x23 alone lists the tools
+#   dkit <tool>        dkit alone lists the tools
 #   mon on [channel]   monitor mode
 #   mon off            normal Wi-Fi again
 
@@ -11,11 +11,13 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 SELF="$(readlink -f "$0")"
 DIR="${SELF%/*}"
 [ "${0##*/}" != mon ] || set -- mon "$@"
+. "$DIR/lib/device.sh"
+load_device "$DIR/devices"
 
 usage() {
 	local f
 	echo "mon on [channel] | mon off"
-	echo "x23 <tool>, the tools are:"
+	echo "dkit <tool>, the tools are:"
 	for f in "$DIR"/apps/*.sh; do (
 		. "$f"
 		f="${f##*/}"
