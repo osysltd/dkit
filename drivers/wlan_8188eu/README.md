@@ -36,9 +36,9 @@ sudo depmod -a
 
 Then plug in the adapter. No restart is needed.
 
-| File | Goes to | SHA-256 |
-|---|---|---|
-| `8188eu.ko` | `/usr/lib/modules/<kernel>/updates/` | `30c1b395cb53cd437089366372b2e93fb4269f69e41055f94052f17a7da833df` |
+| File | Goes to |
+|---|---|
+| `8188eu.ko` | `/usr/lib/modules/<kernel>/updates/` |
 
 ## Use
 
@@ -55,6 +55,11 @@ With the tools installed, `mon on` does the same. The built-in Wi-Fi stays
 connected. If nothing appears: `sudo dmesg | tail -30`.
 
 ## Build
+
+The [source manifest](source-manifest.json) pins the original tree and the
+files affected by the compatibility patch. The build checks the export first
+and the affected files again after patching. Keep the whole checkout for the
+[shared checks](../../build/README.md).
 
 The source is [aircrack-ng/rtl8188eus](https://github.com/aircrack-ng/rtl8188eus), commit
 `af3bf004458f76b7aec33e9ba552cd382ed1f5c3`, with `patches/kernel-5.10-cfi.patch`. The kernel

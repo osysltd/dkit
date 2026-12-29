@@ -16,14 +16,41 @@ needed to prepare the files.
   (Settings → System → Volla Boot Manager)
 - an SD card of 32 GB or more. **It will be erased.**
 - about 12 GB free in the internal storage of the phone
-- a PC with Linux, or Windows with WSL, to unpack `vendor.img`
+- a PC with Windows for automatic preparation, or Linux or WSL for the manual steps
+
+## Prepare the folder on Windows
+
+Use a Git checkout, Windows PowerShell 5.1, Git and `curl.exe` on PATH.
+Allow 8 GB of free space on a drive that supports files larger than 4 GB.
+Run [Prepare-Upload.ps1](Prepare-Upload.ps1) from PowerShell:
+
+```powershell
+.\Prepare-Upload.ps1
+```
+
+Each run downloads both ZIPs below and verifies the archives and four images
+against the checksums in this guide. It reads the vendor partition directly
+from the compressed sparse image. No WSL or temporary `super.raw` is needed.
+If a download expires or a check fails, the script stops before replacing
+`droidian`. A successful rerun preserves the old folder as `.upload-previous-<id>`.
+
+The script includes current working copies and new files visible to Git.
+New folders with files are picked up automatically. Review `git status --short`
+for private files first. The script leaves out itself, Git metadata (including
+`.gitignore`, `.gitattributes` and `.gitmodules`), local images, calibration
+backups and previous output. Copy the **entire `droidian` folder** into
+`Download` in internal storage. Check that the installer is at
+`Download/droidian/install-droidian-x23.sh`, then [continue with step 4](#4-install-in-volla-boot-manager).
 
 ## 1. Download
 
+Download both ZIP files for the Volla Phone X23 (`vidofnir`). The first contains
+three ready-to-use images. The second contains the source for `vendor.img`.
+
 | Download | Size | Take from it |
 |---|---|---|
-| [Droidian nightly for vidofnir](https://github.com/droidian-images/droidian/releases/tag/nightly), the file `droidian-OFFICIAL-phosh-phone-volla_vidofnir-api32-arm64-next_20261115.zip` | 1.7 GB | `userdata.img`, `boot.img`, `vendor_boot.img` from the folder `data` |
-| [Halium 12 Bootstrap from Volla](https://volla.tech/filedump/volla-vidofnir-12.0-ubports-installer-bootstrap-v3.zip) | 0.5 GB | `super.img`, only to make `vendor.img` from it (step 2) |
+| [Download Droidian nightly · 2026-11-15 (ZIP)](https://github.com/droidian-images/droidian/releases/download/nightly/droidian-OFFICIAL-phosh-phone-volla_vidofnir-api32-arm64-next_20261115.zip) | 1.7 GB | Extract `userdata.img`, `boot.img` and `vendor_boot.img` from `data/`. |
+| [Download Volla Halium 12 Bootstrap v3 (ZIP)](https://volla.tech/filedump/volla-vidofnir-12.0-ubports-installer-bootstrap-v3.zip) | 0.5 GB | Use only `super.img` to [make `vendor.img`](#2-make-vendorimg). |
 | this repository | 10 MB | `install-droidian-x23.sh` and, if you want them, the folder `drivers` |
 
 - **Ignore the rest of both archives.** `flash_all.sh` and the other images are
@@ -31,8 +58,10 @@ needed to prepare the files.
 - **Use the nightly, not release 101.** Its kernel 5.10.160 has no driver for
   one of the displays used in the X23 (`qcg`), and the installer refuses that
   combination.
-- The nightly page always holds the newest build. If the date in the file name
-  is later than 20261115, the checksums below no longer apply to its files.
+- If the Droidian download expires, open the [nightly release](https://github.com/droidian-images/droidian/releases/tag/nightly)
+  and choose the ZIP starting with `droidian-OFFICIAL-phosh-phone-volla_vidofnir-api32-arm64-next_`.
+  Take all three images from the same ZIP. The Droidian checksums below apply
+  only to the tested build dated `20261115`.
 
 ## 2. Make vendor.img
 
@@ -48,10 +77,12 @@ dd if=super.raw of=vendor.img bs=1M skip=1 count=930
 
 `super.raw` shows a size of 9.7 GB and can be deleted afterwards.
 
-Checksums, in case you want to compare:
+Checksums for the two downloads and the extracted files:
 
 | File | Size in bytes | SHA-256 |
 |---|---|---|
+| `Droidian ZIP` | 1700064393 | `718861ef31f780d7419fca7d5b0a84c7307d590468248c4431b5477c0985a6d6` |
+| `Volla ZIP` | 500685752 | `da18b5498ebae0267be894fff73bfd629be73967cf33f071d571ffc3ef46ce97` |
 | `userdata.img` | 4327071324 | `55911191702506d166f5d14e396c9d725673bedad46f85ebe3dc00acd2c7e9b0` |
 | `boot.img` | 36335616 | `70d0cadba1021b91bec0675658d736b188e0571a4cb874653e1c4209e5779dd7` |
 | `vendor_boot.img` | 6889472 | `5638b37956a1a4f16182ca08707941b1b6906746caac9a2d782bfa4ad9072fcf` |
@@ -131,8 +162,10 @@ RTL8192EU and RTL8188ETV. Details are in the folders.
    passwd
    ```
 
-4. Copy `/var/lib/x23/x23-backup.tar.gz` to a safe place. It holds the partitions
-   with the IMEI and the calibration, which both systems share. Do not publish it.
+4. Copy the folder `/var/lib/dkit/backup` to a safe place. It holds
+   `<serial number of the phone>/backup.tar.gz` with the partitions with the IMEI and
+   the calibration, which both systems share. Do not publish it, and never write the
+   copy of one phone to another.
 
 `apt upgrade` is safe for the boot menu: the kernel packages are on hold, and
 Droidian is configured not to write its kernel over Volla OS. Before the first
@@ -155,8 +188,9 @@ the folder **Tools** of the app list:
 - Wi-Fi: Airodump, Horst, Kismet, Termshark, hcxdumptool, OneShot, Reaver, Wifite
 - network: Nmap, Zenmap, mitmproxy, Bettercap
 - Bluetooth: a table of the devices around, a pairing demo, the nRF52840 dongle
-- cards: NFC, ChameleonMini, Proxmark3, USB smart card readers, lists of known keys
-- phone: a check of the known weak points, saved kernel crashes, switches for SSH and for
+- cards: NFC, ChameleonMini, Proxmark3, USB smart card readers, lists of known keys,
+  a viewer for saved cards
+- phone: results of earlier runs, a check of the known weak points, saved kernel crashes, switches for SSH and for
   the screen off power saver
 
 What each icon does is in [`tools/README.md`](tools/README.md).
@@ -209,12 +243,16 @@ To remove Droidian, delete its entry in Volla Boot Manager.
   RevG with MIFARE Classic and DESFire in one
 - [`firmware/proxmark3/`](firmware/proxmark3/README.md) – client for the phone and firmware for the
   Proxmark3 RDV1, RDV2, RDV3 and Easy
+- [`build/`](build/README.md) – checks driver and firmware source manifests,
+  external firmware and patches offline with `python3 build/verify.py`
 - `drivers/build-all.sh` – builds all drivers and compares them with those in the repository
 - `drivers/toolchain/` – the version of the kernel, and the download of the compiler, the
   headers and the source
 - `tools/install.sh` – installer for the tools with icons
-- [`tools/`](tools/README.md) – the tools, one file each, and the code
-  they share
-- `tests/run.sh` – the tests, they run on a PC with Linux or WSL and need no phone
+- [`tools/`](tools/README.md) – the tools, in folders for Wi-Fi, network, Bluetooth, cards and
+  the phone, and the code they share
+- [`docs/qualification.md`](docs/qualification.md) – what was tested, and on which hardware
+- `tests/run.sh` – the tests, they run on a PC with Linux or WSL and need no phone. All of them,
+  one (`bash tests/run.sh doctor`) or a group (`bash tests/run.sh --group cards`)
 
 The images are not in the repository because of their size.

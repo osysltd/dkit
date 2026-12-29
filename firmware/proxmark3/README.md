@@ -58,13 +58,12 @@ its old bootloader, read back without errors, and the client works with it.
 
 ## Build
 
+The [source manifest](source-manifest.json) pins one unmodified tree for the
+client and both firmware files. The build checks the Git identity before
+creating worktrees. Keep the whole checkout and the Python and Git versions
+listed in the [integrity guide](../../build/README.md).
+
 `build/build.sh` builds all three files on a PC with Debian 13. The license is GPL 3 or
 later, see `LICENSE.txt`.
 
-| File | SHA-256 |
-|---|---|
-| `proxmark3-arm64.tar.xz` | `47d9d6b011a58fb079ac2b1657eab8643a1c98e388310633867d4589121ad026` |
-| `fullimage.elf` | `274c10937e8eda861d0b414f43e5206680eb1a650d224f8ae8f767024a3085fa` |
-| `bootrom.elf` | `f05ba1e73aeb9c43b92c4aa446bd0a003713db8c4c091d6de222f6b545fd7b9e` |
-
-The sums change with every build, because the time of the build is part of the files.
+The build includes timestamps, so two builds can produce different bytes.

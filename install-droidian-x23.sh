@@ -53,7 +53,8 @@
 #   - x23-display: the display service gets the display before the
 #     picture-quality service "pq", otherwise the screen stays black
 #   - x23-setup: grows the file system and saves the partitions with IMEI and
-#     calibration, which both systems share, to /var/lib/x23/x23-backup.tar.gz
+#     calibration, which both systems share, to
+#     /var/lib/dkit/backup/<serial number of the phone>/backup.tar.gz
 #   - x23-wait-sim: the modem service starts after the SIM card was read,
 #     otherwise the mobile network is missing after some starts
 #   - the reminder of GNOME to donate is off, it came up again and again
@@ -321,6 +322,32 @@ add x23/usr/local/sbin/x23-setup "$PROG" '#!/bin/sh
 D=/var/lib/x23
 P=/dev/disk/by-partlabel
 
+# The same as in tools/lib/device.sh
+phone_serial() {
+	s="$({ tr -d "\" " < /proc/bootconfig; tr " " "\n" < /proc/cmdline; } 2>/dev/null |
+		sed -n "s/^androidboot\.serialno=\([A-Za-z0-9][A-Za-z0-9._-]*\)\$/\1/p" | head -n 1)"
+	echo "${s:-unknown}"
+}
+B="/var/lib/dkit/backup/$(phone_serial)/backup.tar.gz"
+
+# Each phone has its own copy, also if the SD card moves to another one
+save_partitions() {
+	[ ! -s "$B" ] || return 0
+	T="$(mktemp -d -p "$D")" || return 0
+	for p in nvram nvdata nvcfg persist protect1 protect2; do
+		[ -e "$P/$p" ] && dd if="$P/$p" of="$T/$p.img" bs=1M
+	done
+	if [ -s "$T/nvram.img" ] && [ -s "$T/nvdata.img" ] && mkdir -p "${B%/*}" && chmod 700 "${B%/*}" &&
+		tar -czf "$B.new" -C "$T" . && chmod 600 "$B.new" && chown droidian: "${B%/*}" "$B.new" && mv "$B.new" "$B"; then
+		echo "the partitions with IMEI and calibration are saved in /var/lib/dkit/backup"
+	else
+		rm -f "$B.new"
+		echo "the partitions with IMEI and calibration were not saved, the next start tries again"
+	fi
+	rm -f "${T:?}"/*.img
+	rmdir "${T:?}"
+}
+
 # apt cannot update the kernel in the boot menu, so it must not update its
 # modules. At the first start Droidian runs apt itself, which locks the package
 # database: wait up to a minute, otherwise the next start tries again.
@@ -348,7 +375,7 @@ mkdir -p "$D"
 # The defaults in 90_x23.gschema.override only count after this
 [ -e "$D/schemas" ] || { glib-compile-schemas /usr/share/glib-2.0/schemas && touch "$D/schemas"; }
 
-[ ! -e "$D/ready" ] || { hold_kernel; exit 0; }
+[ ! -e "$D/ready" ] || { save_partitions; hold_kernel; exit 0; }
 
 PV="$(pvs --noheadings -o pv_name -S vg_name=droidian | tr -d " ")"
 case "$PV" in /dev/mmcblk0p*) ;; *) echo "Droidian is on $PV, not on the SD card"; exit 0;; esac
@@ -360,21 +387,10 @@ done
 FREE="$(df -Pm / | tail -n 1 | tr -s " " | cut -d " " -f 4)"
 [ "$FREE" -gt 1500 ] || { echo "only $FREE MB free, the file system did not grow"; exit 0; }
 rm -f /var/lib/halium/requires-lvm-resize
+echo "free space $FREE MB"
+touch "$D/ready"
 
-T="$(mktemp -d -p "$D")" || exit 0
-for p in nvram nvdata nvcfg persist protect1 protect2; do
-	[ -e "$P/$p" ] && dd if="$P/$p" of="$T/$p.img" bs=1M
-done
-if [ -s "$T/nvram.img" ] && [ -s "$T/nvdata.img" ] && tar -czf "$D/x23-backup.tar.gz" -C "$T" .; then
-	chmod 600 "$D/x23-backup.tar.gz"
-	chown droidian: "$D/x23-backup.tar.gz"
-	echo "free space $FREE MB, partitions saved to $D/x23-backup.tar.gz"
-	touch "$D/ready"
-else
-	echo "the partitions with IMEI and calibration were not saved"
-fi
-rm -f "${T:?}"/*.img
-rmdir "${T:?}"
+save_partitions
 hold_kernel
 exit 0'
 

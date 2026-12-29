@@ -1,0 +1,24 @@
+{
+  "source": {
+    "repository": "https://github.com/droidian-devices/linux-android-volla-vidofnir.git",
+    "commit": "51a647e4f350877a48a595916bd0ee77d2f63f7f",
+    "tree": "b1c81cdf6807533b64346c591868a288088bba18"
+  },
+  "release": "5.10.168-volla-vidofnir",
+  "packages": [
+    {
+      "path": "clang-android-12.0-r416183b.deb",
+      "bytes": 282818756,
+      "sha256": "75e3b1c7d91a3c6eceff5f88cbd7a84744879ceb471d633328b8afd1e95d04b7",
+      "version": "12.1.0+r1+git20230729193542.d1764e0.trixie.production",
+      "url": "http://releases.droidian.org/snapshots/next/pool/53/26/clang-android-12.0-r416183b_12.1.0+r1+git20230729193542.d1764e0.trixie.production_amd64.deb"
+    },
+    {
+      "path": "linux-headers-5.10.168-volla-vidofnir.deb",
+      "bytes": 10241316,
+      "sha256": "42c0363af9e64788ac0548e5bf481c5b005fe695e26e16bcf239ace5c8d25306",
+      "version": "5.10.168+droidian0+git20260630102717.51a647e.next.production",
+      "url": "http://releases.droidian.org/snapshots/next/pool/a7/11/linux-headers-5.10.168-volla-vidofnir_5.10.168+droidian0+git20260630102717.51a647e.next.production_arm64.deb"
+    }
+  ]
+}

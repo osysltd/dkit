@@ -11,11 +11,24 @@
 set -e
 D="$(cd "$(dirname "$0")" && pwd)"
 . "$D/toolchain/kernel.sh"
+TOOL_PATH=$PATH
+export PATH="$HOST_PATH"
 UPDATE=no; NET=yes
 for a in "$@"; do
 	case "$a" in --update) UPDATE=yes;; --offline) NET=no;; *) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 1;; esac
 done
 [ "$(id -u)" = 0 ] || { echo "Run it as root"; exit 1; }
+mkdir -p "$W"
+[ ! -L "$W" ] && [ -O "$W" ] || { echo "Unsafe workspace: $W"; exit 1; }
+exec 9>"$W/.build.lock"
+flock -n 9 || { echo "Another driver build owns $W"; exit 1; }
+export X23_OFFLINE=no
+if [ "$NET" = no ]; then
+	export X23_OFFLINE=yes GIT_NO_LAZY_FETCH=1
+	verify_inputs drivers/toolchain --packages "$W/dl"
+	verify_inputs drivers/wlan_8188eu --git "$W/eus"
+	verify_inputs drivers/wlan_mt6789 --git "$W/kern"
+fi
 
 export OUT="$W/new" JOBS=$((($(nproc) + 2) / 3))
 rm -rf "${OUT:?}"; mkdir -p "$OUT/log" "$W/usb"
@@ -31,6 +44,7 @@ if [ "$NET" = yes ]; then
 	step get bash "$D/toolchain/02-get.sh"
 fi
 step unpack bash "$D/toolchain/03-unpack.sh"
+export PATH="$TOOL_PATH"
 
 echo "Preparing the source"
 M="$D/wlan_mt6789/build"

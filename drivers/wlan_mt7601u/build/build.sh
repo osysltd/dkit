@@ -9,4 +9,5 @@ tree
 rm -rf usb/mt7601u && mkdir -p usb/mt7601u
 git -C kern archive "$COMMIT:drivers/net/wireless/mediatek/mt7601u" | tar -xf - -C usb/mt7601u
 cp "$HERE/Makefile" usb/mt7601u/Makefile
+verify_inputs drivers/wlan_mt7601u --git kern --export usb/mt7601u
 build mt7601u

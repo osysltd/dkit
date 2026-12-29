@@ -37,10 +37,10 @@ sudo depmod -a
 
 Then plug in the adapter. No restart is needed.
 
-| File | Goes to | SHA-256 |
-|---|---|---|
-| `mt7601u.ko` | `/usr/lib/modules/<kernel>/updates/` | `9eaa3b57dbc80025452e33118c100f38af0d66a867f7032cb06732b77eb70351` |
-| `mt7601u.bin` | `/usr/lib/firmware/mt7601u.bin` | `4511b1d840e22aea2bf5fdca419c91c0d94cbfb291b9ac4f8be6d9100d1a7046` |
+| File | Goes to |
+|---|---|
+| `mt7601u.ko` | `/usr/lib/modules/<kernel>/updates/` |
+| `mt7601u.bin` | `/usr/lib/firmware/mt7601u.bin` |
 
 ## Use
 
@@ -57,6 +57,10 @@ With the tools installed, `mon on` does the same. The built-in Wi-Fi stays
 connected. If nothing appears: `sudo dmesg | tail -30`.
 
 ## Build
+
+The [source manifest](source-manifest.json) pins the kernel subtree and
+declares the local Kbuild Makefile. The [shared checks](../../build/README.md)
+verify the complete export before compilation. Keep the whole checkout.
 
 The source is the driver `mt7601u` of the kernel itself, which Droidian leaves out.
 

@@ -17,13 +17,13 @@ CRASH_PARTITION=expdb                  # has a copy of the kernel log
 ALWAYS_FAILED="lxc-net.service systemd-modules-load.service" # at every start, nothing depends on them
 
 device_doctor() { # what install-droidian-x23.sh adds
-	local T="$1" backup=/var/lib/x23/x23-backup.tar.gz
+	local T="$1" backup=/var/lib/dkit/backup
 	if [ -x "$T/usr/local/sbin/x23-wait-sim" ]; then good "The modem service waits for the SIM card"
 	else
 		warn "The fix x23-wait-sim is missing: no mobile network after some starts"
 		fix "Install again with the current install-droidian-x23.sh"
 	fi
-	if [ -s "$T$backup" ]; then good "IMEI and calibration are saved ($backup)"
-	else warn "There is no copy of the partitions with IMEI and calibration"; fix "Restart the phone, x23-setup makes it at the start"
+	if [ -s "$T$backup/$(phone_serial "$T")/backup.tar.gz" ]; then good "IMEI and calibration of this phone are saved ($backup/<serial number>/backup.tar.gz)"
+	else warn "There is no copy of the partitions with IMEI and calibration of this phone"; fix "Restart the phone, x23-setup makes it at the start"
 	fi
 }

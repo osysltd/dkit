@@ -1,0 +1,17 @@
+{
+  "source": "kernel",
+  "toolchain": "drivers/toolchain/source-manifest.json",
+  "subdir": "drivers/net/wireless/mediatek/mt7601u",
+  "subtree": "0964078a8cf266e0224d1b54a83d4f4da0b979f1",
+  "overlay": {
+    "Makefile": "build/Makefile"
+  },
+  "vendor": {
+    "repository": "https://gitlab.com/kernel-firmware/linux-firmware",
+    "revision": null,
+    "path": "mt7601u.bin",
+    "bytes": 45412,
+    "sha256": "4511b1d840e22aea2bf5fdca419c91c0d94cbfb291b9ac4f8be6d9100d1a7046"
+  },
+  "patches": []
+}

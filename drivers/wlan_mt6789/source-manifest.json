@@ -1,0 +1,65 @@
+{
+  "source": "kernel",
+  "toolchain": "drivers/toolchain/source-manifest.json",
+  "subdir": "drivers/misc/mediatek/connectivity/wlan/core/gen4m",
+  "subtree": "cadc82795c3078906ca20cd74b3d4142fd88a283",
+  "patches": [
+    {
+      "path": "patches/monitor.patch",
+      "bytes": 10940,
+      "sha256": "53b9c85d97831c997492154248b04793dc7c307102d971d96864f2bd924bbaa2",
+      "files": [
+        {
+          "path": "Makefile",
+          "beforeSha256": "0e9f8d0462e7ffdaec8e255a63a80b66ce5576bd689380ec8277b7f1e31282d0",
+          "afterSha256": "a816d01ab9238e9a0c2db16060b8cb0e74ef9b5d3c8e6dcd063cc11258880745"
+        },
+        {
+          "path": "chips/common/cmm_asic_connac.c",
+          "beforeSha256": "46180e8c539dd26d1f7e322f7365c9ca3def58ef844cfa2c89e8efd181ff6693",
+          "afterSha256": "c6a41703ccfdf991481331ef23b63265dae2dd510240fdd0905779276098456c"
+        },
+        {
+          "path": "common/wlan_oid.c",
+          "beforeSha256": "755fa0222f2a9eda73dd815f3af0237fc550345652b9cb460ef1b914b1dcf173",
+          "afterSha256": "72314415080f16ad2cadcbf5c20a86ccf327cdd32254a4fd69afc22dab06ba50"
+        },
+        {
+          "path": "include/nic/nic_rxd_v1.h",
+          "beforeSha256": "a6b0ab8496bb7eed804e43bd3204e364c09b2bdacbae62ac53601c0c9290b1eb",
+          "afterSha256": "e4544fb44ad8c9d7119fdbece8addd25a9c2baf3fb1004582e279d3c4c6aeaf1"
+        },
+        {
+          "path": "nic/nic_rx.c",
+          "beforeSha256": "c83a919c72b1d623195de3adc7450c49593ece752d4fed78257d05392e1c8ffb",
+          "afterSha256": "07bc7f1a2601e23f3f84a9e02935ccfd5dc1b84ccdd8b3a7dcebd1d1e070e270"
+        },
+        {
+          "path": "nic/nic_rxd_v1.c",
+          "beforeSha256": "43e6dda21da8d49cab10960407cc1a1dbcf198b6a37feb82489d22c0464bcecc",
+          "afterSha256": "3fe467065693707ceb5a519a1e90902f8098650e40097ef772c945bfafe3500f"
+        },
+        {
+          "path": "nic/radiotap.c",
+          "beforeSha256": "3cbd5f54b7108bd08710406eff79932fc8d5b95d520a237ad790bcd2e7dea5c8",
+          "afterSha256": "85f423552247c1ff476affca112106eb933f0c6218c21e6ff47b9afab6faefbb"
+        },
+        {
+          "path": "os/linux/gl_cfg80211.c",
+          "beforeSha256": "871941dba85520912b02ce90dc4ca5b1ffeded38249e8a9bd0cfabfc477407a9",
+          "afterSha256": "025ca28c4dea95878793da8fa3039717f3efe31416db8ec5841b42c272ea8b5f"
+        },
+        {
+          "path": "os/linux/gl_kal.c",
+          "beforeSha256": "a801f71acdf504a1160752df470cb081c52415e40b3b4485ee584401d1dfe983",
+          "afterSha256": "a0146ae882a35360769d07258f683fde3758d5e3e639ffddecb9f42081521d3c"
+        },
+        {
+          "path": "os/linux/gl_wext.c",
+          "beforeSha256": "79f140d54144f1a3b1e0843c985f46527e239863a494327a9c827f37e99c6d52",
+          "afterSha256": "173f8acc297d7e1ccc0bde94bc42cde23488f8369c2cd372c11605607c5953f3"
+        }
+      ]
+    }
+  ]
+}

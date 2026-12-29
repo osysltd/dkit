@@ -1,0 +1,122 @@
+{
+  "source": {
+    "repository": "https://github.com/aircrack-ng/rtl8188eus.git",
+    "commit": "af3bf004458f76b7aec33e9ba552cd382ed1f5c3",
+    "tree": "f3235817f55a09cca5f236869b8c380a852bb779"
+  },
+  "toolchain": "drivers/toolchain/source-manifest.json",
+  "patches": [
+    {
+      "path": "patches/kernel-5.10-cfi.patch",
+      "bytes": 14328,
+      "sha256": "b9822baf2fc70f8150646bf7bf73b3d89c86a5362322e3b60bc97c6a6e26218f",
+      "files": [
+        {
+          "path": "Makefile",
+          "beforeSha256": "fc29b07ed85fb7680d4698f40aaf1965a8d5b63f499058a562a917107093f722",
+          "afterSha256": "e43b2106d70563e8328beba0eeda7bc763a2696c636bcb0afc99c2a5342426b5"
+        },
+        {
+          "path": "hal/hal_hci/hal_usb.c",
+          "beforeSha256": "238bc56386917452595dc35206c0e35fc089dc5c649375adb0161fbb53e47cdc",
+          "afterSha256": "ff95c81c678018b2efb88a54587193901fcee8c2c6e3c024d13e32cfa8ebbdd2"
+        },
+        {
+          "path": "hal/phydm/phydm.c",
+          "beforeSha256": "9e46265ae54045beb579292f61ba44685baff76ec44e155ece73e52d1fa6eb46",
+          "afterSha256": "686528fdf3de2148774b8aaa478c494f7b2affb74b6c2ba23ffac1409736fde8"
+        },
+        {
+          "path": "hal/phydm/phydm_antdiv.c",
+          "beforeSha256": "5927d8758ce239b71ee200d2acbe8924f4052eef2d1b1ce1b952005eeebafd86",
+          "afterSha256": "933e7fbb3331a26795b19281af5879ee7f4fe94248601fd2ad0a40b876189e37"
+        },
+        {
+          "path": "hal/phydm/phydm_dig.c",
+          "beforeSha256": "de295970bae633939b6714bf621cf66eb3dcf229e04e1890368a4eeb3107bb05",
+          "afterSha256": "ddc9489ffa546d83d1039b4ca0d8b2b98bcd2473e484b2beff4a6c1e7cc348b9"
+        },
+        {
+          "path": "hal/phydm/phydm_dynamic_rx_path.c",
+          "beforeSha256": "84691799e847ab8c796a77aa0f7c5aab361e3cde489ba1183e93cdc799f7b19f",
+          "afterSha256": "6b6a6cea796ebc2f01f693973265055b60b895919c1eb8d111c75d3bb4f3ba78"
+        },
+        {
+          "path": "hal/phydm/phydm_interface.c",
+          "beforeSha256": "59980f3d87c4fe8857128a2e0f89a40f996a055d3fd2d4835033f3b880153dd5",
+          "afterSha256": "a54679bfc9c5d3e9489b74cd2e1a9a6e987ad8bcf83556b6bf3764ea3ff64079"
+        },
+        {
+          "path": "hal/phydm/phydm_interface.h",
+          "beforeSha256": "37fbbaeabdb704a3d7fdcac0db099fa6e10416cf5bd81e670e29657d9dbf49df",
+          "afterSha256": "5875fa0caf91d4100d542d3a31373803d73b6fed664a6c40ec6704b0519968ac"
+        },
+        {
+          "path": "hal/phydm/phydm_soml.c",
+          "beforeSha256": "12e6c4294c7bcf964f695b38f078fec38ff486b59b3edb1243fcbbff46092446",
+          "afterSha256": "870fc6469532411ec716a28df89287e2599861a4e530739d2df29ecd801d0bfc"
+        },
+        {
+          "path": "hal/rtl8188e/usb/rtl8188eu_xmit.c",
+          "beforeSha256": "07815727bbfc9227a3f375936765aba0811b9a4f4c136517ef784c94c6f7cd6e",
+          "afterSha256": "5572307a22c89431591a0cf91fab5c28bf5b631598020a0264756c784692f808"
+        },
+        {
+          "path": "hal/rtl8188e/usb/usb_ops_linux.c",
+          "beforeSha256": "c112c08a86f294bbc4c7afb65f799e8bd70a128bfc1bcbe9e59ef1bc969aa70a",
+          "afterSha256": "596a7c519dc1de556894be6d30ed70db957354c407aed8d71d146e42eb45ed62"
+        },
+        {
+          "path": "include/osdep_service_linux.h",
+          "beforeSha256": "71be84c30176cba1782c26bbefc940f7bbfc57021b58d4dbb0025a9e4a780828",
+          "afterSha256": "70a247175fd3ca760f66ff44546aa121afc109a43487d249b059c3d006730cfd"
+        },
+        {
+          "path": "include/rtl8188e_xmit.h",
+          "beforeSha256": "c8e0c7049898ebf98ce1afe510dae19087edb0f0e1ae831a1d54032e65a66753",
+          "afterSha256": "1ae027b66ef63234c29cd85a6a697e4eb1cbba462dfc01fcf4d3687df86fd37b"
+        },
+        {
+          "path": "include/usb_ops_linux.h",
+          "beforeSha256": "9cbf049a6d0cac70933f9661cbc8e1c4a043eeb3f45d591239ddf1fb919fd7f5",
+          "afterSha256": "ddd7f06a910f4ca6e12d5578e0c0f92eb73153ad5ea53b92750e5cb4b0884341"
+        },
+        {
+          "path": "include/xmit_osdep.h",
+          "beforeSha256": "7d47afeb04ca2c0d86f0ed72c98f04c91e22ccaad0360316764e840d843625f1",
+          "afterSha256": "2567bc98293230b707ec5727cf15274c88be4c7d3e0d9face2546abcc62201de"
+        },
+        {
+          "path": "os_dep/linux/ioctl_cfg80211.c",
+          "beforeSha256": "f53c62c10fc1f66ecc95f2ab1a4bdb325256bb6c09034539d23a61140deba8bb",
+          "afterSha256": "4b85b0a46f5300ecc07726a36ffe4af67890532d49641dea9d5a5af675252d93"
+        },
+        {
+          "path": "os_dep/linux/os_intfs.c",
+          "beforeSha256": "0dfc1f2927c13a1f084fea58d7d966064ac2120ba4ce4d6c58897627b4bebbf8",
+          "afterSha256": "f5cd0400fdb5bb440fddd5ffa9677c4e17457591f986148155570ae90acf78a8"
+        },
+        {
+          "path": "os_dep/linux/rtw_proc.c",
+          "beforeSha256": "f8a38991aef80b0502448fcab5b8a35a28babe3451a0f3ed243706d61557605a",
+          "afterSha256": "faf811ff63e92f470d100abeb32b8733d6e6ac9ca4a1889aa41c64324f750f5e"
+        },
+        {
+          "path": "os_dep/linux/usb_ops_linux.c",
+          "beforeSha256": "3ff62f108d240a22c4c729ecf964ffa0986ebf2bef3b7172a73341d00f52dd3f",
+          "afterSha256": "34db2321f3f116b2c715380e5e1d96006d4d1168000143d5cc7550fb149af32c"
+        },
+        {
+          "path": "os_dep/linux/xmit_linux.c",
+          "beforeSha256": "9d391cc2f12a3389d64b1efc73790c5464ecb2ab791ce15046ac584b4a280e05",
+          "afterSha256": "b3b56bf6d6f41119a537e6a6b981ce673cc537a000fbad786ecb6a711bd750e3"
+        },
+        {
+          "path": "core/rtw_sta_mgt.c",
+          "beforeSha256": "cd9f266aa6634a639e02fb9d192585b611592fbf86aa5d787b45268f7f561af6",
+          "afterSha256": "1051b48192116e08e22557002b205a1f4c6091e10b492a8659b2439ce25ff9c6"
+        }
+      ]
+    }
+  ]
+}

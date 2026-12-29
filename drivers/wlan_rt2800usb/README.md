@@ -34,10 +34,10 @@ sudo depmod -a
 
 Then plug in the adapter. No restart is needed.
 
-| File | Goes to | SHA-256 |
-|---|---|---|
-| `rt2800usb.ko` | `/usr/lib/modules/<kernel>/updates/` | `58af0a0823a783218e021592e70fd565aa9a64245e372317fb3819f6c8859f62` |
-| `rt2870.bin` | `/usr/lib/firmware/rt2870.bin` | `251b8918391eac6415d60dca239e415aad0177e885376f2a17782e64fcbbe317` |
+| File | Goes to |
+|---|---|
+| `rt2800usb.ko` | `/usr/lib/modules/<kernel>/updates/` |
+| `rt2870.bin` | `/usr/lib/firmware/rt2870.bin` |
 
 ## Use
 
@@ -54,6 +54,11 @@ With the tools installed, `mon on` does the same. The built-in Wi-Fi stays
 connected. If nothing appears: `sudo dmesg | tail -30`.
 
 ## Build
+
+The [source manifest](source-manifest.json) declares the kernel subtree,
+the Kbuild Makefile and the rename of `rt2800usb.c` to `rt2800usb_main.c`.
+The [shared checks](../../build/README.md) verify the export including
+these changes. Keep the whole checkout.
 
 The source is the driver `rt2800usb` of the kernel itself, which Droidian leaves out. The shared
 parts `rt2x00lib`, `rt2x00usb` and `rt2800lib` are linked into the one module.

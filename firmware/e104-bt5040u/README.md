@@ -86,22 +86,22 @@ nRF Connect. The dongle does not see extended advertising and classic Bluetooth.
 After a recording, or later from the menu, the tool says how safe the connection was: did
 encryption start, how were the devices paired, how many messages could anybody read. It
 does not look for keys and does not show the messages. By hand, on any computer:
-`python3 tools/lib/ble_record.py file.pcap`.
+`python3 tools/lib/bluetooth/ble_record.py file.pcap`.
 
 Only connect to your own devices, and only record their connections.
 
 ## Files
+
+The [source manifest](source-manifest.json) records the exact commit, the
+`whad-lib` reference and the four patches in order. The [offline verifier](../../build/README.md)
+checks each intermediate file hash against local Git objects with `--git`.
+The external SDK and compiler are identified by version only.
 
 - `flash.py` – writes the firmware
 - `butterfly-1.1.6-x23.bin`, `butterfly-1.1.6-x23.dat` – the firmware and its
   description
 - `patches` – the changes, for the commit `693e17e` of ButteRFly
 - `LICENSE.butterfly.txt` – licence of the firmware (MIT)
-
-| File | SHA-256 |
-|---|---|
-| `butterfly-1.1.6-x23.bin` | `1721d707d26c562155950de9f5d26d8ce8fdb59bfde1e8846f1560eebf8acb68` |
-| `butterfly-1.1.6-x23.dat` | `7c8343e82a4f91b83ae337d59344fd2c2dab20c9c7210a4245613a968526575b` |
 
 It was built like the official release, with the nRF5 SDK 17.1.0 and the Arm
 compiler 14.3.rel1 (see `.github/workflows` in the source). Without the

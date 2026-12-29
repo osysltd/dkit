@@ -18,6 +18,7 @@ mkdir -p "$W" && cd "$W"
 [ -d src ] || git init -q src
 git -C src cat-file -e "$COMMIT^{commit}" 2>/dev/null ||
 	git -C src fetch -q --depth 1 https://github.com/RfidResearchGroup/proxmark3 "$COMMIT"
+python3 -B "$HERE/../../build/verify.py" firmware/proxmark3 --git src
 for d in client firmware; do
 	rm -rf "${W:?}/$d" && git -C src worktree prune && git -C src worktree add -q -f --detach "$W/$d" "$COMMIT"
 done

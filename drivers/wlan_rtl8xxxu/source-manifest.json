@@ -1,0 +1,17 @@
+{
+  "source": "kernel",
+  "toolchain": "drivers/toolchain/source-manifest.json",
+  "subdir": "drivers/net/wireless/realtek/rtl8xxxu",
+  "subtree": "695db0aef91a0304b15de0f8a536df171c661719",
+  "overlay": {
+    "Makefile": "build/Makefile"
+  },
+  "vendor": {
+    "repository": "https://gitlab.com/kernel-firmware/linux-firmware",
+    "revision": null,
+    "path": "rtl8192eu_nic.bin",
+    "bytes": 32286,
+    "sha256": "b15bc955fba2fc3abc093affe62c9f7284a0b84d4f13f8ce55366488dc9aad8b"
+  },
+  "patches": []
+}

@@ -32,10 +32,10 @@ sudo depmod -a
 
 Then plug in the adapter. No restart is needed.
 
-| File | Goes to | SHA-256 |
-|---|---|---|
-| `rtl8xxxu.ko` | `/usr/lib/modules/<kernel>/updates/` | `32ae0c5ed377dfced37e0c51082f039db8afa119fe3827841121b1796b435475` |
-| `rtl8192eu_nic.bin` | `/usr/lib/firmware/rtlwifi/rtl8192eu_nic.bin` | `b15bc955fba2fc3abc093affe62c9f7284a0b84d4f13f8ce55366488dc9aad8b` |
+| File | Goes to |
+|---|---|
+| `rtl8xxxu.ko` | `/usr/lib/modules/<kernel>/updates/` |
+| `rtl8192eu_nic.bin` | `/usr/lib/firmware/rtlwifi/rtl8192eu_nic.bin` |
 
 ## Use
 
@@ -52,6 +52,10 @@ With the tools installed, `mon on` does the same. The built-in Wi-Fi stays
 connected. If nothing appears: `sudo dmesg | tail -30`.
 
 ## Build
+
+The [source manifest](source-manifest.json) declares the local Kbuild Makefile
+and the kernel subtree. The [shared checks](../../build/README.md) verify
+the complete export before compilation. Keep the whole checkout.
 
 The source is the driver `rtl8xxxu` of the kernel itself, which Droidian leaves out. It also knows
 other Realtek chips, but only the firmware for the RTL8192EU is in this folder.

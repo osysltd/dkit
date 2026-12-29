@@ -1,0 +1,90 @@
+# Syntax of all scripts, line ends, the place of each file of tools and tests, the fields of
+# each tool, and drivers that match kernel.sh
+cd "$(dirname "$0")/../.." || exit 1
+FAILED=0
+bad() { echo "FAILED $*"; FAILED=1; }
+# Count physical lines, including a final line without a newline.
+sources() { find . \( -name .git -o -path ./droidian -o -path './.upload-*' \) -prune -o "$@"; }
+sources \( -path ./generated -o -path ./vendor \) -prune -o \
+    -type f \( -name '*.sh' -o -name '*.ps1' -o -name '*.py' -o -name '*.js' -o -name '*.c' -o -name '*.h' \
+    -o -name '*.patch' -o -name Makefile -o -name '*.mk' \) -exec awk -v limit=1000 '
+    FNR == limit + 1 { print "FAILED " FILENAME " exceeds " limit " physical lines"; failed=1 }
+    END { exit failed }
+' {} + || FAILED=1
+SH="$(sources -name '*.sh' -print)"; PY="$(sources -name '*.py' -print)"; PS="$(sources -name '*.ps1' -print)"
+for f in $SH; do bash -n "$f" || bad "$f"; done
+dash -n install-droidian-x23.sh || bad "install-droidian-x23.sh in dash"
+python3 - $PY <<'P' || bad "a Python file"
+import ast, sys
+for f in sys.argv[1:]: ast.parse(open(f, encoding='utf-8').read(), f)
+P
+grep -lI $'\r' $SH $PY $PS && bad "files with Windows line ends"
+if command -v shellcheck > /dev/null; then
+	shellcheck -s bash -S warning -e SC2034,SC1090,SC1091,SC2154,SC2046 $(find tools -name '*.sh') drivers/build-all.sh || bad shellcheck
+	shellcheck -s dash -S error install-droidian-x23.sh || bad "shellcheck install-droidian-x23.sh"
+else echo "     shellcheck is not installed, skipped"
+fi
+
+# --- where new files go. Without lib/apps.sh and tests/run.sh, so that they cannot hide a mistake
+# of their own. A new category or a new file in the root of lib has to be added here on purpose.
+layout() { # folder with tools and tests: prints what is in the wrong place
+	(
+		cd "$1" || exit 1
+		apps='tools/apps/(wifi|network|bluetooth|cards|phone)' libs='tools/lib/(bluetooth|cards|reports)' groups='tests/(wifi|network|bluetooth|cards|phone|core|repository)'
+		find tools tests \( -name __pycache__ -o -name '.?*' \) -prune -o -printf '%y %p\n' | LC_ALL=C sort | while IFS=' ' read -r kind path; do
+			if [ "$kind" = d ]; then
+				[[ "$path" =~ ^(tools|tests|tools/(apps|lib|devices)|$apps|$libs|tools/lib/installer|$groups)$ ]] || echo "$path is no folder of this layout"
+				[ -n "$(find "$path" -name __pycache__ -prune -o -type f -print -quit)" ] || echo "$path is empty"
+			elif [ "$kind" != f ]; then echo "$path is a link or no normal file"
+			elif [[ "$path" =~ ^$apps/([a-z0-9][a-z0-9-]*)\.(sh|py|c|so)$ ]]; then
+				[ "${BASH_REMATCH[2]}" != mon ] || echo "$path has the name of a command"
+				[ -f "${path%.*}.sh" ] || echo "$path belongs to no tool"
+			elif [[ "$path" =~ ^tools/lib/(apps|common|device|wifi)\.sh$|^tools/lib/(__init__|session|store)\.py$ ]]; then :
+			elif [[ "$path" =~ ^$libs/[a-z_]+\.py$|^tools/lib/installer/[a-z_]+\.(sh|py)$|^tools/devices/[a-z0-9_]+\.sh$ ]]; then :
+			elif [[ "$path" =~ ^tools/(install\.sh|dkit\.sh|README\.md)$|^tests/run\.sh$ ]]; then :
+			elif [[ "$path" =~ ^$groups/[a-z0-9_]+\.(sh|py)$ ]]; then :
+			else echo "$path has no place in this layout"
+			fi
+		done
+		find tools/apps -name '*.sh' ! -path '*/__pycache__/*' | sed 's/.*\///' | LC_ALL=C sort | uniq -d | sed 's/$/ is there twice/'
+		grep -rlE 'lib/installer|lib\.installer' tools --include=*.sh --include=*.py | grep -vE '^tools/(install\.sh|lib/installer/)' | sed 's/$/ uses the installer, which is not on the phone/'
+		true
+	)
+}
+while IFS= read -r line; do [ -z "$line" ] || bad "$line"; done <<< "$(layout .)"
+T="$(mktemp -d)" || exit 1; trap 'rm -rf "${T:?}"' EXIT
+wrong() { # what the check says, commands that make the mistake in a small correct tree
+	rm -rf "${T:?}/r"; mkdir -p "$T"/r/tools/{apps/{wifi,cards},lib/{bluetooth,cards,reports,installer},devices} "$T"/r/tests/{cards,core}
+	(cd "$T/r" && touch tools/{install.sh,dkit.sh,README.md} tools/apps/wifi/one.sh tools/apps/cards/two-2.{sh,py,c,so} tools/lib/{apps,common,device,wifi}.sh tools/lib/{__init__,session,store}.py \
+		tools/lib/{bluetooth,cards,reports}/{__init__,x}.py tools/lib/installer/{install.sh,folder.py} tools/devices/{generic,new_1}.sh tests/run.sh tests/cards/test_x.py tests/core/{test_y,helper}.sh; eval "$2")
+	[ "$(layout "$T/r")" = "$1" ] || bad "the check of the layout says '$(layout "$T/r")' instead of '$1' after: $2"
+}
+wrong "" ":"; wrong "" "touch tools/apps/wifi/{new,new-er}.sh tools/lib/cards/new.py tests/cards/test_new.sh; mkdir tools/apps/wifi/__pycache__ tools/apps/phone; touch tools/apps/phone/three.sh"
+wrong "tools/apps/four.sh has no place in this layout" "touch tools/apps/four.sh"; wrong "tools/four.sh has no place in this layout" "touch tools/four.sh"
+wrong "tools/apps/games is no folder of this layout
+tools/apps/games/four.sh has no place in this layout" "mkdir tools/apps/games; touch tools/apps/games/four.sh"
+wrong "tools/apps/phone is empty" "mkdir tools/apps/phone"; wrong "one.sh is there twice" "touch tools/apps/cards/one.sh"; wrong "tools/apps/cards/mon.sh has the name of a command" "touch tools/apps/cards/mon.sh"
+wrong "tools/apps/cards/two.py belongs to no tool" "touch tools/apps/cards/two.py"; wrong "tools/apps/cards/two-2.txt has no place in this layout" "touch tools/apps/cards/two-2.txt"
+wrong "tools/apps/cards/four.sh is a link or no normal file" "ln -s two-2.sh tools/apps/cards/four.sh"
+wrong "tools/lib/new.py has no place in this layout" "touch tools/lib/new.py"; wrong "tools/lib/cards/new.sh has no place in this layout" "touch tools/lib/cards/new.sh"
+wrong "tools/lib/network is no folder of this layout
+tools/lib/network/x.py has no place in this layout" "mkdir tools/lib/network; touch tools/lib/network/x.py"
+wrong "tools/apps/wifi/one.sh uses the installer, which is not on the phone" "echo '. lib/installer/install.sh' > tools/apps/wifi/one.sh"
+wrong "tests/test_z.sh has no place in this layout" "touch tests/test_z.sh"; wrong "tests/network is empty" "mkdir tests/network"
+wrong "tests/other is no folder of this layout
+tests/other/test_z.sh has no place in this layout" "mkdir tests/other; touch tests/other/test_z.sh"
+
+. tools/lib/apps.sh
+APPS="$(app_list "$PWD/tools")" || bad "application layout or metadata"
+[ -n "$APPS" ] || bad "no applications found"
+for n in $APPS; do
+	c="$(app_dir "$PWD/tools" "$n")"; c="${c##*/}" # the heading of its table is the name of its folder
+	[ "$(awk -v tool="| \`$n\` |" '/^### / {part = tolower($2); gsub("-", "", part)} index($0, tool) > 1 {print part}' tools/README.md)" = "$c" ] ||
+		bad "$n is not in tools/README.md, or not in the table for $c"
+done
+. drivers/toolchain/kernel.sh
+for f in drivers/*/*.ko; do
+	[ "$(strings -n 8 < "$f" | grep -m1 -oE '[0-9]+\.[0-9]+\.[0-9]+-volla-vidofnir')" = "$RELEASE" ] || bad "$f is not for $RELEASE"
+done
+[ $FAILED = 0 ] && echo "$(wc -w <<< "$SH $PY $PS") scripts and $(ls drivers/*/*.ko | wc -l) drivers checked"
+exit $FAILED

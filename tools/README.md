@@ -14,22 +14,52 @@ internet:
 
 ```sh
 sudo bash tools/install.sh              # all tools
-sudo bash tools/install.sh nmap nfc     # only these, the others stay as they are
+sudo bash tools/install.sh nmap nfc     # only these
 sudo bash tools/install.sh --remove     # removes the icons and commands
 ```
 
-The names are the files in `apps`. The installer also adds the USB Wi-Fi drivers from
-the folder `drivers` and copies the firmware from the folder `firmware` to `/opt`. Keep
-these folders next to `tools`.
+The names are those in the [tables below](#use). The installer also adds the USB Wi-Fi
+drivers from the folder `drivers` and copies the firmware from the folder `firmware` to `/opt`.
+Keep these folders next to `tools`. With names, the tools that are already there get their new
+version, too, because they share code, but no new packages and settings. The installer also
+closes `~/dkit-data` for other users; the files in it stay as they are.
 
-`--remove` leaves the packages, the drivers, the tools in `/opt` and your recordings.
+The new files are first put together and checked in a folder of their own. Only then do they
+replace those in `/usr/local/lib/dkit`. If that fails or is interrupted, the former version comes
+back, with its icons and services, and the installer says so. If something could not be put back,
+it names it and the folder `/usr/local/lib/dkit.<letters>` with the former files.
+
+`--remove` leaves the packages, the drivers, the tools in `/opt` and your recordings. It stops
+if a tool or `mon on` has changed Wi-Fi: end the tool or run `mon off` first.
+
+### An installation that cannot be updated
+
+The installer has to know which tools are there, to keep them. If it cannot read that, for
+example because they are from a version that had all tools in one folder, it changes nothing and
+stops. Then note which tools you have (`dkit` lists them), remove them and install them again:
+
+```sh
+sudo bash tools/install.sh --remove
+sudo bash tools/install.sh nmap nfc     # the names you noted, or none for all
+```
+
+Recordings, saved crashes, packages and the tools in `/opt` stay. The switch of **Power saver**
+goes back to its default and is set again if you install it.
+
+If the installer says that an installation was cut off, for example by an empty battery, it
+shows the command that brings the former version back.
 
 ## Use
 
 Tap an icon, or type `dkit <name>` in a terminal. `dkit` alone lists the tools.
-Recordings and reports are saved in `~/dkit-data`.
+Recordings and reports are saved in `~/dkit-data`, readable only for your user. A file that is
+there is never overwritten: the next one gets `-2` at its end. Below 2 GB of free space the
+tools warn, and they delete nothing by themselves.
 
-`mon on [channel]` switches monitor mode on, `mon off` brings normal Wi-Fi back. It
+`mon on [channel]` switches monitor mode on. `mon off` puts back exactly what `mon on` or a
+tool has changed: the adapter, its connection and the services that ran before. It leaves
+everything else alone, so if dkit has changed nothing, it does nothing and says so. What
+was changed is noted in `/run/dkit/wifi`, until a restart. `mon on`
 uses the USB adapter if one is plugged in, otherwise the built-in Wi-Fi, on the X23 with
 [`wlan_mt6789_monitor.ko`](../drivers/wlan_mt6789/README.md).
 
@@ -64,7 +94,7 @@ frames; the adapters that work are listed in the [main README](../README.md#3-co
 | Icon | Name | What it does |
 |---|---|---|
 | Bluetooth | `bluetooth` | A table of the devices around, LE and classic, with the built-in adapter. Choose one and the phone lists its services, reads the values an LE device gives away, says what a stranger could learn from it, waits for its notifications if you want that, and saves a report. It never pairs. It also shows [more](#more-about-the-bluetooth-tables). |
-| BT grab | `bt-grab` | Shows the risk of a wrong pairing: this phone takes the name of a device, and when you confirm the pairing on another phone of yours, it pulls that phone's contacts, call log and messages over PBAP and MAP, then drops the bond. For your own phones only. |
+| BT grab | `bt-grab` | Shows the risk of a wrong pairing: this phone takes the name of a device, and when you confirm the pairing on another phone of yours, it pulls that phone's contacts, call log and messages over PBAP and MAP into a new folder `~/dkit-data/bt-grab-<time>`, then drops the bond. For your own phones only. |
 | nRF52840 | `nrf52840` | The same for Bluetooth LE with a USB dongle and WHAD. It also shows who connects to whom, records new connections, and says how safe a recorded one was. The dongle needs [this firmware](../firmware/e104-bt5040u/README.md). |
 
 #### More about the Bluetooth tables
@@ -91,26 +121,102 @@ The files can hold personal data, so only your user can read them.
 
 | Icon | Name | What it does |
 |---|---|---|
-| NFC | `nfc` | Switches the NFC chip on, shows what kind of card is held to the phone, sends the APDUs you type and checks a MIFARE DESFire card for known keys |
+| NFC | `nfc` | Uses the NFC chip of the phone. It shows what kind of card is held to it, reads, saves and writes [NFC tags, reads bank cards and passports](#more-about-nfc), sends the APDUs you type and checks a MIFARE DESFire card for known keys |
 | Chameleon | `chameleon` | Card slots of a [ChameleonMini RevG](../firmware/chameleon-mini/README.md) or ChameleonTiny on USB: saves and loads cards, checks a MIFARE Classic card for known keys, sends commands |
 | Proxmark3 | `proxmark` | Recognizes cards with a [Proxmark3](../firmware/proxmark3/README.md) on USB, finds the keys of a MIFARE Classic, saves the card, opens the console and writes the firmware |
 | Key lists | `keys` | Downloads the newest lists of known keys from the project Proxmark3, for NFC and Chameleon |
-| Smart card | `smart-card` | Reads a chip card in a USB reader (CCID): the kind of card, the applications of a bank card, the certificates of a card for signing in. It never sends a PIN. It also works over SSH: `dkit smart-card`. |
+| Smart card | `smart-card` | Reads a chip card in a USB reader (CCID): the kind of card, the applications of a bank card, the certificates of a card for signing in. If such a card has a PIN, you can type it to see what the card shows only then; the tries that are left are shown, and it is not saved. The PIN of a bank card is never asked for, because it would show nothing more. It also works over SSH: `dkit smart-card`. |
+| Card dumps | `mfdread` | Shows a saved card without a reader: UID, SAK, keys, the rights of each block, values and text. It lists what NFC, Chameleon and Proxmark3 saved in `~/dkit-data`; `dkit mfdread file.bin` shows any other file. |
 
 The auto mode of **Chameleon** waits for a card, reads and clones a MIFARE Classic into a
-slot, copies it to the phone and logs every card. Of a bank card it saves what the card
-shows without a PIN, of a DESFire it logs the version and the applications.
+slot (Mini, 1K or 4K, with the matching type for a 7 byte UID) and copies it to the phone.
+It clones into the slots in turn, overwriting the one used before. Of a bank card it saves
+what the card shows without a PIN, without a question. Of a DESFire it logs the version and
+the applications, and checks the keys of the card and of each application against the lists of
+known keys. What it finds is in `~/dkit-data/auto/<uid>-<time>-keys.txt`. It stops if the card
+asks for a delay. A DESFire EV2 or EV3 can be set to lock a key for good after a number of wrong
+logins. For these, and for a version that is not known, Chameleon and **NFC** ask each time before
+they try a key. Only `y` is a yes; without it the version and the applications are still
+shown. Until you answer, the auto mode waits. The log has no numbers of cards and
+no keys.
+
+A saved MIFARE Classic has a second file, `.meta.json`. It says which bytes the card gave, which
+were calculated, which come from the key search and which could not be read. **Card dumps**
+marks them, so a zero that was never read does not look like a zero of the card.
+
+#### More about NFC
+
+- **Tags (NTAG, MIFARE Ultralight).** All pages that can be read without a password are saved in
+  `~/dkit-data` for **Card dumps**. Links, texts, contacts and Wi-Fi networks on the tag are
+  shown, and `w` writes a link, a text or a Wi-Fi network. This replaces the NFC data that was
+  there, and it is compared afterwards. A tag that was never prepared for NFC data is not
+  written, because that cannot be undone. NFC data on a card with APDUs is only read.
+- **Bank cards.** What the card shows without a PIN: the number (shortened on the screen), the
+  expiry date and, if the card keeps one, the list of payments.
+- **Passports and identity cards.** Type `p`. The chip opens with BAC or PACE, and only for who
+  has the document: type its number, the date of birth and the last day it is valid, or the six
+  digits on the front of an identity card (CAN). The tool shows the data and compares it with
+  the checksums on the chip. It does not check the signature of the state, so this is no proof
+  that a document is genuine. Fingerprints stay closed.
+
+Bank cards and passports are saved only if you say yes, readable only for your user. MIFARE
+Classic does not work with the chip of the phone, use the Chameleon or the Proxmark3. The login
+to passports was tested with the examples of the standard (ICAO 9303) and a simulated chip.
+
+**Card dumps** reads the `.bin` and `.mfd` files of MIFARE Classic (Mini, 1K, 2K, 4K),
+Ultralight (also C and EV1) and NTAG210 to 216, from the Proxmark3 with or without its
+header. DESFire and other cards are not supported. `-n` switches the colors off, `-1` shows
+only the first 1024 bytes of a bigger Classic. It is made from
+[mfdread](https://github.com/zhovner/mfdread) by Pavel Zhovner (public domain), with the
+rights of the big sectors of a 4K card, the right SAK, and Ultralight added.
 
 ### Phone
 
 | Icon | Name | What it does |
 |---|---|---|
-| Doctor | `doctor` | Checks the kernel and its drivers, USB, the modem, NFC, the smart card reader and the SD card, and says how to repair what is wrong. It changes nothing. |
+| Reports | `reports` | Shows the [records of earlier runs](#records-of-earlier-runs) and what is in the saved files, compares two of them and exports a record without personal data. It needs no device, no network and no other tool. |
+| Doctor | `doctor` | Checks the kernel and its drivers, USB, Wi-Fi changes that are left over, Bluetooth, the modem, NFC, the smart card reader, the packages and versions of the tools, the SD card and the folder for recordings, and says how to repair what is wrong. It changes nothing. |
 | Crash logs | `crash` | Kernel crashes: when, what and where. A service looks for them at each start and keeps the last 10 in `/var/lib/dkit/crash`, readable only for root. |
 | Power saver | `power-saver` | Switches the screen off power saver. The installer turns it off, because it breaks USB devices while the screen is off. On means longer battery life. |
 | SSH | `ssh` | SSH on or off until the next restart |
 | SSH autostart | `ssh-autostart` | Whether SSH starts with Droidian |
 | SSH network | `ssh-network` | Whether SSH can be reached from every network or only over the USB cable |
+
+### Records of earlier runs
+
+The tools for Wi-Fi recordings, Bluetooth and cards note each run in
+`~/dkit-data/sessions`: when, with what, how it ended, whether everything was put back, what was
+found as numbers and kinds, and the names and checksums of the files it saved. Names, addresses,
+keys and numbers of cards are not in there, but the names of the files can hold the UID of a card.
+You can delete the folder at any time.
+
+`dkit reports` shows a menu. The same as commands:
+
+```sh
+dkit reports list --domain nfc --since 2026-12-01
+dkit reports show ID                  # the first characters of the ID are enough, or a file
+dkit reports verify ID                # are the files still the same?
+dkit reports compare ID ID            # or two files
+dkit reports files                    # the saved files with a known format
+dkit reports import FILE              # an older file as a record, the file stays as it is
+dkit reports export ID html           # or json
+dkit reports capabilities             # what the NFC chip of the phone can do
+```
+
+A value that is not known is shown as not known, never as zero. If a record is not complete, the
+comparison says that what is missing there may still exist. It never says that two records are
+from the same card or device.
+
+`show` and `compare` read recordings (pcap, pcapng), MIFARE Classic, Ultralight and NTAG dumps, saved
+passports, Bluetooth reports and tables, and the JSON files of the Proxmark3 for MIFARE Classic
+(`mfc v2`, `mfc v3`), Ultralight and NTAG (`mfu`), DESFire (`mfdes v1`, `mfdes v2`), T55x7, T5555,
+EM4x05, EM4x69, EM4x50 and Hitag 2, S and u. Of any other file they show only the size. For a recording they
+show packets, lost packets if the file counts them, pauses and the signal; a pause alone does not
+mean that packets were lost.
+
+`export` shows what goes into the file and asks. It leaves out the recordings, their names and
+places, and everything that looks like an address, a number of a card or a path. Look through
+the file before you publish it.
 
 ### Kernel crashes
 
@@ -135,18 +241,45 @@ kernel, and they have to be built for it first.
 
 ## Add a tool
 
-Add a file `apps/<name>.sh`. The header of
-[`install.sh`](install.sh) describes what goes into it. More files
-of the same tool have the same name with another ending, they are installed with it.
-Add it to the table above, then run `bash tests/run.sh` on a PC.
+Add a file `apps/<category>/<name>.sh`. The category is what the tool is mainly for:
+
+| Folder | For |
+|---|---|
+| `wifi` | Wi-Fi networks and frames |
+| `network` | devices and traffic in a network, whatever the connection is |
+| `bluetooth` | Bluetooth, classic and LE |
+| `cards` | NFC, RFID and chip cards |
+| `phone` | the phone itself, its services, and saved results |
+
+The name has only small letters, numbers and `-`, and is there once in all categories, because
+`dkit <name>` and the icon do not know the category. The same goes for the number `ORDER`. No list
+has to be changed: [`lib/apps.sh`](lib/apps.sh) finds the tool. The header of
+[`install.sh`](install.sh) describes what goes into the file. More files of the same tool
+have the same name with the ending `.py`, `.c` or `.so` and are beside it. The tool finds them
+with `$APP_DIR`, and another tool with `app_dir "$DIR" <name>`.
+
+Code for more than one tool goes to `lib/bluetooth`, `lib/cards` or `lib/reports`. Python programs
+put the folder above `apps` and `lib` into their search path and import from there, for example
+`from lib.cards import ndef`. Tests go to `tests/<category>`. Add the tool to the table of its
+category above, then run `bash tests/run.sh` on a PC. It also checks that every file is in its place.
+
+What was tested on which hardware is in [`docs/qualification.md`](../docs/qualification.md). Add a
+row there after a test on hardware.
 
 ## Files
 
 - `install.sh` – the installer
 - `devices/` – what the tools need to know about a phone
 - `dkit.sh` – the commands `dkit` and `mon`
-- `apps/` – one `.sh` for each icon, and the programs that belong to it
-- `lib/install.sh`, `lib/folder.py` – used by the installer: packages, drivers, icons
-- `lib/common.sh`, `lib/device.sh`, `lib/wifi.sh`, `lib/emv.py`, `lib/ble.py` – shared by the tools on the
-  phone
-- `apps/smart-card.c` – source of `smart-card.so`, with the command that builds it
+- `apps/<category>/` – one `.sh` for each icon, and the programs that belong to it
+- `lib/apps.sh` – finds the tools, for the installer, `dkit` and Doctor
+- `lib/common.sh`, `lib/device.sh`, `lib/wifi.sh` – shared by the tools on the phone
+- `lib/store.py`, `lib/session.py` – saving files, and the records of the runs
+- `lib/bluetooth/` – what LE devices say, recorded connections, and saved reports
+- `lib/cards/` – ciphers, bank cards, passports, DESFire cards, the data of NFC tags, and saved cards
+- `lib/reports/` – what saved files and recordings hold, for all kinds of them
+- `lib/installer/` – only for the installer, not on the phone: packages, drivers, icons, and the
+  replacement of the installed files
+- `apps/cards/smart-card.c` – source of `smart-card.so`, with the command that builds it
+
+On the phone the same folders are in `/usr/local/lib/dkit`, with the tools you have chosen.

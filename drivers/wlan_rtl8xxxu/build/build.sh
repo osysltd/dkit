@@ -9,4 +9,5 @@ tree
 rm -rf usb/rtl8xxxu && mkdir -p usb/rtl8xxxu
 git -C kern archive "$COMMIT:drivers/net/wireless/realtek/rtl8xxxu" | tar -xf - -C usb/rtl8xxxu
 cp "$HERE/Makefile" usb/rtl8xxxu/Makefile
+verify_inputs drivers/wlan_rtl8xxxu --git kern --export usb/rtl8xxxu
 build rtl8xxxu

@@ -3,18 +3,27 @@
 # Run it there, with internet:
 #
 #   sudo bash install.sh               install all tools and their icons
-#   sudo bash install.sh nmap nfc      only these, others stay as they are
+#   sudo bash install.sh nmap nfc      only these. Others that are there get their new
+#                                      version, but no new packages
 #   sudo bash install.sh --remove      remove the icons and commands, the
 #                                      packages and drivers stay
 #
-# The icons start "dkit <tool>". Each tool is one file, apps/<tool>.sh. To add
-# a tool, add a file with
+# The icons start "dkit <tool>". Each tool is one file, apps/<category>/<tool>.sh. The category
+# is wifi, network, bluetooth, cards or phone, and the name is there only once in all of them:
+# lib/apps.sh finds the tool by it. To add a tool, add a file with
 #
 #   NAME, COMMENT, COLOR, ICON, ORDER   its icon and the place in the folder Tools
-#   PACKAGES                            Debian packages it needs
+#   PACKAGES                            Debian packages it needs, can be empty
 #   ROOT                                yes: with sudo, no: without, never: refuses sudo
 #   run()                               what the icon starts, with the help of lib
 #   setup(), remove()                   more work for the installer, only if needed
+#   MANAGED, integrate(), reload()      only if a file of the system has a path into the
+#                                       installed folder: which file, what writes it, and what
+#                                       makes the system read it again. It runs at every update
+#
+# Other files of the tool have the same name with the ending .py, .c or .so and are beside
+# it: "$APP_DIR/<tool>.py". For integrate(), $APP_DEST is this folder as it will be on the
+# phone. $DIR is the folder above apps and lib.
 #
 # There is one more command:
 #
@@ -39,53 +48,69 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 DEST=/usr/local/lib/dkit
 BIN=/usr/local/bin
 
-[ -f "$SRC/lib/install.sh" ] || { echo "ERROR: the folder lib is missing next to this script" >&2; exit 1; }
-. "$SRC/lib/install.sh"
+[ -f "$SRC/lib/installer/install.sh" ] || { echo "ERROR: the folder lib is missing next to this script" >&2; exit 1; }
+. "$SRC/lib/installer/install.sh"
+. "$SRC/lib/installer/deploy.sh"
+. "$SRC/lib/apps.sh"
 . "$SRC/lib/device.sh"
 load_device "$SRC/devices"
 [ "$DEVICE_FILE" != generic ] || say "$DEVICE has no file in the folder devices, so only the general functions will work"
 
-all_tools() { # in the order of the icons
-	local f
-	for f in "$SRC"/apps/*.sh; do (
-		. "$f"
-		f="${f##*/}"
-		echo "$ORDER ${f%.sh}"
-	); done | sort -n | cut -d ' ' -f 2
-}
-hook() { # tool, setup | remove: runs this function of the tool if it has one
-	(
-		. "$SRC/apps/$1.sh"
-		[ "$(type -t "$2")" != function ] || "$2"
-	)
-}
+ALL="$(app_list "$SRC")" && [ -n "$ALL" ] || die "the folder $SRC/apps is not complete, nothing was changed"
+check_place
 
 if [ "$1" = --remove ]; then
 	[ $# = 1 ] || die "--remove removes all icons, it takes no names"
-	TOOLS="$(all_tools)"
+	case "$(. "$SRC/lib/wifi.sh"; wifi_state)" in
+	none|old) ;;
+	*) die "a tool or \"mon on\" has changed Wi-Fi. End the tool or run \"mon off\", then start this again";;
+	esac
+	TOOLS="$ALL"
+	for t in $(icon_names); do among "$t" "$TOOLS" || TOOLS="$TOOLS $t"; done
 	app_folder remove $TOOLS || say "the folder Tools was not changed"
 	for t in $TOOLS; do
-		hook "$t" remove || say "$t was not set back"
+		if among "$t" "$ALL"; then hook "$t" remove || say "$t was not set back"; fi
 		remove_icon "$t"
 	done
 	rm -f "${BIN:?}/dkit" "${BIN:?}/mon"
-	rm -rf "${DEST:?}" "${DEST:?}.new"
+	rm -rf "${DEST:?}"
 	say "The icons and commands are removed. The packages, the USB Wi-Fi drivers and the tools in /opt stay."
 	exit 0
 fi
+TOOLS=""
 for t in "$@"; do
-	case "$t" in *[!a-z0-9-]*|-*) die "unknown option $t";; esac
-	[ -f "$SRC/apps/$t.sh" ] || die "there is no tool $t. The tools are: $(all_tools | tr '\n' ' ')"
+	case "$t" in ''|*[!a-z0-9-]*|-*) die "unknown option $t";; esac
+	app_exists "$SRC" "$t" || die "there is no tool $t. The tools are: $(echo $ALL)"
+	among "$t" "$TOOLS" || TOOLS="$TOOLS $t"
 done
-TOOLS="${*:-$(all_tools)}"
+TOOLS="${TOOLS:-$ALL}"
 
-# --- packages and downloads
+# tools that are already there get their new version, too, because all of them share the folder lib
+THERE="" KEPT="" GONE=""
+if [ -e "$DEST" ]; then
+	THERE="$(app_list "$DEST")" && [ -n "$THERE" ] ||
+		die "the tools in $DEST are not in the folders this version uses, so it is not known which to keep. Nothing was changed. See \"An installation that cannot be updated\" in tools/README.md"
+fi
+for t in $THERE; do
+	if ! among "$t" "$ALL"; then GONE="$GONE $t"
+	elif ! among "$t" "$TOOLS"; then KEPT="$KEPT $t"
+	fi
+done
 
-FAILED=""
+# --- packages
+
 say "Installing the packages"
 apt-get -q update || say "the package lists were not updated, trying with the old ones"
-install_packages iw $(for t in $TOOLS; do (. "$SRC/apps/$t.sh"; echo "$PACKAGES"); done) || die "the packages were not installed"
+install_packages iw $(for t in $TOOLS; do (app_load "$SRC" "$t" && echo "$PACKAGES"); done) || die "the packages were not installed"
 
+# --- commands and icons
+
+say "Adding the commands and icons"
+deploy "$TOOLS" "$KEPT" "$GONE"
+
+# --- downloads and settings, only of the tools that were asked for
+
+FAILED=""
 for t in $TOOLS; do
 	say "Setting up $t"
 	hook "$t" setup || { say "$t was not set up, its icon will not work. The other tools are not affected."; FAILED="$FAILED $t"; }
@@ -96,23 +121,9 @@ usb_driver mt7601u mt7601u.bin
 usb_driver rtl8xxxu rtlwifi/rtl8192eu_nic.bin
 usb_driver 8188eu
 
-# --- commands and icons
-
-say "Adding the commands and icons"
-rm -rf "${DEST:?}.new" && mkdir -p "$DEST.new/lib" "$DEST.new/apps" "$DEST.new/devices" || die "cannot write to $DEST.new"
-[ $# = 0 ] || [ ! -d "$DEST/apps" ] || cp "$DEST"/apps/* "$DEST.new/apps/"
-cp "$SRC/dkit.sh" "$DEST.new/" && cp "$SRC"/devices/*.sh "$DEST.new/devices/" && cp "$SRC/lib/common.sh" "$SRC/lib/device.sh" "$SRC/lib/wifi.sh" "$SRC/lib/emv.py" "$SRC/lib/ble.py" "$SRC/lib/ble_record.py" "$DEST.new/lib/" || die "cannot copy the commands"
-for t in $TOOLS; do cp "$SRC/apps/$t".* "$DEST.new/apps/" || die "cannot copy $t"; done
-for f in "$DEST.new"/*.sh "$DEST.new"/*/*.sh; do bash -n "$f" || die "${f##*/} is damaged"; done
-chmod -R u=rwX,go=rX "$DEST.new" && chmod 755 "$DEST.new/dkit.sh"
-rm -rf "${DEST:?}" && mv "$DEST.new" "$DEST" || die "cannot write to $DEST"
-ln -sfn "$DEST/dkit.sh" "$BIN/dkit" && ln -sfn "$DEST/dkit.sh" "$BIN/mon" || die "cannot write to $BIN"
-
-for t in $TOOLS; do
-	(. "$SRC/apps/$t.sh"; icon "$t" "$NAME" "$COMMENT" "$COLOR" "$ICON" "$BIN/dkit $t")
-done
-
+close_data
 [ -z "$FAILED" ] || say "Not set up, look above for the reason:$FAILED"
+[ -z "$STALE" ] || app_folder remove $STALE || say "Icons that are gone are still named in the folder Tools:$STALE"
 if app_folder add $TOOLS; then
 	say "Done: the icons are in the folder Tools of the app list"
 else

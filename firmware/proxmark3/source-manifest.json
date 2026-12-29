@@ -1,0 +1,9 @@
+{
+  "source": {
+    "repository": "https://github.com/RfidResearchGroup/proxmark3",
+    "commit": "ddb90fe0ec55df48ca4304fcc2337de12593b80b",
+    "tree": "188c832bc85e81e9675f88b489f64af01d9945e7"
+  },
+  "toolchain": "Debian 13, GCC 14 aarch64-linux-gnu and gcc-arm-none-eabi",
+  "patches": []
+}

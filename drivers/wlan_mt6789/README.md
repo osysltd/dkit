@@ -75,6 +75,10 @@ sudo systemctl start wpa_supplicant NetworkManager
 
 ## Build
 
+The [source manifest](source-manifest.json) binds the ten changed files to
+the kernel subtree. The [shared checks](../../build/README.md) require the
+whole checkout. Both entry points use the same diff and check file hashes.
+
 On Debian (also in WSL), as root, from this folder. The scripts work in
 `/root/x23` and need several GB there.
 
@@ -92,19 +96,14 @@ tc/usr/lib/llvm-android-12.0-r416183b/bin/llvm-strip --strip-debug -o wlan_mt678
 sha256sum wlan_mt6789_monitor.ko
 ```
 
-With this kernel commit the result is identical to the module in the repository:
-
-```
-f7cd871bed6ccfb7f565d1bb44b204a32e8f274a74bf450294d7f525b073b114
-```
-
 `../build-all.sh` does all of this for all drivers and compares the results with the
 files in the repository.
 
 ### Another kernel version
 
-Change `RELEASE` and `COMMIT` in [`../toolchain/kernel.sh`](../toolchain/kernel.sh) and
-run `build-all.sh --update` as root. It replaces the drivers in the repository only if
+Review `RELEASE` and `COMMIT` in [`../toolchain/kernel.sh`](../toolchain/kernel.sh)
+with the toolchain pins and driver manifests. Compare all drivers
+before approving replacement. An explicit `build-all.sh --update` requires that
 all five have the `vermagic` of the kernel and need nothing that the kernel does not
 export. If a patch no longer fits, it stops and shows where.
 
@@ -114,8 +113,8 @@ export. If a patch no longer fits, it stops and shows where.
 - [`../toolchain`](../toolchain) – version of the kernel, compiler, headers and source, for all drivers
 - `build/01` to `04` – source tree, headers, patch, build; `05` compares the result with the
   stock driver, built the same way as `stock` before the patch
-- `build/patch.js` – makes the changes of `monitor.patch` in a source tree:
-  `node patch.js <gen4m folder>`
+- `build/patch.js` – the Node entry point for a clean source tree. It delegates
+  to the checked Bash script and requires the same Linux or WSL environment.
 
 The patch and the module are based on MediaTek's `gen4m` driver, which is
 licensed under GPLv2 or BSD.

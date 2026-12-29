@@ -1,0 +1,194 @@
+# Tests the auto mode of chameleon.py against a simulated MIFARE Classic card, without a device.
+import os, random, re, sys, tempfile, types
+
+fake = types.ModuleType('serial'); fake.Serial = object; fake.SerialException = Exception
+fake.tools = types.ModuleType('serial.tools'); lp = types.ModuleType('serial.tools.list_ports'); lp.comports = lambda: []
+fake.tools.list_ports = lp
+sys.modules['serial'] = fake; sys.modules['serial.tools'] = fake.tools; sys.modules['serial.tools.list_ports'] = lp
+
+random.seed(1)
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools', 'apps', 'cards', 'chameleon.py')
+sys.path.insert(0, os.path.join(os.path.dirname(SRC), '..', '..')); sys.dont_write_bytecode = True
+code = open(SRC, encoding='utf-8').read()
+code = code[:code.index('if len(sys.argv) > 1:')]  # drop the part that opens the serial port
+OUT = tempfile.mkdtemp(); os.environ['OUT'] = OUT
+ns = {'__name__': 'cham', '__file__': SRC}
+exec(compile(code, SRC, 'exec'), ns)
+Failed = ns['Failed']
+
+# a simulated Mini (5 sectors), 1K (16 sectors) or 4K (40 sectors) card
+def make_card(sectors):
+    last_first = 4 * (sectors - 1) if sectors - 1 < 32 else 128 + 16 * (sectors - 33)
+    size = (last_first + (4 if sectors - 1 < 32 else 16)) * 16
+    mem = bytearray(size)
+    keys = {}
+    for s in range(sectors):
+        first = 4 * s if s < 32 else 128 + 16 * (s - 32)
+        cnt = 4 if s < 32 else 16
+        kA = bytes(random.randrange(256) for _ in range(6)); kB = bytes(random.randrange(256) for _ in range(6))
+        keys[s] = (kA, kB)
+        for b in range(cnt - 1):
+            mem[(first + b) * 16:(first + b) * 16 + 16] = bytes(random.randrange(256) for _ in range(16))
+        acc = bytes((0xFF, 0x07, 0x80, random.randrange(256)))
+        mem[(first + cnt - 1) * 16:(first + cnt - 1) * 16 + 16] = kA + acc + kB
+    return bytes(mem), keys
+
+def sim(sectors, uid='AABBCCDD', sak='08'):
+    mem, keys = make_card(sectors)
+    state = {'setting': '0', 'config': 'ISO14443A_READER', 'uploaded': {}}
+    def block_of(block):
+        return next(s for s in keys if (sector_first(s) <= block < sector_first(s) + (4 if s < 32 else 16)))
+    def sector_first(s):
+        return 4 * s if s < 32 else 128 + 16 * (s - 32)
+    def command(text):
+        t = text.strip()
+        if t == 'CONFIG=?': return 'NONE,ISO14443A_READER,ISO14443A_SNIFF,MF_CLASSIC_MINI_4B,MF_CLASSIC_1K,MF_CLASSIC_1K_7B,MF_CLASSIC_4K,MF_CLASSIC_4K_7B,MF_DETECTION_1K'
+        if t == 'SETTING?': return state['setting']
+        if t.startswith('SETTING='): state['setting'] = t[8:]; return None
+        if t == 'CONFIG?': return state['config']
+        if t.startswith('CONFIG='): state['config'] = t[7:]; return None
+        if t == 'MEMSIZE?': return str(320 if 'MINI' in state['config'] else 1024 if '1K' in state['config'] else 4096 if '4K' in state['config'] else 0)
+        if t in ('STORE', 'LEDGREEN=CODEC_RX') or t.startswith('LEDGREEN='): return None
+        if t == 'LEDGREEN?': return 'POWERED'
+        if t == 'VERSION?': return 'sim'
+        if t == 'UID?': return uid
+        if t.startswith('CHECK_KEYS'):
+            arg = t.split()[1]; kind = int(arg[:2], 16); block = int(arg[2:4], 16)
+            ks = [bytes.fromhex(arg[4 + 12 * i:16 + 12 * i]) for i in range((len(arg) - 4) // 12)]
+            real = keys[block_of(block)][kind & 1]
+            for i, k in enumerate(ks):
+                if k == real: return '%s %s %d' % (uid, sak, i)
+            return '%s %s NONE' % (uid, sak)
+        if t.startswith('READ_MF'):
+            arg = t.split()[1]; kind = int(arg[:2], 16); first = int(arg[2:4], 16); cnt = int(arg[4:6], 16); key = bytes.fromhex(arg[6:18])
+            s = block_of(first)
+            if key != keys[s][kind & 1]: return 'NO DATA'
+            out = b''
+            for b in range(first, first + cnt):
+                blk = mem[b * 16:b * 16 + 16]
+                if b == sector_first(s) + (4 if s < 32 else 16) - 1:  # trailer read hides key A
+                    blk = b'\0' * 6 + blk[6:]
+                out += blk
+            return out.hex().upper()
+        raise Failed('unknown command ' + t)
+    def send(text, data):
+        if text == 'UPLOAD': state['uploaded'][state['setting']] = bytes(data)
+    return command, send, mem, keys, state
+
+bad = 0
+def ok(name, cond, extra=''):
+    global bad
+    if not cond: bad += 1; print('FAIL', name, extra)
+
+for sectors in (5, 16, 40):
+    command, send, mem, keys, state = sim(sectors)
+    ns['command'] = command; ns['send'] = send
+    msgs = []
+    dump, kinds, found, unread = ns['read_classic']('AABBCCDD', sectors, [k for kp in keys.values() for k in kp], msgs.append)
+    ok('%d: all keys found' % sectors, len(found) == sectors * 2, len(found))
+    ok('%d: nothing unread' % sectors, unread == [], unread)
+    ok('%d: dump size matches' % sectors, len(dump) == len(mem), '%d vs %d' % (len(dump), len(mem)))
+    ok('%d: dump equals the card' % sectors, dump == mem, 'first diff %r' % next((i for i in range(len(mem)) if dump[i] != mem[i]), -1))
+
+# unread blocks are listed, not just counted, and stay zero in the dump
+command, send, mem, keys, state = sim(16)
+ns['command'] = command; ns['send'] = send
+half = [k for s, kp in keys.items() if s != 7 for k in kp]  # withhold both keys of sector 7
+dump, kinds, found, unread = ns['read_classic']('AABBCCDD', 16, half, (lambda m: None))
+ok('sector 7 blocks are unread', unread == [28, 29, 30, 31], unread)
+ok('unread blocks stay zero', dump[28 * 16:31 * 16] == bytes(3 * 16), dump[28 * 16:32 * 16].hex())
+
+# where each byte comes from goes into a file beside the card, and Card dumps shows the gaps
+import json, stat
+from lib.cards import carddump, origins
+def spread(block): return [set(kinds[block * 16 + a:block * 16 + b]) for a, b in ((0, 6), (6, 10), (10, 16))]
+ok('sector 7 has nothing from the card', all(spread(b) == [{'unread'}] * 3 for b in (28, 29, 30)) and spread(31) == [{'unread'}, {'reconstructed'}, {'unread'}], spread(31))
+ok('other sectors are read, found keys are not', spread(4) == [{'read'}] * 3 and spread(7) == [{'reconstructed'}, {'read'}, {'read'}], spread(7)) # these rights show key B
+full = bytes.fromhex('000000000000FF078069') + bytes(range(6)) # key B can be read with these rights
+closed = bytes.fromhex('0000000000007F078869') + bytes(6)
+T = ns['trailer_origins']
+ok('key B that the card shows', T(full, None, None) == ['unread'] * 6 + ['read'] * 10 and T(full, b'123456', bytes(range(6)))[10:] == ['read'] * 6 and T(full, None, b'123456')[10:] == ['reconstructed'] * 6)
+ok('key B that it hides', T(closed, None, None)[10:] == ['unread'] * 6 and T(closed, None, b'123456')[10:] == ['reconstructed'] * 6)
+ok('damaged access bits', T(bytes(16), None, None) == ['unread'] * 6 + ['read'] * 4 + ['unknown'] * 6)
+mem_zero = bytearray(dump); mem_zero[33 * 16:34 * 16] = bytes(16) # a block that is really zero
+name = os.path.join(OUT, 'sample.bin'); open(name, 'wb').write(mem_zero)
+ok('saved beside it', ns['save_origins'](name, bytes(mem_zero), kinds, 'chameleon_auto') and origins.load(name, bytes(mem_zero)) == (kinds, None))
+meta = json.load(open(name + '.meta.json'))
+ok('its fields', set(meta) == origins.FIELDS and meta['schema_version'] == 1 and meta['byte_length'] == 1024 and sum(r['length'] for r in meta['ranges']) == 1024 and stat.S_IMODE(os.stat(name + '.meta.json').st_mode) == 0o600)
+ok('no data of the card in it', not any(k.hex() in json.dumps(meta).lower() for pair in keys.values() for k in pair))
+for width in (40, 80):
+    L = carddump.show(bytes(mem_zero), width, False, 'sample.bin', *origins.load(name, bytes(mem_zero))); row = lambda b: next(l for l in L if l.startswith('%3d' % b))
+    ok('gaps in width %d' % width, all(row(b)[3:36] == '-' + '-' * 32 and row(b).split()[-1] == '???' for b in (28, 29, 30)) and row(33)[3:36] == ' ' + '0' * 32 and row(31)[3:36] == '~' + '-' * 12 + 'FF078000' + '-' * 12 or row(31)[3:36] == '~' + '-' * 12 + 'FF078069' + '-' * 12 and row(31).endswith('???'), [row(b) for b in (28, 31, 33)])
+    ok('legend', 'was not read. Blocks with such gaps: 28-31' in ' '.join(L) and 'not verified' not in ' '.join(L) and all(len(l) <= width for l in L), [l for l in L if 'not verified' in l or len(l) > width] + L[-8:])
+ok('a second file is not written over', not ns['save_origins'](name, bytes(mem_zero), kinds, 'chameleon_auto') and open(name, 'rb').read() == mem_zero)
+
+# clone_config picks the card type from SAK and UID length
+ok('mini is 4B', ns['clone_config']('09', 'AABBCCDD') == 'MF_CLASSIC_MINI_4B')
+ok('1K 4B', ns['clone_config']('08', 'AABBCCDD') == 'MF_CLASSIC_1K')
+ok('1K 7B', ns['clone_config']('08', 'AABBCCDDEEFF00') == 'MF_CLASSIC_1K_7B')
+ok('4K 4B', ns['clone_config']('18', 'AABBCCDD') == 'MF_CLASSIC_4K')
+ok('4K 7B', ns['clone_config']('18', 'AABBCCDDEEFF00') == 'MF_CLASSIC_4K_7B')
+
+# the menu only offers what the firmware can do
+full = ns['build_menu']('NONE,ISO14443A_READER,ISO14443A_SNIFF,MF_CLASSIC_1K,MF_DETECTION_1K'.split(','))
+texts = [t for t, _ in full]
+ok('full menu has auto and logins and sniff', all(any(w in t for t in texts) for w in ('auto', 'logins', 'sniffer')), texts)
+ok('full menu has a live sniff item', any('live sniff' in t for t in texts), texts)
+bare = [t for t, _ in ns['build_menu'](['NONE', 'MF_CLASSIC_1K'])]
+ok('a bare firmware hides reader items', not any('auto' in t or 'known keys' in t or 'logins' in t or 'sniff' in t for t in bare), bare)
+
+# the live sniff stream parser: splits frames, resyncs past junk, keeps a partial tail
+ps = ns['parse_sniff_stream']
+f1 = bytes([0x44, 2, 0x12, 0x34, 0x26, 0x01])   # reader, tick 0x1234, 2 data bytes
+f2 = bytes([0x47, 1, 0x00, 0x05, 0xAB])         # card+parity, tick 5, 1 data byte
+buf, fr = ps(b'\x99\x00' + f1 + f2[:3])         # leading junk, one whole frame, part of the next
+ok('sniff: one frame past junk', len(fr) == 1 and fr[0][0] == 0x44 and fr[0][1] == 0x1234 and fr[0][2] == b'\x26\x01', fr)
+ok('sniff: partial frame is held', buf == f2[:3], buf.hex())
+buf, fr = ps(buf + f2[3:])                       # the rest arrives
+ok('sniff: held frame completes', len(fr) == 1 and fr[0][0] == 0x47 and fr[0][1] == 5 and fr[0][2] == b'\xAB' and buf == b'', (fr, buf))
+
+# ring slot: cycles over the slots that are not the reader, overwrites the oldest
+command, send, *_ = sim(16)
+ns['command'] = command; ns['send'] = send
+got = [ns['ring_slot']([1, 2, 3, 4], '1') for _ in range(7)]
+ok('ring cycles and skips the reader', got == [2, 3, 4, 2, 3, 4, 2], got)
+
+# handle_card writes a bin, fills a slot and reconstructs a cloneable card
+command, send, mem, keys, state = sim(16)
+ns['command'] = command; ns['send'] = send
+ns['ring_slot'] = lambda every, reader: 2  # a fixed slot for the test
+lines = []
+ns['handle_card']('AABBCCDD', '08', [k for kp in keys.values() for k in kp], [1, 2, 3], '0', lines.append)
+ok('a bin was saved', any(f.endswith('.bin') for f in os.listdir(OUT + '/auto')))
+saved = [f for f in os.listdir(OUT + '/auto') if f.endswith('.bin')][0]; saved = os.path.join(OUT, 'auto', saved); image = open(saved, 'rb').read()
+ok('with its origins', image == mem and 'unread' not in origins.load(saved, image)[0] and [stat.S_IMODE(os.stat(p).st_mode) for p in (saved, saved + '.meta.json', OUT + '/auto')] == [0o600, 0o600, 0o700])
+log = '\n'.join(getattr(l, 'log', l) for l in lines); ok('no UID and no key in the log', 'AABBCCDD' not in log and not any(k.hex().upper() in log for p in keys.values() for k in p) and '32 of 32 keys' in log, log)
+real_save, origins.save = origins.save, lambda *a: (_ for _ in ()).throw(OSError(28, 'No space left on device'))
+import contextlib, io
+said = io.StringIO(); before = set(os.listdir(OUT + '/auto'))
+with contextlib.redirect_stdout(said): ns['handle_card']('AABBCCDD', '08', [k for kp in keys.values() for k in kp], [1, 2, 3], '0', lines.append)
+new = set(os.listdir(OUT + '/auto')) - before; origins.save = real_save
+ok('the card stays if its origins cannot be saved', len(new) == 1 and 'WARNING' in said.getvalue() and 'No space left' in said.getvalue() and open(OUT + '/auto/' + new.pop(), 'rb').read() == mem, said.getvalue())
+ok('the slot holds the full card', state['uploaded'].get('2') == mem, 'slot 2')
+ok('an unknown card is only logged', (lambda l: (ns['handle_card']('11223344', '00', [], [1, 2], '0', l.append), 'only logged' in ' '.join(l))[1])([]))
+
+# a Mini is cloned as a 320 byte MINI_4B slot, byte for byte
+command, send, mem, keys, state = sim(5, uid='11223344', sak='09')
+ns['command'] = command; ns['send'] = send; ns['ring_slot'] = lambda every, reader: 3
+ns['handle_card']('11223344', '09', [k for kp in keys.values() for k in kp], [1, 2, 3], '0', (lambda m: None))
+ok('mini slot type', state['config'] == 'ISO14443A_READER')  # restored to the reader afterwards
+ok('mini slot holds the 320 byte card', state['uploaded'].get('3') == mem and len(mem) == 320, len(mem))
+
+# a 7 byte UID card is cloned as the _7B type
+command, send, mem, keys, state = sim(16, uid='AABBCCDDEEFF00', sak='08')
+ns['command'] = command; ns['send'] = send
+cfg = []
+_real_keep = ns['keep_card']
+ns['keep_card'] = lambda slot, config, dump: (cfg.append(config), _real_keep(slot, config, dump))[1]
+ns['ring_slot'] = lambda every, reader: 2
+ns['handle_card']('AABBCCDDEEFF00', '08', [k for kp in keys.values() for k in kp], [1, 2, 3], '0', (lambda m: None))
+ok('7B clone type', cfg == ['MF_CLASSIC_1K_7B'], cfg)
+ns['keep_card'] = _real_keep
+
+print('%d checks failed' % bad if bad else 'all checks passed')
+sys.exit(1 if bad else 0)

@@ -1,0 +1,61 @@
+{
+  "source": {
+    "repository": "https://github.com/whad-team/butterfly",
+    "commit": "693e17e2bc2def4c72183a9078c9b95549ab817d",
+    "tree": "ed80bb75c6ba7b3738fe4713c92d7806eb61ec10"
+  },
+  "toolchain": "nRF5 SDK 17.1.0, Arm GNU Toolchain 14.3.rel1",
+  "submodules": {
+    "whad-lib": "db0949fe25e06e338a82dc42cbc56802714c3fde"
+  },
+  "patches": [
+    {
+      "path": "patches/reply-timing.patch",
+      "bytes": 873,
+      "sha256": "88bcb355bc74db3a4d25388914fd27e4a85bcb5ebe5164fc94952398e9c8ca06",
+      "files": [
+        {
+          "path": "src/controllers/blecontroller.cpp",
+          "beforeSha256": "2ebdc3de9d7f146e38c48f06e8fc72384a9351c97d00e43eb02d1f5f027cd182",
+          "afterSha256": "272c304366b555496321a44933ad76fb6d9db9012a4f524cfa6fad56ee8bece8"
+        }
+      ]
+    },
+    {
+      "path": "patches/first-request.patch",
+      "bytes": 779,
+      "sha256": "0560e35dc3ed45289159cc79615232f581ab7dc591905c816aa30af9e2e12eca",
+      "files": [
+        {
+          "path": "src/controllers/blecontroller.cpp",
+          "beforeSha256": "272c304366b555496321a44933ad76fb6d9db9012a4f524cfa6fad56ee8bece8",
+          "afterSha256": "4f074f2ad4037a8496019c0d18f1a3f5c5ca3f42bab7c0ffce093b960731dea8"
+        }
+      ]
+    },
+    {
+      "path": "patches/adv-header.patch",
+      "bytes": 335,
+      "sha256": "dfafb8c03e53c82fefc3ae517bd57b08ff89645f2e46607a795646e6f1c431ca",
+      "files": [
+        {
+          "path": "src/packet.cpp",
+          "beforeSha256": "22e2bb446338776c74b385ae49d4509dedce126b5d550fb2c5b2185239a9fea3",
+          "afterSha256": "67f670ba6e3c6d8a726ae99d299f0dc3e38d40023206bc8bf46ec5fdf06c0252"
+        }
+      ]
+    },
+    {
+      "path": "patches/bootloader-touch.patch",
+      "bytes": 1903,
+      "sha256": "2ea352e66a6e7eace0bb8ff8fe19caac68890ecd7e9e17137d251dd467088122",
+      "files": [
+        {
+          "path": "src/serial.cpp",
+          "beforeSha256": "6947e7a5548b20d2a1ba3a36b502648dc6096329038d78c68174ce4128b2fbe2",
+          "afterSha256": "06c7f9240044614cf33618b93ba3278cbb84bc2a098933ff5c698b247774c9d6"
+        }
+      ]
+    }
+  ]
+}

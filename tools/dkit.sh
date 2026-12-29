@@ -3,34 +3,34 @@
 # the folder apps, prepares Wi-Fi for it and puts normal Wi-Fi back when the tool ends
 # or its window is closed.
 #
-#   dkit <tool>        dkit alone lists the tools
+#   dkit <tool>        dkit alone lists the tools, mfdread also takes files
 #   mon on [channel]   monitor mode
-#   mon off            normal Wi-Fi again
+#   mon off            normal Wi-Fi again, only what "mon on" or a tool has changed
 
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 SELF="$(readlink -f "$0")"
 DIR="${SELF%/*}"
 [ "${0##*/}" != mon ] || set -- mon "$@"
+. "$DIR/lib/apps.sh"
 . "$DIR/lib/device.sh"
 load_device "$DIR/devices"
 
 usage() {
-	local f
+	local names name
+	names="$(app_list "$DIR")" || { echo "The tools in $DIR are damaged, install them again." >&2; exit 1; }
 	echo "mon on [channel] | mon off"
 	echo "dkit <tool>, the tools are:"
-	for f in "$DIR"/apps/*.sh; do (
-		. "$f"
-		f="${f##*/}"
-		printf '%s\t  %-17s %s\n' "$ORDER" "${f%.sh}" "$COMMENT"
-	); done | sort -n | cut -f 2-
+	for name in $names; do
+		(app_load "$DIR" "$name" && printf '  %-17s %s\n' "$name" "$COMMENT")
+	done
 	exit 1
 }
 
 case "$1" in
 mon) ROOT=yes;;
-''|*[!a-z0-9-]*) usage;;
-*) [ -f "$DIR/apps/$1.sh" ] || usage
-   . "$DIR/apps/$1.sh";;
+''|-*|*[!a-z0-9-]*) usage;;
+*) app_load "$DIR" "$1"
+   case $? in 0) ;; 1) usage;; *) exit 1;; esac;;
 esac
 case "$ROOT" in
 yes) [ "$(id -u)" = 0 ] || exec sudo "$SELF" "$@";;
@@ -40,8 +40,11 @@ esac
 . "$DIR/lib/common.sh"
 . "$DIR/lib/wifi.sh"
 if [ "$1" = mon ]; then
+	TOOL=""
 	mon_command "$2" "$3"
 else
-	run
+	TOOL="$1"
+	shift
+	run "$@"
 	pause
 fi

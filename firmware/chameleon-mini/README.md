@@ -47,8 +47,10 @@ Tested on a ChameleonMini RevG with version `2026-12-28+Classic5`, unless it say
   byte, with the UID, SAK and rebuilt sector trailers of the card.
 
 - `2026-12-28+Classic6` waits up to 320 ms for the answer to `SEND`, which ISO 14443-4 cards
-  need. Writing it and loading a card into a slot is tested on the device, reading a bank
-  card or a DESFire only on a PC against simulated cards.
+  need. Writing it and loading a card into a slot is tested on the device. The auto mode read
+  a real Mastercard four times out of four with the same result, and the card slots stayed as
+  they were. Reading a DESFire and checking its keys is only tested on a PC against simulated
+  cards.
 
 Not tested: emulating a cloned MIFARE Classic towards a real reader, because the NFC service
 of Droidian cannot read this card.
@@ -100,12 +102,22 @@ example `DF_SETHDR=ATS 067500810280`, with the names `ATS`, `ATQA`, `ManuID`, `H
 `HwSubtype`, `HwVers`, `HwProtoType`, `SwType`, `SwSubtype`, `SwVers`, `SwProtoType`,
 `BatchNo` and `ProdDate`.
 
+The menu shows only what the firmware on the connected device can do: the reader items
+(`auto` and the key check) need `ISO14443A_READER`, recording reader logins needs
+`MF_DETECTION_1K`, and the sniffer log download needs `ISO14443A_SNIFF`.
+
 `auto: read, clone and log cards` keeps the device in reader mode and waits for a card. When
 one arrives it reads what it can and writes a line to a log in `~/dkit-data/auto`: a MIFARE
-Classic card is read with the keys of the icon **Key lists**, its dump is written to the next
-slot (the oldest is overwritten when all slots are full) and saved as a `.bin`, so the slot
-emulates the card and the buttons still switch between the captured cards. The green LED
-blinks while it works. Other card types are only logged for now.
+Classic card is read with the keys of the icon **Key lists** and saved as a `.bin`. The dump
+is also written to a slot so it emulates the card and the buttons still switch between the
+captured cards. The slots take turns in a ring (the reader slot excepted), so the card there
+before is overwritten each time, whether or not the other slots are free. The emulation card
+type matches the card read: Classic Mini, 1K or 4K, and the `_7B` type for a 7 byte UID. Blocks
+whose key was not found stay zero in the dump, and the log line lists their block numbers. The
+green LED blinks while it works. Of a bank card it saves what the card shows without a PIN, as a
+`.json` with the full card number, of a DESFire it logs the version and the applications
+and checks the known keys. For an EV2 or EV3 it asks first, because wrong keys can lock it.
+These two are not copied into a slot, other card types are only logged.
 
 `check a MIFARE Classic card for known keys` tries the keys that the icon **Key lists**
 downloaded on every sector. It needs an empty slot. The commands behind these, with the card
@@ -115,31 +127,46 @@ the number of the right key, from 0, or `NONE`. `READ_MF 600004FFFFFFFFFFFF` log
 sector of block 0 with key A and reads four blocks (at most 15), and answers with their hex or
 `NO DATA`.
 
-Recording the logins of a MIFARE Classic reader, to calculate its keys, needs the card type
-`MF_DETECTION_1K`. Only the firmware of the RfidResearchGroup has it.
+`live sniff to the phone` sets the card type `ISO14443A_SNIFF` and `LOGMODE=LIVE`, so the
+device streams every captured frame to the phone as it happens instead of filling its small
+log buffer (1284 bytes, which stops logging when full). Hold the device between a card and a
+reader; each frame is printed with its direction (reader or card) and saved to
+`~/dkit-data/chameleon-sniff-<date>.bin` and a decoded `.txt`. Nothing is capped. Ctrl+C ends
+it and restores the previous card type and log mode.
 
-On a PC: `python tools/apps/chameleon.py PORT`, with `pip install pyserial`.
+`download the sniffer log` instead fetches the log that `ISO14443A_SNIFF` fills in memory
+(`LOGMODE=MEMORY`) and saves it to `~/dkit-data`. Use it for a one-shot capture; for a long
+one use the live sniff above.
+
+Recording the logins of a MIFARE Classic reader, to calculate its keys, needs the card type
+`MF_DETECTION_1K`. Only the firmware of the RfidResearchGroup has it, so with the firmware
+here those two menu items are not shown.
+
+On a PC: `python tools/apps/cards/chameleon.py PORT`, with `pip install pyserial`.
 The device is a serial port, `16d0:04b2`.
 
 Only use it with your own cards and readers.
 
 ## Files
 
-| File | SHA-256 |
-|---|---|
-| `Chameleon-Mini-MifareDESFire.eep` | `e6e5046516877df4ab78ce0c51d8134ddf11c5f9981ee4b8f29277928b211cbb` |
-| `Chameleon-Mini-MifareDESFire.hex` | `ac71d391169497044e9cc1f12a0f80df942d3cbf72fac9e01f0604fef4884c56` |
+The build produces `Chameleon-Mini-MifareDESFire.hex` and
+`Chameleon-Mini-MifareDESFire.eep`.
 
 `patches` holds the changes to the source, one patch for each part, `LICENSE.chameleonmini.txt`
 is the licence of the firmware.
 
 ## Build
 
-With avr-gcc 5.4.0 and avr-libc 2.0.0 from Debian 12, in the folder of the source at commit
-`b337a8f`:
+The [source manifest](source-manifest.json) records the full upstream commit
+and the 13 patches in order. Use the [offline verifier](../../build/README.md)
+with local Git objects to check exact context and all intermediate hashes.
+Reject shifted, partial or already applied patches.
+
+The historical build used avr-gcc 5.4.0 and avr-libc 2.0.0 from Debian 12.
+The recorded build command assumes a separate source tree at commit
+`b337a8f` with the complete series already applied and verified.
 
 ```sh
-for p in path/to/patches/*.patch; do patch -p1 < "$p"; done
 cd Firmware/Chameleon-Mini
 make mifare-desfire SLOTS=6 COMMIT_ID=b337a8f BUILD_DATE='\"2026-12-28+Classic6\"'
 ```
