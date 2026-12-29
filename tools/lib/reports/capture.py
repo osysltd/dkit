@@ -9,7 +9,8 @@ import struct
 PCAP = {b'\xd4\xc3\xb2\xa1': ('<', 10**6), b'\xa1\xb2\xc3\xd4': ('>', 10**6), b'\x4d\x3c\xb2\xa1': ('<', 10**9), b'\xa1\xb2\x3c\x4d': ('>', 10**9)}
 PCAPNG = b'\x0a\x0d\x0d\x0a'
 LINKS = {1: 'Ethernet', 105: 'Wi-Fi', 119: 'Wi-Fi with Prism header', 127: 'Wi-Fi with Radiotap header', 163: 'Wi-Fi with AVS header',
-         192: 'PPI', 251: 'Bluetooth LE', 256: 'Bluetooth LE with PHDR header', 187: 'Bluetooth HCI', 201: 'Bluetooth HCI with direction'}
+         192: 'PPI', 251: 'Bluetooth LE', 256: 'Bluetooth LE with PHDR header', 187: 'Bluetooth HCI', 201: 'Bluetooth HCI with direction',
+         254: 'Bluetooth HCI of this phone'}
 MOST = 16 << 20 # bytes of one packet or block, more is damage
 PAUSE = 10 # seconds without a packet that are worth a line
 RADIOTAP = ((8, 8), (1, 1), (1, 1), (4, 2), (2, 2), (1, 1), (1, 1), (2, 2), (2, 2), (2, 2), (1, 1), (1, 1), (1, 1)) # size, alignment of fields 0 to 12

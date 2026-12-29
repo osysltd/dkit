@@ -1,6 +1,6 @@
 # apps/phone/reports.py and the readers of saved files, results.py, capture.py and btreport.py, with
 # made-up files: one of each accepted format and one unknown variant of each.
-import contextlib, hashlib, io, json, os, re, struct, subprocess, sys, tempfile
+import contextlib, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tempfile
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
 T = tempfile.mkdtemp(); D = T + '/data'; os.mkdir(D, 0o700); os.environ['OUT'] = D; os.environ['COLUMNS'] = '60'
 sys.path[:0] = [os.path.join(ROOT, 'tools', 'apps', 'phone'), os.path.join(ROOT, 'tools')]
@@ -71,9 +71,9 @@ def classic(size=1024, change=()):
     return bytes(data)
 a = put('auto/11223344-20260102-030405.bin', classic()); kinds = ['read'] * 1024; kinds[448:496] = ['unread'] * 48; kinds[496:502] = ['unread'] * 6; kinds[502:506] = ['reconstructed'] * 4; kinds[506:512] = ['unread'] * 6
 origins.save(a, classic(), kinds, 'chameleon_auto'); b = put('auto/11223344-20260102-040405.bin', classic(change=[(64, b'new'), (448, b'zz')])); origins.save(b, classic(change=[(64, b'new'), (448, b'zz')]), ['read'] * 1024, 'chameleon_auto')
-r = results.read(a); f = facts(r); ok('classic', (r.format, r.source, r.inferred, results.saved_at(a)) == ('classic', 'chameleon', None, '2026-01-02 03:04') and (f['classic.blocks_read']['value'], f['classic.blocks_read']['requested'], f['classic.blocks_read']['coverage']) == (60, 64, 'partial'), f)
+r = results.read(a); f = facts(r); ok('classic', (r.format, r.source, r.inferred, r.when) == ('classic', 'chameleon', None, '2026-01-02 03:04') and (f['classic.blocks_read']['value'], f['classic.blocks_read']['requested'], f['classic.blocks_read']['coverage']) == (60, 64, 'partial'), f)
 c = results.compare(r, results.read(b)); ok('compared by blocks', c.changed == ['block 4'] and [n for n, _ in c.open] == ['block 28', 'block 29', 'block 30', 'block 31 key A', 'block 31 key B'] and 'block 31 access bits' in c.unchanged and c.unverified == {'block 31 access bits'}, (c.changed, c.open, c.unverified))
-r = results.read(put('some.bin', classic())); ok('without origins', r.inferred and facts(r)['file.format']['evidence'] == 'inferred' and facts(r)['classic.blocks_saved']['coverage'] == 'unknown' and r.source is None and results.saved_at(r.path) is None)
+r = results.read(put('some.bin', classic())); ok('without origins', r.inferred and facts(r)['file.format']['evidence'] == 'inferred' and facts(r)['classic.blocks_saved']['coverage'] == 'unknown' and r.source is None and r.when is None)
 ok('the size alone is not enough', results.read(put('random.bin', bytes(range(256)) * 4)).format == 'unknown'); ok('another layout', 'different layout' in raises(results.compare, r, results.read(put('big.bin', classic(4096)))))
 ntag = H('04112233' ) ; uid = H('041122'); p0 = uid + bytes([0x88 ^ 4 ^ 0x11 ^ 0x22]); p1 = H('33445566'); pages = p0 + p1 + bytes([0x33 ^ 0x44 ^ 0x55 ^ 0x66, 0x48, 0, 0]) + H('E1101200') + bytes(41 * 4)
 r = results.read(put('nfc-041122-20260102-030405.bin', pages)); ok('type 2', r.format == 'type2' and r.source == 'nfc' and r.title == 'NTAG213' and facts(r)['type2.pages_saved']['value'] == 45, r.title)
@@ -131,6 +131,36 @@ for n in range(3000):
     try: results.read(T + '/fuzz')
     except Damaged: pass
     k += 1
+
+# --- the evidence of a Bluetooth test: counted, compared only with the same expectation, exported without anything of the device
+import copy
+from lib.bluetooth import assessment, gatt
+RUN = 'ab' * 16; PLAN = {'scenario': 'access', 'transport': 'le', 'policy': [1]}
+def evidence(*rules, **more):
+    v = {k: None for k in assessment.KEYS}
+    v.update(format=assessment.FORMAT, schema_version=1, run=RUN, scenario='access', plan_sha256='a' * 64, policy_sha256='b' * 64, tool='bluetooth', start_utc='2026-01-02T03:04:05Z', transport='le', backend='bluez', role='client', versions={'bluez': '5.88-1'},
+             targets=[{'address': '00:00:5E:00:53:AA', 'address_type': 'public'}], states=[{'state': 'unpaired', 'available': True, 'evidence': 'observed', 'reason': None}], rules=[], operations=[], events=[{'event': 'x', 'peer': 'SENTINEL'}], execution='completed', coverage='complete',
+             cleanup={'status': 'restored', 'resources': []}, limitations=[], artifacts=[{'path': 'bluetooth/SENTINEL', 'size': 1}])
+    for i, (label, verdict) in enumerate(rules, 1):
+        v['operations'].append({'ordinal': i, 'at_ms': 5, 'label': label, 'method': 'read', 'state': 'unpaired', 'size': 1, 'delivery': 'acknowledged', 'verified': None, 'error': None, 'error_number': None, 'seconds': 0.1, 'artifact': None})
+        v['rules'].append({'label': label, 'access': 'read', 'state': 'unpaired', 'expected': 'deny', 'verdict': verdict, 'reason': None, 'operation': i})
+    return {**v, **more}
+def saved(v, run=RUN): return put('bluetooth/%s/assessment.json' % run, json.dumps(v))
+one = saved(evidence(('180f#1/2a19#1', 'violated'), ('180f#1/2a1a#1', 'inconclusive'))); two = saved(evidence(('180f#1/2a19#1', 'satisfied'), ('180f#1/2a1a#1', 'satisfied')), 'cd' * 16)
+r = results.read(one); f = facts(r); ok('evidence', (r.format, r.domain, r.source) == ('bluetooth_assessment', 'bluetooth', 'bluetooth') and r.when.startswith('2026-01-0') and f['bluetooth.rules_violated']['value'] == 1 and f['bluetooth.operations']['value'] == 2, f)
+t = said(reports.show_file, one); ok('evidence on the screen', 'NOT as expected: 1' in t and 'violated' in t and 'SENTINEL' not in t and '53:AA' not in t, t)
+t = flat(said(reports.compare, one, two)); ok('evidence compared', 'Changed: 1' in t and 'not comparable: 1' in t and '2a19' in t, t)
+three = saved(evidence(policy_sha256='c' * 64), 'ef' * 16); ok('another expectation', 'expected different things' in (raises(reports.compare, one, three) or ''))
+good = evidence(('180f#1/2a19#1', 'violated'))
+for change in ({'schema_version': 2}, {'schema_version': True}, {'extra': 1}, {'run': '../x'}, {'scenario': 'x'}, {'execution': []}, {'rules': [{}]}, {'rules': None}, {'rules': [{**good['rules'][0], 'verdict': 'fine'}]}, {'rules': [{**good['rules'][0], 'operation': 7}]}, {'operations': [{**good['operations'][0], 'label': 'a\x1b[2J'}]},
+               {'operations': [{**good['operations'][0], 'seconds': float('nan')}]}, {'cleanup': {'status': 'fine', 'resources': []}}, {'cleanup': 5}, {'campaign': {'attempted': -1}}, {'versions': {'a': 5}}, {'limitations': ['A B']}, {'events': [5]}, {'artifacts': [5]}):
+    ok('damaged evidence %s' % change, raises(results.read, saved({**copy.deepcopy(good), **change}, '12' * 16)))
+missing = dict(good); del missing['rules']; ok('evidence without its rules', raises(results.read, saved(missing, '12' * 16))); shutil.rmtree(D + '/bluetooth/' + '12' * 16)
+put('bluetooth/' + RUN + '/contacts.vcf', 'SENTINEL'); put('bluetooth/' + RUN + '/plan.json', json.dumps({'format': 'dkit-bluetooth-plan'})); f = put('bluetooth/' + RUN + '/local-hci.pcap', pcap([(5, 0, b'\0\0\0\2abc', 0)], link=254)); ok('local recording', results.read(f).domain == 'bluetooth' and 'HCI' in results.read(f).title)
+t = said(reports.main, ['files', '--domain', 'bluetooth']); ok('evidence in the catalog', flat(t).count('assessment.json') == 3 and 'local-hci.pcap' in t and 'contacts' not in t and 'plan.json' not in t, t)
+with contextlib.redirect_stdout(io.StringIO()): name = reports.add(one)
+text = json.dumps(reports.model(name)) + reports.page(reports.model(name)); ok('evidence exported', 'SENTINEL' not in text and '53:AA' not in text and '2a19' not in text and RUN not in text and 'bluetooth.rules_violated' in text, text)
+shutil.rmtree(D + '/bluetooth'); shutil.rmtree(D + '/sessions')
 
 # --- the catalog
 t = said(reports.main, ['files']); ok('catalog', all(x in t for x in ('rfid, pm3 lf:', 'rfid, classic:', 'wifi, capture:', 'bluetooth, bluetooth report:', 'nfc, document:', 'time not known')) and '.meta.json' not in t and 'u-text' not in t, t)

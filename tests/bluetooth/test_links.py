@@ -2,7 +2,7 @@
 import os, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path[:0] = [os.path.join(ROOT, "tools", "apps", "bluetooth"), os.path.join(ROOT, "tools")]
-sys.dont_write_bytecode=True; import nrf52840 as n
+sys.dont_write_bytecode=True; from lib.bluetooth import radio as n
 k=0
 def ok(c,t):
     global k;k+=1
@@ -15,8 +15,6 @@ p=n.connect_parse(ci(A,B,1,0)); ok(p==('aa:bb:cc:dd:ee:ff',True,'11:22:33:44:55:
 ok(n.connect_parse(bytes([0,6])+bytes(6)) is None,'not connect'); ok(n.connect_parse(ci(A,B)[:10]) is None,'short')
 t=n.HostTable(); t.start=0
 # name from an adv packet
-def adv(a,name): return n.__dict__  # placeholder
-import nrf52840
 def advpkt(addr,name):
     d=bytes.fromhex(addr)[::-1]+bytes([len(name)+1,9])+name.encode()
     return bytes([0,len(d)])+d

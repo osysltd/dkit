@@ -22,7 +22,10 @@ NAMES = { # code: what it means on the screen
     'sdp.records': 'Services', 'recording.files': 'Files', 'capture.packets': 'Packets', 'capture.packets_shortened': 'Packets saved only in part',
     'capture.seconds': 'Length', 'capture.dropped': 'Lost packets, as the file reports', 'capture.pauses': 'Pauses over %d s' % results.capture.PAUSE,
     'capture.times_backwards': 'Times that go backwards', 'capture.interfaces': 'Interfaces', 'capture.signal_lowest': 'Weakest signal',
-    'capture.signal_highest': 'Strongest signal', 'capture.signal_mean': 'Mean signal', 'file.format': 'Format', 'file.size': 'Size'}
+    'capture.signal_highest': 'Strongest signal', 'capture.signal_mean': 'Mean signal', 'file.format': 'Format', 'file.size': 'Size',
+    'bluetooth.scenario': 'Test', 'bluetooth.transport': 'Kind of Bluetooth', 'bluetooth.backend': 'Done with', 'bluetooth.operations': 'Operations',
+    'bluetooth.rules_satisfied': 'As expected', 'bluetooth.rules_violated': 'NOT as expected', 'bluetooth.rules_inconclusive': 'No conclusion possible',
+    'bluetooth.cases': 'Cases sent', 'bluetooth.campaign_end': 'Ended because', 'bluetooth.events': 'Events'}
 CLEANUP = {'not_required': 'nothing had to be put back', 'pending': 'NOT YET PUT BACK', 'restored': 'everything was put back',
            'failed': 'NOT EVERYTHING WAS PUT BACK', 'unknown': 'not known if everything was put back'}
 FILES = {'present': 'there', 'changed': 'CHANGED since', 'missing': 'not there any more', 'refused': 'refused: outside of the data folder'}
@@ -123,7 +126,7 @@ def show_record(name, thorough=False):
 def show_file(path):
     r = results.read(path)
     print('\n%s' % session.plain(os.path.basename(os.path.normpath(path)), 200))
-    say('%s, from %s, %s' % (r.title, r.source or 'an unknown source', results.saved_at(path) or 'time not known'))
+    say('%s, from %s, %s' % (r.title, r.source or 'an unknown source', r.when or 'time not known'))
     for code in r.warnings:
         say('WARNING: ' + words(code))
     for o in r.observations:
@@ -136,6 +139,9 @@ def show_file(path):
         for i, one in enumerate(r.quality.interfaces, 1):
             if one.longest:
                 say('Longest pause on interface %d: %.1f s. That alone does not mean that packets were lost.' % (i, one.longest))
+    if r.format == 'bluetooth_assessment':
+        for name, (_, value) in r.items.items():
+            say('  %s: %s' % (session.plain(name, 200), words(value if isinstance(value, str) else value[0])), 4)
     if r.format in ('classic', 'type2') and not path.endswith('.json'):
         print('Its data: dkit mfdread FILE')
     print()
@@ -150,7 +156,7 @@ def show_files(domain):
             group = r.domain, r.format
             print('\n%s, %s:' % (r.domain, words(r.format)))
         say('  %s  %s, %s%s' % (session.plain(os.path.relpath(r.path, ROOT), 200), r.title, r.source or 'source not known',
-                                '' if results.saved_at(r.path) else ', time not known'), 4)
+                                '' if r.when else ', time not known'), 4)
 
 # --- two of them
 

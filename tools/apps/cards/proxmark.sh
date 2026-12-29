@@ -20,9 +20,14 @@ setup() { # ModemManager would send modem commands to it
 		cp "$files"/*.elf "$files"/*.md "$files"/*.txt "$PM3.new/" && chmod -R u=rwX,go=rX "$PM3.new" &&
 		"$PM3.new/bin/proxmark3" --help > /dev/null &&
 		rm -rf "${PM3:?}" && mv "$PM3.new" "$PM3" || return 1
-	for id in 9ac4:4b8f 502d:502d 2d2d:504d; do
+	local ids="9ac4:4b8f 502d:502d 2d2d:504d"
+	for id in $ids; do
 		echo "ATTRS{idVendor}==\"${id%:*}\", ATTRS{idProduct}==\"${id#*:}\", ENV{ID_MM_DEVICE_IGNORE}=\"1\""
-	done > "$RULE" && udevadm control --reload
+	done > "$RULE" && udevadm control --reload || return 1
+	for id in $ids; do # apply the rule to a Proxmark3 that is already connected
+		udevadm trigger --subsystem-match=tty --action=add \
+			--property-match=ID_VENDOR_ID="${id%:*}" --property-match=ID_MODEL_ID="${id#*:}"
+	done
 }
 
 remove() { rm -f "${RULE:?}" && udevadm control --reload; }

@@ -79,6 +79,9 @@ phone; CRASHUNIT=1; expect "crash service off" 'crashes are not saved' '1 warnin
 phone; sed -i 's/apps\/phone/apps/' "$T/etc/systemd/system/dkit-crash.service"; expect "crash service at a former place" 'crashes are not saved' '1 warnings, 0 failures'
 phone; rm "$T/etc/systemd/system/dkit-crash.service"; expect "no crash service" 'install.sh crash$' '1 warnings, 0 failures'
 phone; BLUE=3; expect "Bluetooth service off" 'start bluetooth$' '1 warnings, 0 failures'
+phone; J="$T/run/user/1000/dkit-bluetooth"; mkdir -p "$J"; touch "$J/lock-1-control"; expect "nothing of Bluetooth is open" 'controller and its service' ' 0 warnings, 0 failures'
+touch "$J/journal-1.json"; expect "changes of a Bluetooth test are left" '-> dkit bluetooth recover' '1 warnings, 0 failures'
+exec 9< "$J/lock-1-control"; flock 9; expect "a Bluetooth test is running" 'a dkit tool is using it' ' 0 warnings, 0 failures'; exec 9<&-
 phone; rm -r "$T/sys/class/bluetooth"; expect "no Bluetooth controller" 'there is no controller' '1 warnings, 0 failures'
 phone; GONE="nmap pcscd"; expect "missing packages" 'install.sh nmap smart-card zenmap$' '0 warnings, 1 failures'
 phone; mv "$T"/opt/whad/lib/python3.14/site-packages/{whad-*,whad-0.9.dist-info}; expect "another version" '^WARN  whad is version 0.9' '1 warnings, 0 failures'

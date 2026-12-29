@@ -4,7 +4,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folde
 import serial
 from serial.tools import list_ports
 from lib import store
-from lib.cards import carddump, desfire, emv, origins
+from lib.cards import carddump, desfire, desfire_image, emv, origins
 from lib.session import Session, closed
 
 OUT = os.environ.get('OUT') or os.path.expanduser('~/dkit-data')
@@ -278,11 +278,12 @@ def download_log(s=None): # the log that the sniffer (CONFIG=ISO14443A_SNIFF) fi
         s.keep(name)
     print('Saved %d bytes: %s\nRead it with the Chameleon log tools or "logtools".' % (len(raw), name))
 
-def known_keys(kind): # from "dkit keys" and your own list, without repeats
+def known_keys(kind): # every dkit key list for this card type (all Proxmark dicts) and your own, without repeats
     found = {}
-    for name in ('my_%s.dic' % kind, '%s_default_keys.dic' % kind):
+    pats = ('my_%s.dic' % kind, 'my_%s_*.dic' % kind, '%s.dic' % kind, '%s_*.dic' % kind)
+    for path in sorted({p for pat in pats for p in glob.glob(OUT + '/keys/' + pat)}):
         try:
-            with open(OUT + '/keys/' + name, 'rb') as f:
+            with open(path, 'rb') as f:
                 found.update((bytes.fromhex(m[1].decode()), 0) for m in re.finditer(rb'^[ \t]*((?:[0-9A-Fa-f]{2})+)(?=\s|#|$)', f.read(), re.M))
         except FileNotFoundError:
             pass
@@ -478,9 +479,21 @@ def slots(): # the numbers of all slots of the device
     command('SETTING=' + first)
     return found
 
-def ring_slot(every, reader): # the next slot for a card, the oldest when they are all full
-    ring = OUT + '/auto/ring'
+def empty_slots(caps): # the slots in caps whose card type is NONE, the active slot restored
+    now, free = command('SETTING?'), []
+    for slot in caps:
+        command('SETTING=%d' % slot)
+        if command('CONFIG?') == 'NONE':
+            free.append(slot)
+    command('SETTING=' + now)
+    return free
+
+def next_slot(every, reader): # a free slot if there is one, else the oldest by the ring counter
     caps = [s for s in every if s != int(reader)]
+    free = empty_slots(caps)
+    if free:
+        return free[0]
+    ring = OUT + '/auto/ring'
     try:
         with open(ring) as f:
             index = int(f.read())
@@ -607,7 +620,15 @@ def agreed(question): # no answer is a no. Asked for each card again
         print()
         return False
 
-def show_desfire(card, uid, keys, say, s=None): # what a DESFire shows without a key and which keys are known, False if it is another card
+def desfire_config(card): # the emulation config that fits the revealed card; all four take 8192 bytes
+    if card.get('generation', 1) >= 2:
+        return 'MF_DESFIRE_4KEV2'
+    if card.get('generation', 1) == 1:
+        small = len(card.get('version', b'')) >= 6 and card['version'][5] == 0x16
+        return 'MF_DESFIRE_2KEV1' if small else 'MF_DESFIRE_4KEV1'
+    return 'MF_DESFIRE'
+
+def show_desfire(card, uid, keys, every, reader, say, s=None): # reveals, clones into a slot and emulates a DESFire, False if it is another card
     chip = desfire.Card(lambda ins, data: native(card, ins, data))
     version = chip.version()
     if version is None:
@@ -626,22 +647,49 @@ def show_desfire(card, uid, keys, say, s=None): # what a DESFire shows without a
         say('  The list of applications needs a key.')
     else:
         say('  Applications: ' + (' '.join(aid[::-1].hex().upper() for aid in apps) or 'none'))
+    picture, counts = desfire.reveal(chip, version, b'\x03\x44', card.ats, apps, say) # everything readable without a key
     if keys and desfire.can_lock(version) and not agreed(desfire.RISK % len(keys)):
         say('  Its keys were not tried.')
         if s:
             s.observe('desfire.keys_checked', None, 'keys', scope='listed_applications', source='key_check', coverage='unavailable', reason='declined')
     elif keys:
-        check_desfire(chip, uid, apps or [], keys, say, s)
+        recovered = check_desfire(chip, uid, apps or [], keys, say, s)
+        desfire.with_keys(picture, recovered) # the found keys go into the image
+        desfire.read_protected(chip, picture, recovered, say) # and unlock file content behind them
     else:
         say('  Its keys are not checked: there are no key lists yet, get them with the icon Key lists.')
+    clone_desfire(picture, uid, every, reader, say, s)
     return True
+
+def clone_desfire(picture, uid, every, reader, say, s=None): # write the revealed card into a slot and emulate it
+    image = desfire_image.build(picture)
+    name = store.save('%s/auto/%s-%s-desfire.bin' % (OUT, uid, time.strftime('%Y%m%d-%H%M%S')), image)
+    config = desfire_config(picture)
+    if config not in command('CONFIG=?').split(','):
+        say('  Not cloned: this firmware has no %s.' % config)
+        if s:
+            s.observe('desfire.cloned', None, scope='card', source='chameleon', coverage='unavailable', reason='no_config')
+        return
+    slot = next_slot(every, reader)
+    keep_card(slot, config, image)
+    say(Line('  Cloned into slot %d as %s, emulating. Saved %s' % (slot, config, name),
+             '  Cloned into slot %d as %s, emulating.' % (slot, config)))
+    if s:
+        s.observe('desfire.cloned', slot, 'slot', scope='card', source='chameleon')
+        s.keep(name)
 
 def check_desfire(chip, uid, apps, keys, say, s=None): # tries the known keys, as for a MIFARE Classic
     say('  Checking %d known keys for the card and %d applications. Keep it still.' % (len(keys), len(apps)))
-    lines, known, reason = [], 0, 'stopped'
+    lines, known, reason, found = [], 0, 'stopped', {}
     def tell(aid, no, ins, key): # the applications in the same byte order as in the list above
         nonlocal known
         known += key is not None
+        entry = found.setdefault(bytes(aid), {'type': 0, 'count': 0, 'keys': {}, 'ins': ins}) # for the emulation image
+        entry['count'] = max(entry['count'], no + 1)
+        if ins in desfire.INS_TYPE:
+            entry['type'], entry['ins'] = desfire.INS_TYPE[ins], ins
+        if key is not None:
+            entry['keys'][no] = key
         text = desfire.line(aid[::-1], no, ins, key)
         lines.append(text)
         say(Line('  ' + text, '  ' + text.rpartition(':')[0] + (': known' if key else ': not in the lists')))
@@ -661,6 +709,7 @@ def check_desfire(chip, uid, apps, keys, say, s=None): # tries the known keys, a
             s.observe('desfire.keys_known', known, 'keys', scope='listed_applications', source='key_check', **more)
             if lines:
                 s.keep(name)
+    return found
 
 def bank_card(card, uid, say, s=None): # False if it is another card
     apps = emv.read_card(card)
@@ -684,16 +733,84 @@ def bank_card(card, uid, say, s=None): # False if it is another card
             s.keep(name)
     return bool(apps)
 
-def handle_iso(uid, say, keys=(), s=None): # reads and logs, there is no copy. keys: the known ones for DESFire
+NTAG_PAGES = {0x11: 135} # GET_VERSION storage-size byte -> page count. 0x11 = NTAG215 (540 bytes)
+
+def read_ntag(pages): # the full dump by raw READ (0x30), four pages at a time; unread pages stay zero
+    dump, unread = bytearray(pages * 4), []
+    page = 0
+    while page < pages:
+        answer = None
+        for _ in range(4): # marginal coupling drops frames, so retry a READ before giving up on the pages
+            answer = frame(bytes((0x30, page & 0xFF)))
+            if answer and len(answer) == 16:
+                break
+            answer = None
+            if not select_card(): # a NAK halts the card, so select again before the next try
+                break
+        if answer:
+            n = min(16, pages * 4 - page * 4) # READ returns four pages, the last chunk needs fewer
+            dump[page * 4:page * 4 + n] = answer[:n]
+        else: # a protected page NAKs even after retries: note the gap and check the card still answers
+            unread += [p for p in range(page, min(page + 4, pages))]
+            if not select_card():
+                unread += [p for p in range(page + 4, pages)]
+                break
+        page += 4
+    return bytes(dump), unread
+
+def handle_ntag(uid, say, every, reader, s=None): # full NTAG215 dump into an emulation slot
+    try:
+        if not any(select_card() for _ in range(30)):
+            say('  The card could not be selected.')
+            return
+        version = None
+        for _ in range(5): # a dropped or garbled GET_VERSION must not be mistaken for a non-NTAG215 card
+            version = frame(b'\x60') # GET_VERSION
+            if version and len(version) >= 7 and version[2] == 0x04:
+                break
+            select_card()
+        pages = NTAG_PAGES.get(version[6]) if version and len(version) >= 7 and version[2] == 0x04 else None
+        if not pages:
+            say('  Ultralight-family card, not an NTAG215. Only logged.')
+            if s:
+                s.observe('card.type', None, scope='card', coverage='unsupported', reason='not_ntag215', source='chameleon')
+            return
+        select_card() # start the read from a clean select
+        dump, unread = read_ntag(pages)
+        command('FIELD=0')
+        total = len(dump) // 4
+        name = store.save('%s/auto/%s-%s.bin' % (OUT, uid, time.strftime('%Y%m%d-%H%M%S')), dump)
+        kinds = ['unread' if i // 4 in unread else 'read' for i in range(len(dump))]
+        save_origins(name, dump, kinds, 'chameleon_auto')
+        if 'NTAG215' in command('CONFIG=?').split(','):
+            slot = next_slot(every, reader)
+            keep_card(slot, 'NTAG215', dump)
+            where = 'slot %d as NTAG215' % slot
+        else:
+            where = 'no slot: this firmware has no NTAG215'
+        if s:
+            more = {'coverage': 'partial', 'reason': 'pages_not_readable'} if unread else {}
+            s.observe('card.type', 'ntag215', scope='card', source='chameleon')
+            s.observe('ntag.pages_read', total - len(unread), 'pages', scope='card', requested=total, source='chameleon', **more)
+            s.keep(name)
+        gaps = ', %d pages unread' % len(unread) if unread else ''
+        text = '  NTAG215, %d of %d pages%s. %s' % (total - len(unread), total, gaps, where)
+        say(Line('%s and %s.' % (text, name), text + ' and saved at %s.' % name[-19:-4]))
+    finally:
+        command('FIELD=0')
+
+def handle_iso(uid, every, reader, say, keys=(), s=None): # clones a DESFire into a slot, logs a bank card. keys: the known ones
     try:
         card = IsoCard()
         say(Line('  ISO 14443-4, ATS ' + card.ats.hex().upper(), '  ISO 14443-4'))
         # two kinds of card, and a wrong command may close the connection, so start again between them
-        if not show_desfire(card, uid, keys, say, s) and not bank_card(IsoCard(), uid, say, s):
+        if not show_desfire(card, uid, keys, every, reader, say, s) and not bank_card(IsoCard(), uid, say, s):
             say('  Not a DESFire and not a bank card.')
             if s:
                 s.observe('card.type', 'iso14443_4_a', scope='card', coverage='unsupported', reason='not_recognized', source='chameleon')
     finally:
+        command('SETTING=%s' % reader) # cloning changed the active slot; put the reader back
+        command('CONFIG=ISO14443A_READER')
         command('FIELD=0')
 
 def handle_card(uid, sak, keys, every, reader, say, desfire_keys=(), s=None):
@@ -702,7 +819,9 @@ def handle_card(uid, sak, keys, every, reader, say, desfire_keys=(), s=None):
     sectors = SECTORS.get(sak)
     if not sectors:
         if int(sak, 16) & 0x20:
-            handle_iso(uid, say, desfire_keys, s)
+            handle_iso(uid, every, reader, say, desfire_keys, s)
+        elif int(sak, 16) == 0:
+            handle_ntag(uid, say, every, reader, s)
         else:
             say('  This type of card is only logged.')
             if s:
@@ -721,7 +840,7 @@ def handle_card(uid, sak, keys, every, reader, say, desfire_keys=(), s=None):
         if not known:
             s.warn('origins_not_saved')
     if config in command('CONFIG=?').split(','):
-        slot = ring_slot(every, reader)
+        slot = next_slot(every, reader)
         keep_card(slot, config, dump)
         where = 'slot %d as %s' % (slot, config)
     else:

@@ -88,8 +88,8 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
   guides, discovery, deployment and layout checks together as applicable.
   Enforce placement in the repository file checks. Reject catch-all
   directories, empty placeholders and loose application or test files.
-  Keep one layout, without compatibility paths. Synchronize
-  phone changes immediately after local checks pass as specified below.
+  Keep one layout, without compatibility paths. Synchronize completed
+  changes according to the development and deployment rules below.
 
 ## Device and installation safety
 
@@ -103,10 +103,49 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
   real partitions requires explicit authorization covering the target and effect.
   Verify the target, data at risk and recovery path before proceeding.
 
+### Development, debugging and deployment
+
+- Treat implementation, debugging, testing and deployment as separate
+  phases. Deployment is the final step of a completed change.
+- Never reinstall all tools, rebuild the installation or run the
+  installer after each intermediate edit or debugging attempt.
+- For changes that affect the phone, run focused local checks and test
+  the affected behavior on the confirmed phone during development.
+  Repeat the phone test after each relevant correction until it passes.
+  Local checks alone cannot satisfy this requirement.
+- Reuse a separate working copy on the phone across iterations. Transfer
+  only files needed for the test that are missing or have changed,
+  including dependencies. Never upload the entire tools directory or
+  a full tools archive to refresh the working copy after an edit.
+- Run the code directly from the working copy whenever possible.
+  Preserve the active installation, installed file hashes, packages,
+  services, shortcuts, settings and user data during experimentation.
+- Diagnose failures, correct the implementation and repeat focused
+  tests until the affected functionality works as intended.
+- Do not use installation as a substitute for debugging or as a
+  routine way to refresh development files.
+- Once the implementation is complete, the required local checks pass
+  and development tests on the phone succeed, perform one
+  consolidated deployment of the completed changes.
+- Verify the actual installed version and affected functionality after
+  deployment. Development-copy verification alone is insufficient.
+- If a defect is found after deployment, return to development and
+  debugging. Deploy again only after the correction is verified.
+- Early installation is permitted only when the behavior under test
+  genuinely depends on installation, system integration or the installed
+  environment. Explain the technical necessity and minimize its scope.
+- Avoid redundant installations, downloads, rebuilds, service restarts,
+  privilege escalation and writes to the SD card. Reuse verified
+  unchanged components.
+
 ### Required phone synchronization
 
-- After local checks pass, synchronize every change that affects the phone
-  with the confirmed Droidian installation. Use the persistent session below.
+- After completing development and verification, synchronize all
+  accumulated phone-affecting changes in one consolidated deployment
+  with the confirmed Droidian installation. Use the persistent session
+  below. Reuse verified files already on the phone and transfer only
+  missing or changed files. The single deployment rule applies to the
+  installed system. Keep testing the working copy throughout development.
   Repository-only instructions, tests and documentation need no device access.
 - Update the affected installed components and their dependencies together.
   Check for obsolete installed files and verify the active paths, versions or
@@ -122,15 +161,26 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
 - For authorized phone work, manage the connection, commands and verification
   yourself. Use the confirmed phone and account. Ask only for missing details.
   Keep host identity checks enabled.
-- Open one visible, interactive SSH shell on the user's computer that accepts
-  both subsequent agent commands and direct user input. On Windows, use Windows
-  Terminal or a visible PowerShell window. If the agent console cannot accept
-  user input, open a suitable window yourself. Do not send the user to the phone
-  to type commands.
-- Keep this shell open between commands, checks and follow-up tasks in this
-  chat, including after reporting completion. Reuse it while it is available.
-  Do not open a connection per command or leave a privileged shell running.
-  Close it on the user's request. Never take over an unrelated session.
+- Work in one visible shell that the user and the agent share. The local helper
+  `../x23-term/x23.sh`, outside Git next to this checkout, keeps it in a GNU
+  screen session on the phone over one SSH connection from WSL. The user types
+  the SSH password once and sees every command. Do not set up SSH keys, drive a
+  plain `ssh` tab or send the user to the phone to type commands.
+- Open it in a visible terminal tab and show that tab to the user:
+  `wsl -d Debian -e bash <WSL path>/x23-term/x23.sh open`. This attaches to the
+  existing shell and connection if there is one.
+- Run commands from PowerShell, not Git Bash, which rewrites the paths:
+  `wsl -d Debian -e bash <WSL path>/x23-term/x23.sh run '<command>' [seconds]`.
+  It types one line into the shared shell, waits, prints the output and returns
+  the command's exit code. The helper itself returns 3 without a connection or
+  shell, 4 if the shell is busy or waits for a password and 5 if the command is
+  still running. Then use `x23.sh read [lines]` to follow the screen. Put
+  longer work in a script, copy it over the same connection with
+  `scp -o ControlPath=/run/x23.sock` in WSL and run it in the shared shell.
+- Keep this shell open between commands, checks and follow-up tasks, including
+  after reporting completion. All chats share it, so run one command at a time
+  and never interrupt a command that you did not start. Do not open a connection
+  per command or leave a privileged shell running. Close it on the user's request.
 - Before sending commands, confirm the session still belongs to the intended
   device and account and is ready for input. Serialize commands. If SSH or
   `sudo` prompts, tell the user which window to use and why. Let them type the
@@ -138,7 +188,12 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
   capture keystrokes, record the prompt, store secrets or weaken authentication.
 - Wait for completion, check the exit status and verify the result on the phone.
   Continue automatically without asking the user to confirm password entry.
-  An open connection grants no additional authority for device changes.
+  Poll the terminal yourself at intervals to follow progress and to detect the
+  prompt, the established connection and each command's result. Do not wait for
+  the user to announce that a step is done or that the terminal is connected.
+  Pause only for input that only the user can supply, such as a password or a
+  host key the user must verify. An open connection grants no additional
+  authority for device changes.
 - If disconnected during authorized work, reopen the interactive connection,
   verify the target and check what completed before retrying. If the available
   tools cannot maintain an interactive window, explain the specific limitation

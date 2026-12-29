@@ -1,0 +1,17 @@
+--- a/src/controllers/blecontroller.cpp
++++ b/src/controllers/blecontroller.cpp
+@@ -2778,6 +2778,14 @@
+ 				this->masterPacketProcessing(pkt);
+ 			}
+ 		}
++		else if (this->controllerState == SIMULATING_SLAVE) {
++			/*
++			 * The central sends more than one packet in an event, for example the rest of a
++			 * long message. We hear nobody else as a peripheral. The anchor point stays
++			 * where the first packet has put it.
++			 */
++			this->masterPacketProcessing(pkt);
++		}
+ 	}
+ }
+ 

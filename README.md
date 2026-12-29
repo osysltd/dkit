@@ -187,11 +187,12 @@ the folder **Tools** of the app list:
 
 - Wi-Fi: Airodump, Horst, Kismet, Termshark, hcxdumptool, OneShot, Reaver, Wifite
 - network: Nmap, Zenmap, mitmproxy, Bettercap
-- Bluetooth: a table of the devices around, a pairing demo, the nRF52840 dongle
+- Bluetooth: a table of the devices around, tests of your own devices, a pairing demo, the nRF52840
+  dongle
 - cards: NFC, ChameleonMini, Proxmark3, USB smart card readers, lists of known keys,
   a viewer for saved cards
-- phone: results of earlier runs, a check of the known weak points, saved kernel crashes, switches for SSH and for
-  the screen off power saver
+- phone: results of earlier runs, a check of the known weak points, saved kernel crashes, a list of the USB
+  devices and their ports, switches for SSH and for the screen off power saver
 
 What each icon does is in [`tools/README.md`](tools/README.md).
 Recordings are saved in `~/dkit-data`. The installer also turns off the screen off power
@@ -222,6 +223,7 @@ does not come up, take the card out.
 | No mobile network after some starts | Installations made before 2026-12-28 do not have the fix `x23-wait-sim`: install again, or bring the network back until the next start with `sudo systemctl restart ModemManager`. |
 | `4G` with an exclamation mark, no mobile data | Droidian did not create a data connection. Add one with the access point (APN) of your operator: `sudo nmcli connection add type gsm ifname "*" con-name Mobile apn internet`. |
 | The phone does not see any USB device | Take everything out of the USB port and restart. It can happen when something was plugged in during the start. |
+| A Chameleon or Proxmark3 is not found, or its port answers nothing (ModemManager grabbed it) | Installations made before 2026-12-29 wrote the udev ignore rule but did not apply it to an already connected reader: install the tool again, or unplug and replug the reader. |
 
 The report of the installer is in `Download/droidian-x23-log.txt`.
 

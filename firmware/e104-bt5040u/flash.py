@@ -30,8 +30,8 @@ except ImportError:
 
 # ButteRFly 1.1.6 with the patches in the folder patches, see README.md
 FOLDER = os.path.dirname(os.path.abspath(__file__))
-INIT = ("butterfly-1.1.6-x23.dat", "7c8343e82a4f91b83ae337d59344fd2c2dab20c9c7210a4245613a968526575b")
-APP = ("butterfly-1.1.6-x23.bin", "1721d707d26c562155950de9f5d26d8ce8fdb59bfde1e8846f1560eebf8acb68")
+INIT = ("butterfly-1.1.6-dkit.dat", "c6c6614802436cc45cf339a64e5fa8b2f2a7387c85dce51ba0f354a3b48b3c61")
+APP = ("butterfly-1.1.6-dkit.bin", "98922edce935750df471323d548c9c4f9abbba62172690dfb427e11a83474752")
 APP_START = 0x1000          # ButteRFly is linked to this address, right after the MBR
 UF2_FAMILY = 0xADA52840     # nRF52840
 SOFTDEVICE_MAGIC = 0x51B1E5DB
@@ -113,6 +113,7 @@ def flash_nordic(name, init, app):
     print("Bootloader: Nordic, port %s" % name)
     with serial.Serial(name, 115200, timeout=10) as port:
         NordicDfu(port).update(init, app)
+        time.sleep(1)       # the dongle restarts now, it is gone before the port closes
 
 
 # --- Adafruit bootloader: a USB drive that takes a UF2 file
@@ -230,7 +231,9 @@ def start_bootloader(p):
             return found
         p = find() or p
     try:
-        serial.Serial(p.device, 1200).close()
+        with serial.Serial(p.device, 1200) as port:
+            port.dtr = False # closing alone does not drop it after dkit has used the dongle
+            time.sleep(1)    # it is gone before the port closes, see tools/lib/bluetooth/port.py
     except (OSError, serial.SerialException):
         pass
     return wait_for(in_bootloader, 8)

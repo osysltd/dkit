@@ -110,14 +110,17 @@ The menu shows only what the firmware on the connected device can do: the reader
 one arrives it reads what it can and writes a line to a log in `~/dkit-data/auto`: a MIFARE
 Classic card is read with the keys of the icon **Key lists** and saved as a `.bin`. The dump
 is also written to a slot so it emulates the card and the buttons still switch between the
-captured cards. The slots take turns in a ring (the reader slot excepted), so the card there
-before is overwritten each time, whether or not the other slots are free. The emulation card
+captured cards. The next free slot is filled first (the reader slot excepted); once every slot
+holds a card the oldest is overwritten in a ring. The emulation card
 type matches the card read: Classic Mini, 1K or 4K, and the `_7B` type for a 7 byte UID. Blocks
 whose key was not found stay zero in the dump, and the log line lists their block numbers. The
 green LED blinks while it works. Of a bank card it saves what the card shows without a PIN, as a
-`.json` with the full card number, of a DESFire it logs the version and the applications
-and checks the known keys. For an EV2 or EV3 it asks first, because wrong keys can lock it.
-These two are not copied into a slot, other card types are only logged.
+`.json` with the full card number; it is not copied into a slot. A DESFire is cloned into a slot:
+everything readable without a key (version, applications, and the settings and data of files
+with free access) plus, when key lists are present, the keys found for the card and each
+application and, through a secure channel (DES, 3K3DES or AES), the MAC or enciphered content of
+the files those keys protect, written into the slot as an 8192-byte image and emulated. For an EV2 or EV3 it asks
+first, because wrong keys can lock it. Other card types are only logged.
 
 `check a MIFARE Classic card for known keys` tries the keys that the icon **Key lists**
 downloaded on every sector. It needs an empty slot. The commands behind these, with the card
@@ -164,11 +167,15 @@ Reject shifted, partial or already applied patches.
 
 The historical build used avr-gcc 5.4.0 and avr-libc 2.0.0 from Debian 12.
 The recorded build command assumes a separate source tree at commit
-`b337a8f` with the complete series already applied and verified.
+`b337a8f` with the complete series already applied and verified. `BUILD_DATE` records which
+dkit kit this firmware belongs to: the 12 character hash of the installed tools (the value
+in `/usr/local/lib/dkit/version`, written by the tools installer) and the build date. It is a
+snapshot taken when the firmware is built, so install or update the tools first and build the
+firmware after. With `DKIT` set to that tools hash:
 
 ```sh
 cd Firmware/Chameleon-Mini
-make mifare-desfire SLOTS=6 COMMIT_ID=b337a8f BUILD_DATE='\"2026-12-28+Classic6\"'
+make mifare-desfire SLOTS=6 COMMIT_ID=b337a8f BUILD_DATE="\"dkit-$DKIT+$(date -u +%Y-%m-%d)\""
 ```
 
 It takes 80100 of 81920 bytes. `SLOTS=5` leaves room for more. The message that

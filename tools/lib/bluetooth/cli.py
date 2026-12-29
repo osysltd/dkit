@@ -1,0 +1,237 @@
+"""The commands behind the three Bluetooth tools. Each builds or reads a plan, asks for the consent it needs,
+and runs it. See tools/README.md for the commands and the form of a plan."""
+import argparse
+import sys
+
+from lib import session
+from lib.bluetooth import bluez_backend, capabilities, lifecycle, operations, radio, scenarios
+from lib.bluetooth.problems import DONE, FAILED, STOPPED, Gone, Invalid, Problem, Unavailable
+
+# words: (scenario, transport, backend, what it does, does it need a plan)
+COMMANDS = {
+    'bluetooth': {
+        'classic inventory': ('inventory', 'classic', 'bluez', 'list the services a classic device announces', False),
+        'classic access': ('access', 'classic', 'bluez', 'compare who may use its services with what you expect', True),
+        'classic transact': ('transact', 'classic', 'bluez', 'use services once, with a marker', True),
+        'le inventory': ('inventory', 'le', 'bluez', 'list the values of an LE device', False),
+        'le access': ('access', 'le', 'bluez', 'compare who may read, write or subscribe with what you expect', True),
+        'le transact': ('transact', 'le', 'bluez', 'do operations in an order, also twice', True),
+        'pairing': ('pairing', None, 'bluez', 'pair, reconnect, and forget the device again', False),
+        'capture local': ('capture', 'le', 'bluez', 'record what goes between this phone and its adapter', False),
+        'robustness': ('robustness', None, 'bluez', 'send wrong data to a test device, a limited number of times', True)},
+    'bt-grab': {
+        'classic emulate': ('emulate', 'classic', 'bluez', 'offer real test services as another device', False),
+        'classic permissions': ('permissions', 'classic', 'bluez', 'test the permissions for contacts and messages', True),
+        'classic collect': ('collect', 'classic', 'bluez', 'copy contacts, calls and messages of your own phone', False),
+        'classic pose': ('pose', 'classic', 'bluez', 'the demonstration: a harmless name, and what a phone gives to it', False),
+        'le emulate': ('emulate', 'le', 'bluez', 'offer a test device with made-up values', False)},
+    'nrf52840': {
+        'capture radio': ('capture', 'le', 'whad', 'follow a new connection of two other devices', False),
+        'le inventory': ('inventory', 'le', 'whad', 'list the values of an LE device', False),
+        'le access': ('access', 'le', 'whad', 'compare who may read, write or subscribe with what you expect', True),
+        'le transact': ('transact', 'le', 'whad', 'do operations in an order, also twice', True),
+        'le emulate': ('emulate', 'le', 'whad', 'offer a test device with made-up values', False),
+        'robustness': ('robustness', 'le', 'whad', 'send wrong data to a test device, a limited number of times', True)}}
+SIMPLE = {'capabilities': 'what works here, and why something does not', 'recover': 'take back what an interrupted run has left'}
+OWN = {'nrf52840': {'scan': 'table of the LE devices around', 'analyze': 'how safe was a recorded connection'}} # done by the tool itself
+TIME = {'capture': 'capture_seconds', 'pairing': 'pairing_seconds', 'pose': 'pairing_seconds', 'emulate': 'emulation_seconds', 'robustness': 'campaign_seconds'}
+
+
+def usage(tool):
+    out = ['use: dkit %s [command] [options], without a command there is a menu' % tool]
+    for words, about in [*((w, c[3]) for w, c in COMMANDS[tool].items()), *OWN.get(tool, {}).items(), *SIMPLE.items()]:
+        out.append('  %-20s %s' % (words, about))
+    return '\n'.join([*out, 'Options of a command: dkit %s <command> --help' % tool])
+
+
+def split(tool, args):
+    """(words of the command, the rest)"""
+    known = {*COMMANDS[tool], *SIMPLE, *OWN.get(tool, {})}
+    for n in (2, 1):
+        if ' '.join(args[:n]) in known and len(args) >= n:
+            return ' '.join(args[:n]), args[n:]
+    raise Invalid(usage(tool))
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Invalid('%s\n%s' % (self.format_usage().strip(), message))
+
+
+def parser(tool, words):
+    p = Parser(prog='dkit %s %s' % (tool, words), allow_abbrev=False, description=SIMPLE.get(words) or COMMANDS[tool].get(words, ' ' * 4)[3])
+    p.add_argument('--json', action='store_true', help='the result as JSON on the output, everything else on the error output')
+    if words in SIMPLE or tool != 'nrf52840':
+        p.add_argument('--adapter', metavar='ID', help='the name or address of the adapter, needed if there are several')
+    if words in SIMPLE:
+        return p
+    scenario, transport, backend, _, needs_plan = COMMANDS[tool][words]
+    p.add_argument('--plan', metavar='FILE', required=needs_plan, help='what to do and what to expect, as JSON')
+    if not needs_plan:
+        if scenario != 'capture' or backend == 'whad':
+            p.add_argument('--target', metavar='ADDRESS', help='the device. Only your own ones')
+        if transport == 'le' and scenario != 'capture' or transport is None:
+            p.add_argument('--address-type', choices=('public', 'random'), help='of an LE device, as the table shows it')
+        if transport is None:
+            p.add_argument('--transport', choices=operations.TRANSPORTS, default='le')
+        if scenario in ('pose', 'emulate') and transport == 'classic':
+            p.add_argument('--name', help='the name this phone shows')
+        if scenario == 'emulate' and transport == 'classic' or scenario == 'collect':
+            p.add_argument('--profile', action='append', metavar='NAME', help='can be there more than once')
+        if scenario == 'pairing':
+            p.add_argument('--keep-bond', action='store_true')
+        p.add_argument('--timeout', type=int, metavar='SECONDS', help='for one request, or for the time of a pairing, recording or emulation')
+    if backend == 'bluez' and scenario not in ('capture', 'collect', 'pose'):
+        p.add_argument('--capture', action='store_true', help='also record what the adapter does meanwhile, needs sudo and the consent payload')
+    p.add_argument('--allow', action='append', default=[], choices=tuple(operations.CONSENTS), metavar='WHAT',
+                   help='your consent, needed if nobody can be asked: ' + ', '.join(operations.CONSENTS))
+    return p
+
+
+def plan_of(tool, words, o):
+    """The checked plan from the file or from the options"""
+    from lib.bluetooth import menus
+    scenario, transport, backend, _, _ = COMMANDS[tool][words]
+    if o.plan:
+        for name in ('target', 'address_type', 'name', 'profile', 'keep_bond', 'timeout'):
+            if getattr(o, name, None):
+                raise Invalid('--%s belongs into the plan.' % name.replace('_', '-'))
+        value = operations.load(o.plan)
+        if not isinstance(value, dict) or value.get('scenario') != scenario or transport and value.get('transport') != transport or value.get('backend') != backend:
+            raise Invalid('This plan is not for "dkit %s %s".' % (tool, words))
+        if getattr(o, 'adapter', None):
+            if value.get('adapter') not in (None, o.adapter):
+                raise Invalid('The plan is for another adapter.')
+            value['adapter'] = o.adapter
+    else:
+        transport = transport or o.transport
+        target, kind = getattr(o, 'target', None), getattr(o, 'address_type', None)
+        if not target and scenario != 'capture':
+            raise Invalid('Which device? --target ADDRESS')
+        if transport == 'le' and target and not kind and scenario != 'capture':
+            raise Invalid('Is the address of the device public or random? --address-type')
+        more = {}
+        if scenario == 'pose' or getattr(o, 'name', None):
+            more['identity'] = {'name': o.name or 'TANK M3 Ultra'}
+        if scenario == 'emulate':
+            more.update({'fixture': menus.demo(target if backend == 'bluez' else None)} if transport == 'le' else {'profiles': o.profile or ['spp', 'opp']})
+        elif getattr(o, 'profile', None):
+            more['profiles'] = o.profile
+        if getattr(o, 'keep_bond', False):
+            more['pairing'] = {'keep_bond': True}
+        value = operations.draft(scenario, transport, backend, [(target, kind or 'public')] if target else [], **more)
+        value['adapter'] = getattr(o, 'adapter', None)
+        if o.timeout is not None:
+            value['limits'] = {TIME.get(scenario, 'request_seconds'): o.timeout}
+        value['consent'] = list(dict.fromkeys(o.allow))
+    if getattr(o, 'capture', False):
+        value['capture'] = True
+    return value
+
+
+def agree(plan, allowed, asks):
+    """The consent of the user, for exactly this run. Without somebody to ask only --allow counts"""
+    wanted = sorted(set(plan['consent']) | set(plan['missing_consent']))
+    open_ = [w for w in wanted if w not in allowed]
+    if not open_:
+        return
+    what = ', '.join(operations.CONSENTS[w] for w in open_)
+    if not asks:
+        raise Invalid('This needs your consent to %s. Add: %s' % (what, ' '.join('--allow ' + w for w in open_)), 'no_consent')
+    print('\n%s, %s: %s' % (plan['scenario'].capitalize(), plan['transport'], ', '.join(p['address'] for p in plan['peers']) or 'no certain device'))
+    print('This will %s.' % what)
+    try:
+        answer = input('Only do this with your own devices. Type yes to go on: ')
+    except EOFError:
+        answer = ''
+    if answer.strip().lower() not in ('yes', 'y'):
+        raise Invalid('Nothing was done.', 'no_consent')
+
+
+def perform(tool, value, allowed=(), asks=False, folder=None, say=print):
+    """Checks a plan, asks for consent and runs it. (exit code, assessment)"""
+    plan = operations.checked(value)
+    agree(plan, allowed, asks)
+    plan['consent'], plan['missing_consent'] = sorted({*plan['consent'], *plan['missing_consent']}), []
+    return scenarios.execute(scenarios.Context(tool, plan, folder or session.data_root(), say))
+
+
+def tell_capabilities(tool, wanted):
+    """The rows of what this tool can use"""
+    if tool == 'nrf52840':
+        found = None
+        if radio.dongle_there():
+            from lib.bluetooth import whad_backend
+            runtime = lifecycle.Runtime()
+            runtime.lock((scenarios.DONGLE, 'control'))
+            found = whad_backend.abilities()
+        return capabilities.whad(found)
+    bus = bluez_backend.Bus()
+    rows = []
+    for adapter in bluez_backend.adapters(bus):
+        if wanted and wanted.lower() not in (adapter.name, adapter.address.lower()):
+            continue
+        for r in capabilities.bluez(bus, adapter):
+            rows.append({**r, 'adapter': adapter.name})
+    if not rows:
+        raise Unavailable('There is no %s.' % ('adapter ' + wanted if wanted else 'Bluetooth adapter'), 'no_adapter')
+    return rows
+
+
+def recover(wanted=None, say=print):
+    """recover: works also if there is no adapter now, and then says so"""
+    def adapter_of(address):
+        for a in bluez_backend.adapters(bluez_backend.Bus()):
+            if a.address == address and (not wanted or wanted.lower() in (a.name, a.address.lower())):
+                return a
+        raise Gone()
+    good = lifecycle.recover(lifecycle.Runtime(), adapter_of, say)
+    for m in session.summaries(session.data_root(), 200):
+        if m['domain'] == 'bluetooth' and m['state'] == 'abandoned' and m['cleanup'] == 'unknown' and m.get('writer', {}).get('boot') != session.boot_id():
+            say('The run of %s by %s was cut off before the phone was restarted. What it had changed is not known any more: look at the name, '
+                'the visibility and the bonds of the adapter.' % (m['start_utc'], m['tool']))
+    return DONE if good else FAILED
+
+
+def command(tool, args, folder=None):
+    """One command with its options. Returns the exit code"""
+    if not args or args[0] in ('-h', '--help', 'help'):
+        print(usage(tool))
+        return DONE
+    words, rest = split(tool, args)
+    o = parser(tool, words).parse_args(rest)
+    out = sys.stdout
+    if o.json:
+        sys.stdout = sys.stderr # what is for people. The result alone goes to the output
+    try:
+        if words == 'recover':
+            return recover(o.adapter)
+        if words == 'capabilities':
+            rows = tell_capabilities(tool, o.adapter)
+            if o.json:
+                print(scenarios.as_json(rows), file=out)
+            else:
+                print('\n'.join(capabilities.lines(rows)))
+                print('"ok" is about the software and this adapter. What was tried on real devices is in docs/qualification.md.')
+            return DONE
+        code, value = perform(tool, plan_of(tool, words, o), o.allow, sys.stdin.isatty() and not o.json, folder)
+        if o.json:
+            print(scenarios.as_json(value), file=out)
+        return code
+    finally:
+        sys.stdout = out
+
+
+def guarded(action, *args):
+    """Runs a command or a menu, and gives its problems an exit code and one line"""
+    try:
+        return action(*args)
+    except Problem as e:
+        print(e, file=sys.stderr)
+        return e.code
+    except KeyboardInterrupt:
+        print()
+        return STOPPED
+    except bluez_backend.BusError as e:
+        print('BlueZ does not work: ' + e.name, file=sys.stderr)
+        return FAILED

@@ -6,9 +6,9 @@ import types,socket,struct,random,io,contextlib,tempfile,os,signal
 sys.dont_write_bytecode=True; sys.stdout.reconfigure(encoding='utf-8')
 for n,v in dict(BDADDR_BREDR=0,BDADDR_LE_PUBLIC=1,BDADDR_LE_RANDOM=2,BDADDR_ANY='00:00:00:00:00:00',AF_BLUETOOTH=31,BTPROTO_L2CAP=0,SOCK_SEQPACKET=5).items():
     if not hasattr(socket,n): setattr(socket,n,v)
-g=types.ModuleType('gi'); rp=types.ModuleType('gi.repository'); rp.Gio=types.SimpleNamespace(); rp.GLib=types.SimpleNamespace(Error=type('GE',(Exception,),{})); sys.modules.update({'gi':g,'gi.repository':rp})
 import bluetooth as b
-from lib.bluetooth import ble
+from lib.bluetooth import att, ble, classic
+from lib.bluetooth.bluez_backend import BusError
 k=0
 def ok(c,t):
     global k; k+=1
@@ -77,7 +77,7 @@ def nsrv(d):
     h,v=struct.unpack('<HH',d[1:]); sub.append((h,v))
     if h==21: return [bytes([1,0x12])+u(h)+b'\5']
     return [b'\x13']+([b'\x1b'+u(30)+b'\0\x48',b'\x1b'+u(30)+b'\1\x2c\1',b'\x1d'+u(32)+b'hello',b'\x1b'+u(99)+b'x',b'\x1b\x01'] if h==33 and v else [])
-I=b.Item; F=[(I(uuid='2A37',name='Heart Rate Measurement (0x2A37)',properties=0x10,value_handle=30),31),(I(uuid='2A19',name='Bat',properties=0x12,value_handle=20),21),(I(uuid=str(9),name='Own',properties=0x20,value_handle=32),33),(I(uuid='2A05',name='no',properties=2,value_handle=40),41)]
+I=att.Item; F=[(I(uuid='2A37',name='Heart Rate Measurement (0x2A37)',properties=0x10,value_handle=30),31),(I(uuid='2A19',name='Bat',properties=0x12,value_handle=20),21),(I(uuid=str(9),name='Own',properties=0x20,value_handle=32),33),(I(uuid='2A05',name='no',properties=2,value_handle=40),41)]
 l=link(b.LowEnergy,nsrv); o,f=report(lambda r:ble.notifications(l,F,30,r))
 ok(sub==[(31,1),(21,1),(33,2),(31,0),(33,0)],sub); ok('72 per minute  00 48' in f and '300 per minute' in f and '"hello"' in f and 'Bat: only after pairing' in f and 'Received: 3' in f and b'\x1e' in l.socket.sent,f)
 stt={}; l=link(b.LowEnergy,lambda d:gatt(d,False)); report(lambda r: ble.read_all(l,r,stt)); ok([(c.value_handle,h) for c,h in stt['news']]==[(5,6)],stt)
@@ -128,19 +128,19 @@ ok('\x1b' not in o+f,'escape')
 for i in range(20000):
     d=bytearray(full)
     for _ in range(R.randrange(1,6)): d[R.randrange(len(d))]=R.randrange(256)
-    try: recs=b.element(bytes(d))[0]
+    try: recs=classic.element(bytes(d))[0]
     except ValueError: k+=1; continue
     recs=[dict(zip(r[::2],r[1::2])) for r in recs if isinstance(r,list) and len(r)%2==0 and all(isinstance(q,int) for q in r[::2])] if isinstance(recs,list) else []
     with contextlib.redirect_stdout(io.StringIO()): b.list_records(recs,ble.Report('x','t'))
     k+=1
 for i in range(5000):
-    try: b.element(R.randbytes(R.randrange(0,40)))
+    try: classic.element(R.randbytes(R.randrange(0,40)))
     except ValueError: pass
     k+=1
-try: b.element(b'\x35\x02'*5000); 
+try: classic.element(b'\x35\x02'*5000);
 except ValueError: ok(True,'')
 # --- table
-D=b.Devices.__new__(b.Devices); D.table=ble.Table('type',b.GONE); D.found={}; D.adapter='/a'; D.settings={'Powered':True}
+D=b.Devices.__new__(b.Devices); D.table=ble.Table('type',b.GONE); D.found={}; D.adapter='/a'; D.unit=types.SimpleNamespace(address='00:00:5E:00:53:01'); D.settings={'Powered':True}
 DV=b.DEVICE; le={'org.bluez.Bearer.LE1':{}}; br={'org.bluez.Bearer.BREDR1':{}}
 D.added('/a/1',{DV:{'Address':'02:11:22:00:00:01','AddressType':'public','Name':'Demo1','Class':0x5a020c,'RSSI':-50,'UUIDs':['00001105-0000-1000-8000-00805f9b34fb']},**br})
 D.added('/a/2',{DV:{'Address':'7E:D8:66:00:00:02','AddressType':'random','RSSI':-60,'Connectable':False,'ManufacturerData':{0x4c:b'\2\x15'},'UUIDs':[]},**le})
@@ -155,18 +155,18 @@ def lk(key):
     t=tempfile.mkdtemp(); o=io.StringIO(); calls.clear()
     with contextlib.redirect_stdout(o): b.look(D,key,t)
     return o.getvalue()
-o=lk(('02:11:22:00:00:01',False)); ok(calls==[('Classic',('02:11:22:00:00:01',))] and 'phone (0x5a020c)' in o and 'Object Push (0x1105)' in o and 'Services: 4' in o,o)
+o=lk(('02:11:22:00:00:01',False)); ok(calls==[('Classic',('02:11:22:00:00:01','00:00:5E:00:53:01'))] and 'phone (0x5a020c)' in o and 'Object Push (0x1105)' in o and 'Services: 4' in o,o)
 o=lk(('7e:d8:66:00:00:02',True)); ok(not calls and 'takes no connections' in o and 'Apple: 02 15' in o,o)
 o=lk(('aa:d8:66:00:00:04',False)); ok([c[0] for c in calls]==['Classic','LowEnergy'] and 'Services: 4' in o and 'Values read' in o,o)
 def fail(kind,*a): raise OSError(112,'Host is down')
 b.connect=fail; o=lk(('02:11:22:00:00:01',False)); ok('No connection (Host is down)' in o and 'Saved' in o,o)
 # --- the search: which kind, started again for the ones that need every signal, always stopped
-rp.GLib.Variant=lambda s,v:(s,v); ble.draw=lambda t:None
+D.bus=types.SimpleNamespace(variant=lambda s,v:(s,v)); ble.draw=lambda t:None
 def search(table,waits,error=None):
     c=[]; n=[0]; D.settings={'Powered':True}
     def call(path,i,name,sig=None,*v):
         c.append(name if name!='SetDiscoveryFilter' else v[0]['Transport'][1])
-        if error and name=='StartDiscovery' and c.count(name)==3: raise rp.GLib.Error('x')
+        if error and name=='StartDiscovery' and c.count(name)==3: raise BusError('x')
     def wait(s):
         n[0]+=1
         if n[0]>waits:
@@ -178,5 +178,5 @@ ok(search(ble.Table('type'),3)==(True,['auto',S1,S0]),'table'); ok(search(ble.Tr
 ok(search(ble.Finder(('7e:d8:66:00:00:02',True),'x'),1)==(True,['le',S1,S0,S1,S0]),'find LE'); ok(search(ble.Finder(('02:11:22:00:00:01',False),'x'),2)==(True,['bredr',S1,S0]),'find classic')
 r=search(ble.Trackers(),2,'off'); ok(r[0] is False and r[1][-1]==S0,r)
 try: search(ble.Trackers(),9,'broken'); ok(False,'error is lost')
-except rp.GLib.Error: ok(True,'')
+except BusError: ok(True,'')
 print(k,'checks passed')

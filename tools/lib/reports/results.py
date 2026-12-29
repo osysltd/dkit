@@ -7,10 +7,11 @@
 #   LF cards         JSON of Proxmark3: t55x7, t5555, EM4205/EM4305, EM4469/EM4569, EM4X50, hitag2, hitags, hitagu
 #   DESFire          JSON of Proxmark3 "mfdes v1" and "mfdes v2", and the key checks of Chameleon
 #   documents        the folder passport-* of NFC
-#   Bluetooth        tables (scans/*.json) and reports (bt-*.txt, ble-*.txt)
+#   Bluetooth        tables (scans/*.json), reports (bt-*.txt, ble-*.txt) and the evidence of tests
+#                    (bluetooth/<run>/assessment.json)
 #   captures         PCAP and PCAPNG, see capture.py
-import json, os, re
-from lib.bluetooth import btreport
+import datetime, json, os, re
+from lib.bluetooth import assessment, btreport
 from lib.cards import carddump, origins, passport
 from lib.reports import capture
 from lib.session import SMALL, Damaged, observation
@@ -20,6 +21,8 @@ LF = {'t55x7': 'T55x7', 't5555': 'T5555 (Q5)', 'EM4205/EM4305': 'EM4205 or EM430
 HF = {'mfc v2': 'MIFARE Classic', 'mfc v3': 'MIFARE Classic', 'mfu': 'MIFARE Ultralight or NTAG',
       'mfdes v1': 'MIFARE DESFire', 'mfdes v2': 'MIFARE DESFire'}
 WHEN = re.compile(r'(?<!\d)(20\d\d)([01]\d)([0-3]\d)-([0-2]\d)([0-5]\d)([0-5]\d)(?!\d)') # a serial number before it can look like a date
+BLUETOOTH_LINKS = (187, 201, 251, 254, 256)
+BLUETOOTH = ('bluetooth', 'bt-grab', 'nrf52840') # the tools that make tests
 GIVEN = {'read', 'observed', 'advertised'} # states that say what the card or device has given
 # what the chip of the phone can do. Verified: with a real or simulated tag on the X23, see docs/qualification.md
 NFC_TYPES = (
@@ -34,6 +37,7 @@ class Result:
         self.path, self.format, self.domain, self.title, self.source = path, form, domain, title, source
         self.inferred = inferred # why the format is only a conclusion, or None if the file says it
         self.observations, self.warnings = [], []
+        self.when = saved_at(path)
         self.items, self.layout = None, None # {label: (state, value)}, only for formats whose parts can be compared
 
     def say(self, code, value=None, unit=None, **more):
@@ -47,6 +51,12 @@ class Result:
 def saved_at(path): # from the name, a file has no other time that can be trusted
     m = WHEN.search(os.path.basename(path)) or WHEN.search(os.path.basename(os.path.dirname(path)))
     return '%s-%s-%s %s:%s' % m.groups()[:5] if m else None
+
+def local_time(utc): # the same form for a file that says it itself
+    try:
+        return datetime.datetime.strptime(utc, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M')
+    except (TypeError, ValueError):
+        return None
 
 def source_of(path): # the tool, from where its files are
     name, folder = os.path.basename(path), os.path.basename(os.path.dirname(path))
@@ -75,11 +85,17 @@ def json_kind(value):
             if kind in HF:
                 return {'mfc': 'classic', 'mfu': 'type2', 'mfd': 'desfire'}[kind[:3]], 'rfid', HF[kind]
             return 'pm3_other', 'rfid', 'Proxmark3 file "%s", its contents are not supported' % carddump.text_of(kind.encode()[:30])
+        if value.get('format') == assessment.FORMAT:
+            return 'bluetooth_assessment', 'bluetooth', 'Bluetooth test'
         if isinstance(value.get('devices'), list) and isinstance(value.get('source'), str) and isinstance(value.get('start'), (int, float)):
             return 'bluetooth_table', 'bluetooth', 'Bluetooth table'
     if isinstance(value, list) and value and all(isinstance(a, dict) and isinstance(a.get('records'), (list, dict)) and 'aid' in a for a in value):
         return 'payment_card', 'nfc', 'bank card'
     return None
+
+def first_link(data): # the link type in the header of a PCAP file. PCAPNG has it later, that is only known after reading
+    order = 'big' if data[:1] == b'\xa1' else 'little'
+    return None if data[:4] == b'\n\r\r\n' else int.from_bytes(data[20:24], order)
 
 def identify(path): # (Result without contents, the contents as far as they are needed)
     if os.path.isdir(path):
@@ -94,7 +110,7 @@ def identify(path): # (Result without contents, the contents as far as they are 
     with open(path, 'rb') as f:
         data = f.read(min(size, 1 << 16))
         if capture.is_capture(data):
-            return Result(path, 'capture', 'wifi', 'recording of packets', source), None
+            return Result(path, 'capture', 'bluetooth' if first_link(data) in BLUETOOTH_LINKS else 'wifi', 'recording of packets', source), None
         if size <= SMALL:
             data += f.read()
     if size <= SMALL:
@@ -106,7 +122,11 @@ def identify(path): # (Result without contents, the contents as far as they are 
                 kind = None
             if kind:
                 made = 'proxmark' if isinstance(value, dict) and value.get('Created') == 'proxmark3' else source
-                return Result(path, *kind, made), value
+                r = Result(path, *kind, made)
+                if r.format == 'bluetooth_assessment':
+                    r.source = value['tool'] if value.get('tool') in BLUETOOTH else None
+                    r.when = local_time(value.get('start_utc'))
+                return r, value
         elif data[:10] == b'Bluetooth ':
             text = data.decode('utf-8', 'replace')
             if btreport.is_report(text):
@@ -250,12 +270,20 @@ def bluetooth(r, text):
     r.say('gatt.values_read', report.values, 'values', scope='device', requested=report.values + report.locked, **more)
     r.say('gatt.advertised', sum(k[0] == 'announced' for k in report.items), 'fields', scope='device')
 
+def test(r, value): # the verdicts can be compared, but only with a run that expected the same
+    assessment.check(value)
+    r.title = 'Bluetooth test: %s over %s' % (value['scenario'], value['transport'])
+    r.items, r.layout, r.partial = assessment.parts(value), assessment.layout(value), value['coverage'] != 'complete'
+    r.observations += assessment.observations(value, 'saved_file')
+    if value['cleanup']['status'] in ('failed', 'unknown', 'pending'):
+        r.warn('cleanup_' + value['cleanup']['status'])
+
 def packets(r, _):
     try:
         q = r.quality = capture.quality(r.path)
     except capture.Damaged as e:
         raise Damaged(str(e)) from None
-    if any(i.link in (251, 256, 187, 201) for i in q.interfaces):
+    if any(i.link in BLUETOOTH_LINKS for i in q.interfaces):
         r.domain = 'bluetooth'
     r.title = '%s with %s' % (q.format.upper(), ', '.join(dict.fromkeys(capture.LINKS.get(i.link, 'link type %d' % i.link) for i in q.interfaces)) or 'no interface')
     tail = {'coverage': 'partial', 'reason': 'file_%s' % q.tail} if q.tail else {}
@@ -288,7 +316,7 @@ def packets(r, _):
         r.say('capture.signal_mean', None, scope='signal', coverage='unavailable', reason='not_in_file')
 
 READERS = {'classic': classic, 'type2': type2, 'pm3_lf': low_frequency, 'desfire': desfire, 'key_check': key_check, 'payment_card': payment,
-           'document': document, 'bluetooth_table': table, 'bluetooth_report': bluetooth, 'capture': packets}
+           'document': document, 'bluetooth_table': table, 'bluetooth_assessment': test, 'bluetooth_report': bluetooth, 'capture': packets}
 
 def read(path):
     """The Result of a file, Damaged if it is not what it says"""
@@ -339,6 +367,8 @@ def compare_items(a, b): # {label: (state, value)}: what cannot be compared is s
 def compare(a, b): # two Results: a Comparison, or Damaged with the reason why it makes no sense
     if a.format != b.format or a.format not in READERS:
         raise Damaged('these are different or unsupported formats: %s and %s' % (a.title, b.title))
+    if a.layout != b.layout and a.format == 'bluetooth_assessment':
+        raise Damaged('these tests expected different things: %s and %s' % (a.layout, b.layout))
     if a.layout != b.layout:
         raise Damaged('the cards have a different layout: %s and %s' % (a.title, b.title))
     return compare_items(a.items, b.items) if a.items is not None else compare_items(facts(a.observations), facts(b.observations))
@@ -346,8 +376,12 @@ def compare(a, b): # two Results: a Comparison, or Damaged with the reason why i
 # --- all saved files
 
 def catalog(root, domain=None): # [(Result without contents, size)], what has a known format, by its time and name
-    out = []
-    for folder in ('', 'auto', 'proxmark3', 'scans'):
+    out, runs = [], []
+    try:
+        runs = sorted(os.path.join('bluetooth', e.name) for e in os.scandir(os.path.join(root, 'bluetooth')) if e.is_dir(follow_symlinks=False))
+    except OSError:
+        pass
+    for folder in ('', 'auto', 'proxmark3', 'scans', *runs):
         try:
             entries = sorted(os.scandir(os.path.join(root, folder)), key=lambda e: e.name)
         except OSError:
@@ -361,4 +395,4 @@ def catalog(root, domain=None): # [(Result without contents, size)], what has a 
                 continue
             if r.format != 'unknown' and domain in (None, r.domain):
                 out.append((r, 0 if e.is_dir() else e.stat().st_size))
-    return sorted(out, key=lambda x: (saved_at(x[0].path) or '', x[0].path), reverse=True)
+    return sorted(out, key=lambda x: (x[0].when or '', x[0].path), reverse=True)

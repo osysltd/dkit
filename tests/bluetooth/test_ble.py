@@ -1,11 +1,10 @@
-# The table and the reports of nrf52840.py and lib/bluetooth/ble.py with made-up packets and a made-up device
+# The table and the reports of radio.py and ble.py in lib/bluetooth with made-up packets and a made-up device
 import os, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path[:0] = [os.path.join(ROOT, "tools", "apps", "bluetooth"), os.path.join(ROOT, "tools")]
 import random
 sys.dont_write_bytecode = True
-import nrf52840 as n
-from lib.bluetooth import ble
+from lib.bluetooth import ble, radio as n
 for _k in dir(ble):
     if not hasattr(n,_k): setattr(n,_k,getattr(ble,_k))
 sys.stdout.reconfigure(encoding='utf-8')

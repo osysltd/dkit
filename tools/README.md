@@ -93,13 +93,91 @@ frames; the adapters that work are listed in the [main README](../README.md#3-co
 
 | Icon | Name | What it does |
 |---|---|---|
-| Bluetooth | `bluetooth` | A table of the devices around, LE and classic, with the built-in adapter. Choose one and the phone lists its services, reads the values an LE device gives away, says what a stranger could learn from it, waits for its notifications if you want that, and saves a report. It never pairs. It also shows [more](#more-about-the-bluetooth-tables). |
-| BT grab | `bt-grab` | Shows the risk of a wrong pairing: this phone takes the name of a device, and when you confirm the pairing on another phone of yours, it pulls that phone's contacts, call log and messages over PBAP and MAP into a new folder `~/dkit-data/bt-grab-<time>`, then drops the bond. For your own phones only. |
-| nRF52840 | `nrf52840` | The same for Bluetooth LE with a USB dongle and WHAD. It also shows who connects to whom, records new connections, and says how safe a recorded one was. The dongle needs [this firmware](../firmware/e104-bt5040u/README.md). |
+| Bluetooth | `bluetooth` | A table of the devices around, LE and classic, with the built-in adapter. Choose one and the phone lists its services, reads the values an LE device gives away, says what a stranger could learn from it, waits for its notifications if you want that, and saves a report. The table never pairs. It also shows [more](#more-about-the-bluetooth-tables), and [tests a device of yours](#bluetooth-tests): who may use it, repeated requests, pairing, wrong data. |
+| BT grab | `bt-grab` | This phone as another device, for [tests](#bluetooth-tests) of your own phones and apps: a test device with made-up values, or the demonstration of a wrong pairing. For that it takes a harmless name, and when you confirm the pairing on another phone of yours, it copies that phone's contacts, calls and messages over PBAP and MAP. Then the name and the bond are taken back. |
+| nRF52840 | `nrf52840` | The table for Bluetooth LE with a USB dongle and WHAD. It also shows who connects to whom, records new connections, says how safe a recorded one was, and does the [tests](#bluetooth-tests) without pairing. The dongle needs [this firmware](../firmware/e104-bt5040u/README.md). |
+
+#### Bluetooth tests
+
+**Only for devices, phones and accounts of your own, or with the written permission of the owner.** The icons ask
+for everything. The same as commands, `dkit <tool> <command> --help` shows the options:
+
+| Tool | Command | What it does |
+|---|---|---|
+| `bluetooth` | `classic inventory`, `le inventory` | Lists services or values. A new pairing is not made |
+| `bluetooth` | `classic access`, `le access` | Compares who may read, write, subscribe or use a profile with what you expect: before pairing, paired, after a reconnection, after the bond is gone |
+| `bluetooth` | `classic transact`, `le transact` | Does operations in an order, also the same one twice, with a new connection in between if you want |
+| `bluetooth` | `pairing` | Pairs, connects again, and forgets the device |
+| `bluetooth` | `capture local` | Records what goes between this phone and its adapter. Asks for the password of `sudo` |
+| `bluetooth`, `nrf52840` | `robustness` | Sends a limited number of wrong messages, the same ones for the same `seed`, and checks that the device still answers |
+| `bt-grab` | `classic emulate`, `le emulate` | Offers a test device to the app under test |
+| `bt-grab` | `classic pose`, `classic collect`, `classic permissions` | The demonstration, the copy of your own phone, and whether a refused permission really refuses |
+| `nrf52840` | `capture radio`, `le inventory`, `le access`, `le transact`, `le emulate` | The same over the dongle. It cannot pair |
+| all | `capabilities` | What works with this adapter, and why something does not |
+| all | `recover` | Takes back what an interrupted run has left |
+
+```sh
+dkit bluetooth le inventory --target 00:00:5E:00:53:01 --address-type random
+dkit bluetooth le access --plan plan.json --allow pairing --json > result.json
+```
+
+**Consent.** What writes, pairs, copies personal data, records contents, shows this phone as another device or sends
+wrong data asks first. Where nobody can be asked, name each with `--allow`: `write`, `pairing`, `personal_data`,
+`payload`, `emulation`, `robustness`. A plan alone is no consent.
+
+**Plan.** Some tests need a JSON file. Every field is checked before anything starts, an unknown one stops it. The
+result says `satisfied`, `violated` or `inconclusive` for each rule. No answer is never taken for a refusal.
+
+```json
+{"format": "dkit-bluetooth-plan", "schema_version": 1,
+ "scenario": "access", "transport": "le", "backend": "bluez", "role": "client", "adapter": null,
+ "peers": [{"address": "00:00:5E:00:53:01", "address_type": "random"}],
+ "policy": [
+   {"at": {"service": "180f", "characteristic": "2a19"}, "access": "read", "state": "unpaired", "expected": "deny"},
+   {"at": {"service": "180f", "characteristic": "2a19"}, "access": "read", "state": "paired", "expected": "allow"}],
+ "operations": [], "limits": {"request_seconds": 15}, "consent": ["pairing"],
+ "recovery": {"fixture_reset": "switch the test device off and on"}}
+```
+
+- `scenario`, `transport`, `backend` and `role` have to fit the command: `whad` for `nrf52840`, `bluez` for the others.
+  `role` is `client`, for `emulate` and `pose` it is `server`, for `capture` `observer`.
+- `state` is `unpaired`, `paired`, `denied`, `authorized`, `reconnected` or `bond_removed`; `access` of LE is `read`,
+  `write`, `write_command` or `subscribe`, and a write needs a `value` in hex. For classic devices a rule has a
+  `profile` in place of `at` and `access`: `spp`, `opp`, `pbap`, `map`, `hid`, `hfp` or `a2dp`.
+- `operations` belong to `transact`: `{"method": "write", "at": …, "value": "01"}`, also `"method": "reconnect"`.
+- Two values with the same UUID are told apart with `service_instance` and `characteristic_instance`, from 1.
+- `fixture` belongs to `le emulate`: the services and values the test device shows. With the built-in adapter a value
+  cannot have `write` and `write-without-response` at once, because BlueZ then confirms writes that were refused.
+  The dongle as a device needs its present firmware. An older one loses long messages and sometimes the connection:
+  `sudo python3 /opt/e104-bt5040u/flash.py --force` replaces it, [without a button](../firmware/e104-bt5040u/README.md).
+- `limits`: `request_seconds`, `pairing_seconds`, `emulation_seconds`, `campaign_seconds`, `capture_seconds`,
+  `capture_bytes`, `records`, `cases` and `per_second`. Each has a highest value.
+
+**Results.** Each test has its own folder `~/dkit-data/bluetooth/<number>` with `plan.json`, `assessment.json` and
+what was copied or recorded. `dkit reports` shows and compares them; it exports numbers only, no addresses
+and contents. The exit code: 0 the test was done, whatever it found; 1 it was not completed or something was not taken
+back; 2 wrong options or no consent; 3 something is missing; 4 another tool uses the adapter; 130 Ctrl+C.
+
+**What is changed and taken back.** Name, kind of device, visibility, pairing and new bonds of the adapter are noted
+in `/run/user/<your number>/dkit-bluetooth` first, and are taken back at the end, also after Ctrl+C or a closed window. After a
+crash: `dkit bluetooth recover`. The service obexd, which would also offer contacts and files of this phone to paired devices, is ended again if a
+test has started it. Doctor warns until then. Bonds that were there before are never removed, and a
+device that is paired already cannot be used for a test of pairing.
+
+**Not possible here:** listening to classic Bluetooth between other devices, network over Bluetooth (the kernel has no BNEP),
+and this phone as a keyboard or headset, because BlueZ and PulseAudio hold those services. Nothing here looks for keys,
+weakens a pairing or changes messages of the encryption. What was tried on hardware is in
+[`docs/qualification.md`](../docs/qualification.md#bluetooth).
+
+**The dongle and its port.** ButteRFly restarts as soon as its serial port is closed, and that can crash the X23: its USB
+driver then sometimes frees the same memory twice. That is why dkit keeps the DTR line of the port up when it closes it after a
+normal end. If a program is killed with `kill -9`, or the dongle cannot be stopped, it still restarts, so that it does not go on
+announcing itself. Programs of WHAD that you start by hand restart it as well, unless you run
+`python3 /usr/local/lib/dkit/lib/bluetooth/port.py` once after plugging in the dongle.
 
 #### More about the Bluetooth tables
 
-Both tools share these functions:
+`bluetooth` and `nrf52840` share these functions:
 
 - **Who is it?** A device without a name is shown by its kind, maker or service. Beacons
   and sensors that send their values to everybody (iBeacon, Eddystone, BTHome, RuuviTag)
@@ -131,10 +209,14 @@ The files can hold personal data, so only your user can read them.
 The auto mode of **Chameleon** waits for a card, reads and clones a MIFARE Classic into a
 slot (Mini, 1K or 4K, with the matching type for a 7 byte UID) and copies it to the phone.
 It clones into the slots in turn, overwriting the one used before. Of a bank card it saves
-what the card shows without a PIN, without a question. Of a DESFire it logs the version and
-the applications, and checks the keys of the card and of each application against the lists of
-known keys. What it finds is in `~/dkit-data/auto/<uid>-<time>-keys.txt`. It stops if the card
-asks for a delay. A DESFire EV2 or EV3 can be set to lock a key for good after a number of wrong
+what the card shows without a PIN, without a question. A DESFire it also clones into a slot:
+it reveals everything readable without a key (the version, the applications, and the settings
+and data of every file whose access is free) and, when key lists are present, checks the keys
+of the card and of each application. With a key it opens a secure channel (DES, 3K3DES or AES)
+and also reads the content of the files that key protects, MAC or enciphered. It then writes
+what it revealed, the keys and the decrypted file content included, into the slot and emulates
+it. Standalone, without key lists, it clones only what is readable without a key. The image is in `~/dkit-data/auto/<uid>-<time>-desfire.bin` and the keys found
+in `~/dkit-data/auto/<uid>-<time>-keys.txt`. It stops if the card asks for a delay. A DESFire EV2 or EV3 can be set to lock a key for good after a number of wrong
 logins. For these, and for a version that is not known, Chameleon and **NFC** ask each time before
 they try a key. Only `y` is a yes; without it the version and the applications are still
 shown. Until you answer, the auto mode waits. The log has no numbers of cards and
@@ -176,6 +258,7 @@ rights of the big sectors of a 4K card, the right SAK, and Ultralight added.
 |---|---|---|
 | Reports | `reports` | Shows the [records of earlier runs](#records-of-earlier-runs) and what is in the saved files, compares two of them and exports a record without personal data. It needs no device, no network and no other tool. |
 | Doctor | `doctor` | Checks the kernel and its drivers, USB, Wi-Fi changes that are left over, Bluetooth, the modem, NFC, the smart card reader, the packages and versions of the tools, the SD card and the folder for recordings, and says how to repair what is wrong. It changes nothing. |
+| USB ports | `usb-ports` | Which USB device is on which serial port, for example `/dev/ttyACM0`, with its name and USB numbers, then the other USB devices. It opens no port, so it can run beside another tool. |
 | Crash logs | `crash` | Kernel crashes: when, what and where. A service looks for them at each start and keeps the last 10 in `/var/lib/dkit/crash`, readable only for root. |
 | Power saver | `power-saver` | Switches the screen off power saver. The installer turns it off, because it breaks USB devices while the screen is off. On means longer battery life. |
 | SSH | `ssh` | SSH on or off until the next restart |
@@ -275,7 +358,7 @@ row there after a test on hardware.
 - `lib/apps.sh` – finds the tools, for the installer, `dkit` and Doctor
 - `lib/common.sh`, `lib/device.sh`, `lib/wifi.sh` – shared by the tools on the phone
 - `lib/store.py`, `lib/session.py` – saving files, and the records of the runs
-- `lib/bluetooth/` – what LE devices say, recorded connections, and saved reports
+- `lib/bluetooth/` – what LE devices say, recorded connections, the tests with their plans, and what takes changes back
 - `lib/cards/` – ciphers, bank cards, passports, DESFire cards, the data of NFC tags, and saved cards
 - `lib/reports/` – what saved files and recordings hold, for all kinds of them
 - `lib/installer/` – only for the installer, not on the phone: packages, drivers, icons, and the

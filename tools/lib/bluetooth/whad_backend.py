@@ -1,0 +1,287 @@
+"""The dongle as an LE client and as a test device, with WHAD 1.2.18. Runs only with the Python of WHAD.
+
+It keeps no bonds and no keys, so with it every test is one without a pairing. Each call to WHAD runs
+in a thread of its own with a time limit, because WHAD waits for its own threads for a long time."""
+import threading
+import time
+
+from lib.bluetooth import gatt, peripheral, port
+from lib.bluetooth.problems import Gone, Problem, Unavailable
+from lib.bluetooth.radio import INTERFACE
+
+ANSWERS = {'InvalidHandleValueError': 0x01, 'ReadNotPermittedError': 0x02, 'WriteNotPermittedError': 0x03, 'InvalidPduError': 0x04,
+           'InsufficientAuthenticationError': 0x05, 'UnsupportedRequestError': 0x06, 'InvalidOffsetError': 0x07, 'InsufficientAuthorizationError': 0x08,
+           'PrepareQueueFullError': 0x09, 'AttributeNotFoundError': 0x0A, 'AttributeNotLongError': 0x0B, 'InsufficientEncryptionKeySize': 0x0C,
+           'InvalidAttrValueLength': 0x0D, 'UnlikelyError': 0x0E, 'InsufficientEncryptionError': 0x0F, 'UnsupportedGroupTypesError': 0x10,
+           'InsufficientResourcesError': 0x11}
+
+
+def bounded(action, seconds):
+    """The result of action(), or its exception as one of gatt.py"""
+    out = {}
+
+    def work():
+        try:
+            out['value'] = action()
+        except Exception as e: # pylint: disable=broad-except
+            out['error'] = e
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if thread.is_alive():
+        raise gatt.NoAnswer
+    if 'error' in out:
+        raise translated(out['error']) from out['error']
+    return out['value']
+
+
+def translated(e):
+    name = type(e).__name__
+    if name in ANSWERS:
+        return gatt.Denied(ANSWERS[name])
+    if name == 'GattTimeoutException':
+        return gatt.NoAnswer()
+    if isinstance(e, (gatt.Denied, gatt.NoAnswer, gatt.Lost, gatt.NotPossible, Problem)):
+        return e
+    if name == 'UnsupportedCapability':
+        return gatt.NotPossible('not_in_firmware')
+    return gatt.Lost() # not connected, not found, or the dongle is gone
+
+
+def library():
+    """The part of WHAD for Bluetooth LE"""
+    try:
+        import whad.ble
+    except ImportError as e:
+        raise Unavailable('WHAD is not installed. Run tools/install.sh again.', 'whad_missing') from e
+    return whad.ble
+
+
+def open_device():
+    library()
+    from whad.device import WhadDevice
+    port.hold()
+    try:
+        return bounded(lambda: WhadDevice.create(INTERFACE), 40)
+    except (gatt.Lost, gatt.NoAnswer) as e:
+        raise Unavailable('The dongle does not start. Unplug it, plug it in again and start once more.', 'no_dongle') from e
+
+
+def close_quietly(*actions):
+    """WHAD can wait for its own threads, so this does not wait longer than four seconds"""
+    def work():
+        for action in actions:
+            try:
+                action()
+            except Exception: # pylint: disable=broad-except
+                pass
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(4)
+
+
+def shut(device, *before):
+    """The dongle stops first, then its port closes without a restart of the dongle"""
+    close_quietly(*before, port.release, device.close)
+
+
+def abilities():
+    """What the firmware says it can do, for capabilities.whad()"""
+    Central, device = library().Central, open_device()
+    try:
+        c = bounded(lambda: Central(device), 20)
+        tests = {'central': c.can_be_central, 'peripheral': c.can_be_peripheral, 'scan': c.can_scan, 'sniff': c.can_sniff_new_connection}
+        return {name for name, test in tests.items() if test()}
+    except (gatt.Lost, gatt.NoAnswer, gatt.NotPossible) as e:
+        raise Unavailable('The dongle does not tell what it can do.', 'no_dongle') from e
+    finally:
+        shut(device)
+
+
+class Client:
+    supports = {'read', 'read_long', 'write', 'write_long', 'write_command', 'subscribe'}
+    name = 'whad'
+
+    def __init__(self, address, random, patience=15):
+        Central = library().Central
+        self.to, self.patience, self.generation, self.mtu, self.news, self.peer = (address, random), patience, 0, 23, [], None
+        self.device = open_device()
+        try:
+            self.central = bounded(lambda: Central(self.device), 20)
+            self.open()
+        except BaseException:
+            shut(self.device)
+            raise
+
+    def open(self):
+        def connect():
+            self.central.start()
+            return self.central.connect(self.to[0], random=self.to[1], timeout=self.patience)
+        for left in (1, 0): # a connection does not always work at once
+            try:
+                self.peer = bounded(connect, self.patience + 5)
+                break
+            except gatt.Lost:
+                if not left:
+                    raise
+                close_quietly(self.central.stop)
+        self.mtu = max(23, bounded(self.peer.get_mtu, 5) or 23)
+
+    def reconnect(self):
+        close_quietly(self.peer.disconnect, self.central.stop)
+        self.generation += 1
+        self.open()
+
+    def close(self):
+        shut(self.device, *([self.peer.disconnect] if self.peer else []), self.central.stop)
+
+    def attributes(self):
+        bounded(self.peer.discover, 60)
+        return gatt.numbered([(str(s.uuid), [
+            (str(c.uuid), c.value_handle, int(c.properties), [(gatt.full(d.type_uuid), d.handle) for d in c.descriptors()], None)
+            for c in s.characteristics()]) for s in self.peer.services()])
+
+    def ask(self, action):
+        return bounded(action, self.patience)
+
+    def read(self, attribute, offset=0, long=False):
+        return bytes(self.ask(lambda: self.peer.read(attribute.handle, offset=offset or None, long=long)) or b'')
+
+    def write(self, attribute, value):
+        if not self.ask(lambda: self.peer.write(attribute.handle, value)):
+            raise gatt.NoAnswer
+
+    def write_long(self, attribute, value):
+        if len(value) <= self.mtu - 3:
+            raise gatt.NotPossible('too_short_for_long_write') # WHAD chooses the way by the length
+        self.write(attribute, value)
+
+    def command(self, attribute, value):
+        self.ask(lambda: self.peer.write_command(attribute.handle, value))
+
+    def subscribe(self, attribute, seconds):
+        setting = next((h for u, h in attribute.descriptors if u == gatt.full('2902')), None)
+        if setting is None:
+            raise gatt.NotPossible('no_subscription_setting')
+        kind, out = 'notify' if attribute.properties & 16 else 'indicate', []
+        before = (bytes(self.ask(lambda: self.peer.read(setting)) or b'') + b'\0\0')[:2]
+        characteristic = next(c for s in self.peer.services() for c in s.characteristics() if c.value_handle == attribute.handle)
+        characteristic.gatt.register_notification_callback(attribute.handle, lambda _handle, value, indication=False: out.append((kind, bytes(value))) if len(out) < 1000 else None)
+        try:
+            self.ask(lambda: self.peer.write(setting, b'\1\0' if kind == 'notify' else b'\2\0'))
+            time.sleep(seconds)
+            self.ask(lambda: self.peer.write(setting, before))
+        finally:
+            characteristic.gatt.unregister_notification_callback(attribute.handle)
+        return list(out)
+
+    def security(self):
+        return 'none' # it has no keys
+
+
+def serve(run, plan, say=print):
+    """The fixture of peripheral.py on the dongle, for the time of the plan"""
+    Peripheral = library().Peripheral
+    from whad.ble.exceptions import HookReturnGattError, HookReturnValue
+    from whad.ble.profile import Characteristic, GenericProfile, PrimaryService
+    from whad.ble.profile.advdata import AdvCompleteLocalName, AdvCompServiceUuid16List, AdvCompServiceUuid128List, AdvDataFieldList, AdvFlagsField
+    from whad.ble.profile.attribute import UUID
+    fixture, there, dongle = peripheral.Fixture(plan['fixture'], plan['peers']), {'peer': None, 'gone': False}, {}
+    names = {}
+
+    def refused(e, request): # the client only takes an error for the request it has sent, and WHAD would say it was a read
+        return HookReturnGattError(request, None, e.number)
+
+    class Profile(GenericProfile):
+        def on_connect(self, conn_handle):
+            peer = str(dongle['link'].remote_peer).split()[0].upper() if 'link' in dongle else ''
+            there['peer'] = peer
+            fixture.connection(peer, True)
+            known = peer in fixture.peers
+            say('  %s has connected%s' % (peer, '' if known else ', is not in the plan and gets nothing. If it is your test device, start again with this address'))
+
+        def on_disconnect(self, conn_handle):
+            fixture.connection(there['peer'] or '', False)
+            there['peer'], there['gone'] = None, True
+
+        def on_characteristic_read(self, service, characteristic, offset=0, length=0):
+            try:
+                value, delay = fixture.read(names[characteristic.value_handle], there['peer'] or '', offset)
+            except peripheral.Refusal as e:
+                raise refused(e, 0x0C if offset else 0x0A) from e
+            time.sleep(delay / 1000)
+            raise HookReturnValue(value) # what WHAD itself holds of the value does not count
+
+        def on_characteristic_write(self, service, characteristic, offset=0, value=b'', without_response=False):
+            try:
+                time.sleep(fixture.write(names[characteristic.value_handle], there['peer'] or '', value, offset, without_response) / 1000)
+            except peripheral.Refusal as e:
+                if not without_response: # a command gets no answer
+                    raise refused(e, 0x12) from e
+
+        def on_characteristic_subscribed(self, service, characteristic, notification=False, indication=False):
+            fixture.subscribe(names[characteristic.value_handle], there['peer'] or '', True)
+
+        def on_characteristic_unsubscribed(self, service, characteristic):
+            fixture.subscribe(names[characteristic.value_handle], there['peer'] or '', False)
+
+    content = {}
+    for i, s in enumerate(plan['fixture']['services']):
+        content['service%d' % i] = PrimaryService(UUID(gatt.brief(s['uuid'])), **{'c%03d' % j: Characteristic(
+            UUID(gatt.brief(c['uuid'])), value=bytes.fromhex(c['value']), properties=sum(gatt.RIGHTS[p] for p in c['properties']))
+            for j, c in enumerate(s['characteristics'])})
+    profile = type('FixtureProfile', (Profile,), content)()
+    models = {}
+    for i, s in enumerate(plan['fixture']['services']):
+        for j, c in enumerate(s['characteristics']):
+            model = getattr(getattr(profile, 'service%d' % i), 'c%03d' % j)
+            names[model.value_handle], models[c['id']] = c['id'], model
+
+    def changed(name, value):
+        if {'notify', 'indicate'} & set(fixture.all[name]['properties']):
+            if there['peer'] in fixture.peers:
+                models[name].value = value # WHAD sends it to the subscriber
+                fixture.log('notified', name, there['peer'], 'accepted', len(value)) # by WHAD, not confirmed by the client
+    fixture.changed = changed
+    short = [UUID(gatt.brief(u)) for u in plan['fixture']['advertise'] if len(gatt.brief(u)) == 4]
+    long = [UUID(u) for u in plan['fixture']['advertise'] if len(gatt.brief(u)) != 4][:1] # more do not fit
+    fields = [AdvFlagsField()] + ([AdvCompServiceUuid16List(*short)] if short else []) + ([AdvCompServiceUuid128List(*long)] if long else [])
+    shown = {'adv_data': AdvDataFieldList(*fields), 'scan_data': AdvDataFieldList(AdvCompleteLocalName(plan['fixture']['name'].encode()))}
+
+    def announce():
+        """Listens for a moment first: after a client got lost the firmware does not announce anything otherwise, not even
+        for the next program"""
+        link = dongle['link']
+
+        def work():
+            for action in (link.stop, link.enable_scan_mode, link.start, link.stop, lambda: link.enable_peripheral_mode(**shown), link.start):
+                if not action():
+                    raise gatt.Lost
+        bounded(work, 20)
+    device = open_device()
+    run.close_with('dongle', lambda: shut(device, *([dongle['link'].stop] if 'link' in dongle else [])))
+    try:
+        dongle['link'] = bounded(lambda: Peripheral(device, profile=profile, **shown), 20)
+        announce()
+    except gatt.NotPossible as e:
+        raise Unavailable('The firmware of the dongle cannot be a device.', 'not_in_firmware') from e
+    except (gatt.Lost, gatt.NoAnswer) as e:
+        raise Gone('The dongle does not begin to announce the fixture.', 'dongle_lost') from e
+    say('\n"%s" is there for %d seconds. Connect to it with the app under test. Ctrl+C ends it.' % (plan['fixture']['name'], plan['limits']['emulation_seconds']))
+    try:
+        end = time.monotonic() + plan['limits']['emulation_seconds']
+        while time.monotonic() < end:
+            time.sleep(0.2)
+            if there['peer'] and there['peer'] not in fixture.peers:
+                link = dongle['link']
+                close_quietly(lambda: link.disconnect(link.conn_handle))
+                there['peer'] = None
+            if there['gone']: # it does not begin again by itself
+                there['gone'] = False
+                try:
+                    announce()
+                except (gatt.Lost, gatt.NoAnswer) as e:
+                    raise Gone('The dongle does not announce the fixture again after a connection.', 'dongle_lost') from e
+    finally:
+        from lib.bluetooth.gatt_server import record
+        record(run, fixture)

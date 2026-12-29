@@ -13,9 +13,13 @@ advertisements. The patches in the folder `patches` add:
 - `first-request.patch`: the first request after connecting was lost, and reading
   the services ended without an answer.
 - `adv-header.patch`: a reserved bit in the advertisements was set.
+- `device-instant.patch`: as a device the dongle lost the connection if it missed a
+  packet between the announcement of new channels and their start.
+- `device-long-messages.patch`: as a device it did not pass on the second and later
+  packets of a long message, so a write of 22 bytes or more got no answer.
 - `bootloader-touch.patch`: restart into the bootloader without a button.
 
-The last one works like this: opening and closing its serial port at 1200
+The bootloader patch works like this: opening and closing its serial port at 1200
 baud restarts the dongle into its bootloader. So it can be updated without a reset
 button, which the original does not offer. With the bootloader from Nordic this
 works on boards that connect P0.19 to the reset pin, the E104-BT5040U does.
@@ -93,12 +97,12 @@ Only connect to your own devices, and only record their connections.
 ## Files
 
 The [source manifest](source-manifest.json) records the exact commit, the
-`whad-lib` reference and the four patches in order. The [offline verifier](../../build/README.md)
+`whad-lib` reference and the six patches in order. The [offline verifier](../../build/README.md)
 checks each intermediate file hash against local Git objects with `--git`.
 The external SDK and compiler are identified by version only.
 
 - `flash.py` – writes the firmware
-- `butterfly-1.1.6-x23.bin`, `butterfly-1.1.6-x23.dat` – the firmware and its
+- `butterfly-1.1.6-dkit.bin`, `butterfly-1.1.6-dkit.dat` – the firmware and its
   description
 - `patches` – the changes, for the commit `693e17e` of ButteRFly
 - `LICENSE.butterfly.txt` – licence of the firmware (MIT)

@@ -45,7 +45,11 @@ class Card: # the card side of ISO 14443-4, with the rules for block numbers
 class Port:
     lines = []
     def readline(s): return s.lines.pop(0).encode() + b'\r\n'
+EVERY, READER = [1, 2, 3, 4], '0' # the emulation slots and the reader slot that auto mode uses
+CONFIGS = 'ISO14443A_READER,MF_DESFIRE,MF_DESFIRE_2KEV1,MF_DESFIRE_4KEV1,MF_DESFIRE_4KEV2,MF_CLASSIC_1K'
+cloned = {} # the last card written into a slot: slot, config and the 8192-byte image
 def wire(card):
+    state = {'slot': READER, 'cfg': {}} # which slot is active and the config stored in each
     def command(x):
         if x.startswith('SEND '):
             r = card.rf(H(x[5:]))
@@ -55,8 +59,20 @@ def wire(card):
             else: bad = False
             Port.lines = ['%04X' % (len(r) * 8), 'PARITY ERROR' if bad else 'PARITY OK']; return r.hex().upper()
         if x.startswith('FIELD='): card.reset(); return None
+        if x == 'CONFIG=?': return CONFIGS
+        if x == 'SETTING?': return state['slot']
+        if x.startswith('SETTING='): state['slot'] = x[8:]; return None
+        if x == 'CONFIG?': return state['cfg'].get(state['slot'], 'NONE')
+        if x.startswith('CONFIG='):
+            if state['slot'] != READER: state['cfg'][state['slot']] = x[7:]
+            return None
+        if x == 'MEMSIZE?': return '8192'
+        if x == 'STORE': return None
         raise Failed('unexpected ' + x)
-    ns['command'] = command; ns['port'] = Port()
+    def send(text, data): # XMODEM upload, captured instead of driven over a port
+        if text.split()[0] != 'UPLOAD': raise Failed('unexpected send ' + text)
+        cloned.clear(); cloned.update(slot=state['slot'], config=state['cfg'].get(state['slot']), image=bytes(data))
+    ns['command'] = command; ns['send'] = send; ns['port'] = Port()
 PAN = '5555444433332222'
 def bank(log, sixc=False):
     recs = {(1, 1): t('70', t('57', H(PAN + 'D2912201' + '0000000000F')[:19] if False else H(PAN + 'D29122010000000F')) + t('5F20', b'TEST/CARD')), (2, 1): t('70', t('5A', H(PAN)) + t('5F24', H('291231')) + t('8F', b'\x05') + t('9F46', bytes(range(150))))}
@@ -89,7 +105,7 @@ for loss in (0, 0.03, 0.08):
     for n in range(120):
         kind = n % 4; out = []; log = kind != 1
         wire(Card(des if kind == 3 else bank(log, kind == 2), loss, random.choice((2, 4, 5))))
-        try: ns['handle_iso']('%s%03d' % (int(loss * 100), n), out.append)
+        try: ns['handle_iso']('%s%03d' % (int(loss * 100), n), EVERY, READER, out.append)
         except Failed as e: moved += 1; ok(loss > 0, 'without loss: %s' % e); continue
         text = '\n'.join(out); done += 1
         if kind == 3: ok('DESFire EV2, 4096 bytes' in text and 'Applications: 028301 038301' in text, 'DESFire: ' + text); continue
@@ -130,7 +146,7 @@ CHIP = {(bytes(3), 0): (0x0A, K['des'] * 2), (A1, 0): (0xAA, K['aes']), (A1, 1):
 LIST = [bytes(16), K['des'], K['2k'], K['3k'], K['aes']]
 def auto(chip, uid, keys=LIST, loss=0): # the lines on the screen, in the log and in the file
     out = []; wire(Card(chip, loss)); end = None
-    try: ns['handle_iso'](uid, out.append, keys)
+    try: ns['handle_iso'](uid, EVERY, READER, out.append, keys)
     except Failed as e: end = str(e)
     files = glob.glob('%s/auto/%s-*-keys.txt' % (OUT, uid))
     return '\n'.join(out), '\n'.join(getattr(l, 'log', l) for l in out), open(files[0]).read() if files else '', end, files
@@ -148,7 +164,7 @@ class Leaving(Desfire): # taken away after some logins
         if s.logins >= 4: card.loss = 1
         return super().__call__(a)
 chip = Leaving(CHIP); out = []; card = Card(chip, 0); wire(card)
-try: ns['handle_iso']('D5', out.append, LIST); ok(False, 'it was taken away')
+try: ns['handle_iso']('D5', EVERY, READER, out.append, LIST); ok(False, 'it was taken away')
 except Failed as e: ok('moved' in str(e), str(e))
 saved = open(glob.glob(OUT + '/auto/D5-*-keys.txt')[0]).read(); ok('Card, key 0, DES: ' + K['des'].hex().upper() in saved and 'key 2' not in saved, 'what was found stays: ' + saved)
 for n in range(6): screen, log, saved, end, files = auto(Desfire(CHIP), 'E%d' % n, loss=0.03); ok(end or '4 of 6 keys are known' in screen, 'with lost frames: ' + screen)
@@ -169,5 +185,16 @@ class Seen:
     def __init__(s): s.got = []
     def observe(s, name, value=None, unit=None, **more): s.got.append((name, value, more.get('coverage'), more.get('reason')))
     def keep(s, path): pass
-ns['input'] = answer(None); seen = Seen(); wire(Card(Desfire(CHIP, ev=0x12), 0)); ns['handle_iso']('H1', [].append, LIST, seen); ok(('desfire.keys_checked', None, 'unavailable', 'declined') in seen.got, 'the record says why: %s' % seen.got)
+ns['input'] = answer(None); seen = Seen(); wire(Card(Desfire(CHIP, ev=0x12), 0)); ns['handle_iso']('H1', EVERY, READER, [].append, LIST, seen); ok(('desfire.keys_checked', None, 'unavailable', 'declined') in seen.got, 'the record says why: %s' % seen.got)
+# the clone written into the slot carries the identity, the applications and the keys that were found
+from lib.cards import desfire_image
+ns['input'] = answer('y'); cloned.clear(); wire(Card(Desfire(CHIP, ev=1), 0)); ns['handle_iso']('J1', EVERY, READER, [].append, LIST)
+ok(cloned.get('slot') == '1' and cloned['config'] == 'MF_DESFIRE_4KEV1' and len(cloned['image']) == 8192, 'DESFire cloned into a slot: %s' % {k: v for k, v in cloned.items() if k != 'image'})
+back = desfire_image.parse(cloned['image'])
+ok(back and back['uid'] == H('04112233445566'), 'the clone keeps the UID: %s' % (back and back['uid'].hex()))
+aids = {bytes(a['aid']) for a in back['apps']}
+ok(aids == {A1, A2}, 'both applications are in the clone: %s' % sorted(a.hex() for a in aids))
+a1 = next(a for a in back['apps'] if bytes(a['aid']) == A1)
+ok(a1['keytype'] == desfire_image.KEY_TYPE_AES and a1['keyvalues'][0] == K['aes'] and a1['keyvalues'][2] == K['aes'], 'app 112233 AES keys cloned: %s' % a1)
+ok(back['picc']['keyvalues'][0] == K['des'] * 2, 'the card master key is cloned: %s' % back['picc']['keyvalues'][0].hex())
 print(checks, 'checks passed')

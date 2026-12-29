@@ -1,0 +1,16 @@
+--- a/src/controllers/blecontroller.cpp
++++ b/src/controllers/blecontroller.cpp
+@@ -679,7 +679,12 @@
+ 		// If we have not observed at least one packet, increase desyncCounter by one, otherwise resets this counter
+ 		this->desyncCounter = (this->packetCount == 0 ? this->desyncCounter + 1 : 0);
+ 
+-		if (this->controllerState != SIMULATING_MASTER && this->desyncCounter == 1) {
++		/*
++		 * The guesses below are for a sniffer, whose event counter can be wrong. As a
++		 * peripheral we have counted since the first event and know the instant: one
++		 * missed packet must not apply the update early.
++		 */
++		if (this->controllerState != SIMULATING_MASTER && this->controllerState != SIMULATING_SLAVE && this->desyncCounter == 1) {
+ 
+             switch (this->connectionUpdate.type) {
+ 

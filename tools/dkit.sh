@@ -3,7 +3,8 @@
 # the folder apps, prepares Wi-Fi for it and puts normal Wi-Fi back when the tool ends
 # or its window is closed.
 #
-#   dkit <tool>        dkit alone lists the tools, mfdread also takes files
+#   dkit <tool>        dkit alone lists the tools. mfdread also takes files, and the
+#                      Bluetooth tools take commands. The exit code is that of the tool
 #   mon on [channel]   monitor mode
 #   mon off            normal Wi-Fi again, only what "mon on" or a tool has changed
 
@@ -46,5 +47,7 @@ else
 	TOOL="$1"
 	shift
 	run "$@"
-	pause
+	CODE=$?
+	[ $# != 0 ] || pause # a command with arguments may come from a script
+	exit "$CODE" # of the tool, not of the question
 fi

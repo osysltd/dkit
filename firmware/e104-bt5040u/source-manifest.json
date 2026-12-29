@@ -56,6 +56,30 @@
           "afterSha256": "06c7f9240044614cf33618b93ba3278cbb84bc2a098933ff5c698b247774c9d6"
         }
       ]
+    },
+    {
+      "path": "patches/device-instant.patch",
+      "bytes": 788,
+      "sha256": "0292c1ed6a725e6fd26af53e67056210e8959052217b45dcd8cfcd7e1fe1e115",
+      "files": [
+        {
+          "path": "src/controllers/blecontroller.cpp",
+          "beforeSha256": "4f074f2ad4037a8496019c0d18f1a3f5c5ca3f42bab7c0ffce093b960731dea8",
+          "afterSha256": "e2ff76a834e56e70cc59bfcfadf3c6a5f944ce813cf74cd481b40a7b167f007f"
+        }
+      ]
+    },
+    {
+      "path": "patches/device-long-messages.patch",
+      "bytes": 487,
+      "sha256": "7543b10ac8909c9727c230e2d2c263e6530b494cbdf81d254cca8aa7934ccab2",
+      "files": [
+        {
+          "path": "src/controllers/blecontroller.cpp",
+          "beforeSha256": "e2ff76a834e56e70cc59bfcfadf3c6a5f944ce813cf74cd481b40a7b167f007f",
+          "afterSha256": "119bdd8d6f8840a04ecdac1ac3c913e4c0c64875b3f8f849bd4ba878119dae0f"
+        }
+      ]
     }
   ]
 }

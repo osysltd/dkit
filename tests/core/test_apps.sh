@@ -59,4 +59,10 @@ app_load "$R" two-2; is "nothing stays from the tool before" "$? $APP_DIR $COMME
 app_load "$R" none; is "not loaded" "$? $COMMENT" "1 is two-2"
 is "looking for another tool keeps APP_DIR" "$(app_dir "$R" 3three) $APP_DIR" "$R/apps/phone $R/apps/cards"
 [ ! -e "$T/started" ] || is "nothing was started" no yes
+
+# --- the launcher ends with the exit code of the tool, also after the question at the end (DEF-BT-06)
+fresh; mkdir "$R/lib"; cp tools/dkit.sh "$R/"; cp tools/lib/{apps,common,device,wifi}.sh "$R/lib/"; cp -r tools/devices "$R/"
+sed -i '/^run/d' "$R/apps/wifi/one.sh"; printf 'run() { echo "got $*"; return "${1:-5}"; }\n' >> "$R/apps/wifi/one.sh"
+is "the exit code of a tool" "$(st bash "$R/dkit.sh" one < /dev/null)" "5 got "
+for code in 0 3 130; do is "the exit code $code with arguments" "$(st bash "$R/dkit.sh" one $code x < /dev/null)" "$code got $code x"; done
 exit $FAILED

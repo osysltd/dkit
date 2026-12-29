@@ -18,7 +18,9 @@ setup() { # ModemManager would send modem commands to it
 			cp "$firmware"/*.hex "$firmware"/*.eep "$firmware"/*.md "$firmware"/*.txt /opt/chameleon-mini/ || return 1
 	fi
 	echo 'ATTRS{idVendor}=="16d0", ATTRS{idProduct}=="04b2", ENV{ID_MM_DEVICE_IGNORE}="1"' > "$RULE" &&
-		udevadm control --reload
+		udevadm control --reload &&
+		udevadm trigger --subsystem-match=tty --action=add \
+			--property-match=ID_VENDOR_ID=16d0 --property-match=ID_MODEL_ID=04b2
 }
 
 remove() { rm -f "${RULE:?}" && udevadm control --reload; }

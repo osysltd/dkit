@@ -101,7 +101,7 @@ run() {
 		[ "$errors" = 0 ] || { warn "$errors USB timeouts (error -110) since the start"; fix "Take the device out, restart the phone, then plug it in"; }
 	}
 	check_radios() {
-		local state
+		local state folder lock
 		state="$(RUN="$T/run/dkit"; wifi_state)"
 		case "$state" in
 		none|old) good "Wi-Fi: no change of a tool is left over";;
@@ -115,6 +115,14 @@ run() {
 			fix "Switch Bluetooth on in the settings, or restart the phone"
 		elif systemctl -q is-active bluetooth.service; then good "Bluetooth: the controller and its service are there"
 		else warn "Bluetooth: its service is off"; fix "sudo systemctl start bluetooth"
+		fi
+		folder="$T/run/user/$(id -u "$OWNER")/dkit-bluetooth"
+		for lock in "$folder"/lock-*-control; do
+			[ ! -e "$lock" ] || flock -n "$lock" true || { info "Bluetooth: a dkit tool is using it"; return; }
+		done
+		if compgen -G "$folder/journal-*.json" > /dev/null; then
+			warn "Bluetooth: a test did not end properly and has left changes"
+			fix "dkit bluetooth recover"
 		fi
 	}
 	venv() { # tool, folder in /opt, package: compares the installed version with the one the tool is made for

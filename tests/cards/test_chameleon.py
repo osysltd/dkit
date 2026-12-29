@@ -147,16 +147,21 @@ ok('sniff: partial frame is held', buf == f2[:3], buf.hex())
 buf, fr = ps(buf + f2[3:])                       # the rest arrives
 ok('sniff: held frame completes', len(fr) == 1 and fr[0][0] == 0x47 and fr[0][1] == 5 and fr[0][2] == b'\xAB' and buf == b'', (fr, buf))
 
-# ring slot: cycles over the slots that are not the reader, overwrites the oldest
+# next slot: a free slot first, then the oldest in a ring; the reader slot is never chosen
 command, send, *_ = sim(16)
 ns['command'] = command; ns['send'] = send
-got = [ns['ring_slot']([1, 2, 3, 4], '1') for _ in range(7)]
-ok('ring cycles and skips the reader', got == [2, 3, 4, 2, 3, 4, 2], got)
+real_empty = ns['empty_slots']
+ns['empty_slots'] = lambda caps: [c for c in caps if c in (3, 4)]
+ok('a free slot is used first', ns['next_slot']([1, 2, 3, 4], '1') == 3, ns['next_slot']([1, 2, 3, 4], '1'))
+ns['empty_slots'] = lambda caps: []
+got = [ns['next_slot']([1, 2, 3, 4], '1') for _ in range(7)]
+ok('full slots cycle in a ring and skip the reader', got == [2, 3, 4, 2, 3, 4, 2], got)
+ns['empty_slots'] = real_empty
 
 # handle_card writes a bin, fills a slot and reconstructs a cloneable card
 command, send, mem, keys, state = sim(16)
 ns['command'] = command; ns['send'] = send
-ns['ring_slot'] = lambda every, reader: 2  # a fixed slot for the test
+ns['next_slot'] = lambda every, reader: 2  # a fixed slot for the test
 lines = []
 ns['handle_card']('AABBCCDD', '08', [k for kp in keys.values() for k in kp], [1, 2, 3], '0', lines.append)
 ok('a bin was saved', any(f.endswith('.bin') for f in os.listdir(OUT + '/auto')))
@@ -170,11 +175,11 @@ with contextlib.redirect_stdout(said): ns['handle_card']('AABBCCDD', '08', [k fo
 new = set(os.listdir(OUT + '/auto')) - before; origins.save = real_save
 ok('the card stays if its origins cannot be saved', len(new) == 1 and 'WARNING' in said.getvalue() and 'No space left' in said.getvalue() and open(OUT + '/auto/' + new.pop(), 'rb').read() == mem, said.getvalue())
 ok('the slot holds the full card', state['uploaded'].get('2') == mem, 'slot 2')
-ok('an unknown card is only logged', (lambda l: (ns['handle_card']('11223344', '00', [], [1, 2], '0', l.append), 'only logged' in ' '.join(l))[1])([]))
+ok('an unknown card is only logged', (lambda l: (ns['handle_card']('11223344', '10', [], [1, 2], '0', l.append), 'only logged' in ' '.join(l))[1])([]))
 
 # a Mini is cloned as a 320 byte MINI_4B slot, byte for byte
 command, send, mem, keys, state = sim(5, uid='11223344', sak='09')
-ns['command'] = command; ns['send'] = send; ns['ring_slot'] = lambda every, reader: 3
+ns['command'] = command; ns['send'] = send; ns['next_slot'] = lambda every, reader: 3
 ns['handle_card']('11223344', '09', [k for kp in keys.values() for k in kp], [1, 2, 3], '0', (lambda m: None))
 ok('mini slot type', state['config'] == 'ISO14443A_READER')  # restored to the reader afterwards
 ok('mini slot holds the 320 byte card', state['uploaded'].get('3') == mem and len(mem) == 320, len(mem))
@@ -185,10 +190,94 @@ ns['command'] = command; ns['send'] = send
 cfg = []
 _real_keep = ns['keep_card']
 ns['keep_card'] = lambda slot, config, dump: (cfg.append(config), _real_keep(slot, config, dump))[1]
-ns['ring_slot'] = lambda every, reader: 2
+ns['next_slot'] = lambda every, reader: 2
 ns['handle_card']('AABBCCDDEEFF00', '08', [k for kp in keys.values() for k in kp], [1, 2, 3], '0', (lambda m: None))
 ok('7B clone type', cfg == ['MF_CLASSIC_1K_7B'], cfg)
 ns['keep_card'] = _real_keep
+
+# a full NTAG215 is read page by page and written into a 540 byte NTAG215 slot
+def ntag_sim(protect_from=None): # protect_from: first page that NAKs (auth), None = all readable
+    ntmem = bytes(random.randrange(256) for _ in range(135 * 4))
+    state = {'setting': '0', 'config': 'ISO14443A_READER', 'uploaded': {}}
+    def command(text):
+        t = text.strip()
+        if t == 'CONFIG=?': return 'NONE,MF_ULTRALIGHT,NTAG215,ISO14443A_READER'
+        if t == 'SETTING?': return state['setting']
+        if t.startswith('SETTING='): state['setting'] = t[8:]; return None
+        if t == 'CONFIG?': return state['config']
+        if t.startswith('CONFIG='): state['config'] = t[7:]; return None
+        if t == 'MEMSIZE?': return str(540 if state['config'] == 'NTAG215' else 0)
+        if t in ('STORE',) or t.startswith(('FIELD=', 'LEDGREEN=')): return None
+        raise Failed('unknown command ' + t)
+    def send(text, data):
+        if text == 'UPLOAD': state['uploaded'][state['setting']] = bytes(data)
+    def frame(data, crc=True):
+        if data == b'\x60': return bytes([0x00, 0x04, 0x04, 0x02, 0x01, 0x00, 0x11, 0x03]) # NTAG215
+        if len(data) == 2 and data[0] == 0x30:
+            if protect_from is not None and data[1] >= protect_from: return None
+            return (ntmem[data[1] * 4:] + ntmem)[:16] # READ returns four pages, wrapping
+        return None
+    return command, send, frame, ntmem, state
+
+command, send, frame, ntmem, state = ntag_sim()
+ns['command'] = command; ns['send'] = send; ns['frame'] = frame
+ns['select_card'] = lambda: True; ns['next_slot'] = lambda every, reader: 4
+lines = []
+before = set(os.listdir(OUT + '/auto'))
+ns['handle_card']('04112233445566', '00', [], [1, 2, 3, 4], '0', lines.append)
+new = [f for f in os.listdir(OUT + '/auto') if f not in before and f.endswith('.bin')]
+img = open(os.path.join(OUT, 'auto', new[0]), 'rb').read()
+ok('NTAG215 dump is 540 bytes equal to the card', len(new) == 1 and img == ntmem and len(img) == 540, len(img))
+ok('the NTAG215 slot holds the full card', state['uploaded'].get('4') == ntmem, 'slot 4')
+ok('all pages read, as NTAG215', any('135 of 135 pages' in getattr(l, 'log', l) and 'NTAG215' in getattr(l, 'log', l) for l in lines), [getattr(l, 'log', l) for l in lines])
+
+# protected tail pages stay zero and are counted as unread, the slot still fills
+command, send, frame, ntmem, state = ntag_sim(protect_from=132) # the last READ chunk (132-134) NAKs
+ns['command'] = command; ns['send'] = send; ns['frame'] = frame
+lines = []
+ns['handle_card']('04112233445566', '00', [], [1, 2, 3, 4], '0', lines.append)
+up = state['uploaded'].get('4')
+ok('protected pages stay zero', up is not None and len(up) == 540 and up[132 * 4:] == bytes(3 * 4) and up[:132 * 4] == ntmem[:132 * 4], up and up[132 * 4:].hex())
+ok('unread pages are counted', any('132 of 135 pages, 3 pages unread' in getattr(l, 'log', l) for l in lines), [getattr(l, 'log', l) for l in lines])
+
+# marginal coupling drops frames: GET_VERSION and every READ are retried until they answer, so the clone is still complete
+def ntag_sim_flaky(fail_each=2): # each distinct frame (GET_VERSION, each page READ) NAKs fail_each times, then succeeds
+    ntmem = bytes(random.randrange(256) for _ in range(135 * 4))
+    state = {'setting': '0', 'config': 'ISO14443A_READER', 'uploaded': {}}
+    tries = {}
+    def command(text):
+        t = text.strip()
+        if t == 'CONFIG=?': return 'NONE,MF_ULTRALIGHT,NTAG215,ISO14443A_READER'
+        if t == 'SETTING?': return state['setting']
+        if t.startswith('SETTING='): state['setting'] = t[8:]; return None
+        if t == 'CONFIG?': return state['config']
+        if t.startswith('CONFIG='): state['config'] = t[7:]; return None
+        if t == 'MEMSIZE?': return str(540 if state['config'] == 'NTAG215' else 0)
+        if t in ('STORE',) or t.startswith(('FIELD=', 'LEDGREEN=')): return None
+        raise Failed('unknown command ' + t)
+    def send(text, data):
+        if text == 'UPLOAD': state['uploaded'][state['setting']] = bytes(data)
+    def frame(data, crc=True):
+        key = bytes(data)
+        tries[key] = tries.get(key, 0) + 1
+        if tries[key] <= fail_each: return None # the dropped frame
+        if data == b'\x60': return bytes([0x00, 0x04, 0x04, 0x02, 0x01, 0x00, 0x11, 0x03]) # NTAG215
+        if len(data) == 2 and data[0] == 0x30: return (ntmem[data[1] * 4:] + ntmem)[:16]
+        return None
+    return command, send, frame, ntmem, state
+
+command, send, frame, ntmem, state = ntag_sim_flaky(fail_each=2)
+ns['command'] = command; ns['send'] = send; ns['frame'] = frame
+ns['select_card'] = lambda: True; ns['next_slot'] = lambda every, reader: 4
+lines = []
+before = set(os.listdir(OUT + '/auto'))
+ns['handle_card']('04112233445566', '00', [], [1, 2, 3, 4], '0', lines.append)
+new = [f for f in os.listdir(OUT + '/auto') if f not in before and f.endswith('.bin')]
+img = open(os.path.join(OUT, 'auto', new[-1]), 'rb').read() if new else b''
+ok('flaky reads still clone the whole NTAG215', len(new) == 1 and img == ntmem and state['uploaded'].get('4') == ntmem, len(img))
+ok('flaky NTAG215 is identified despite dropped GET_VERSION', any('135 of 135 pages' in getattr(l, 'log', l) and 'NTAG215' in getattr(l, 'log', l) for l in lines), [getattr(l, 'log', l) for l in lines])
+
+ns['select_card'] = None; ns['frame'] = None
 
 print('%d checks failed' % bad if bad else 'all checks passed')
 sys.exit(1 if bad else 0)

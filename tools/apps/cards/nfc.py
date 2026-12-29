@@ -1,6 +1,6 @@
 # The part of nfc.sh that talks to the NFC service nfcd: waits for a card, says what it is, reads
 # tags, bank cards and passports, sends APDUs
-import contextlib, json, os, pathlib, re, signal, sys, time
+import contextlib, glob, json, os, pathlib, re, signal, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
 from gi.repository import Gio, GLib
 from lib import store
@@ -381,11 +381,12 @@ def describe(tag, s=None): # None if it is no card with APDUs, otherwise the nam
         bank_card(sender(tag), s)
     return names
 
-def known_keys(kind): # from "dkit keys" and your own list, without repeats
+def known_keys(kind): # every dkit key list for this card type (all Proxmark dicts) and your own, without repeats
     found = {}
-    for name in ('my_%s.dic' % kind, '%s_default_keys.dic' % kind):
+    pats = ('my_%s.dic' % kind, 'my_%s_*.dic' % kind, '%s.dic' % kind, '%s_*.dic' % kind)
+    for path in sorted({p for pat in pats for p in glob.glob(OUT + '/keys/' + pat)}):
         try:
-            with open(OUT + '/keys/' + name, 'rb') as f:
+            with open(path, 'rb') as f:
                 found.update((bytes.fromhex(m[1].decode()), 0) for m in re.finditer(rb'^[ \t]*((?:[0-9A-Fa-f]{2})+)(?=\s|#|$)', f.read(), re.M))
         except FileNotFoundError:
             pass
