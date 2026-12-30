@@ -29,22 +29,56 @@ replace those in `/usr/local/lib/dkit`. If that fails or is interrupted, the for
 back, with its icons and services, and the installer says so. If something could not be put back,
 it names it and the folder `/usr/local/lib/dkit.<letters>` with the former files.
 
+Required setup is part of the same transaction. A setup failure returns a nonzero
+status and restores the former tool files and declared configurations, services and
+settings. Package-manager changes are reported separately and are not undone by
+uninstalling shared packages. Only one tools installer may run at a time.
+
+If rollback is interrupted or cannot finish, the installer retains its private
+recovery directory and prints `tools/install.sh --recover PATH`. A new installation
+stops until that recovery is resolved. Recovery verifies the current and saved
+installation trees before restoring declared resources; unexpected tree changes
+require review rather than being overwritten.
+
+The installer records the original state of declared resources once, in the private
+`.install-state` directory of the installation. Updates retain that baseline.
+Removal restores resources only while their current state still matches dkit's
+last applied state; later user changes are preserved. An older installation without
+this ownership record requires review before removal. External packages under
+`/opt`, drivers and recordings remain installed.
+
+Removing Bcap on/off stops its background service only when the recorded invocation
+and unit configuration still match. A service with unknown ownership or changed
+configuration is preserved and removal reports a failure for review.
+
 `--remove` leaves the packages, the drivers, the tools in `/opt` and your recordings. It stops
 if a tool or `mon on` has changed Wi-Fi: end the tool or run `mon off` first.
+
+### The phone as an NFC card
+
+```sh
+sudo bash tools/install.sh --nfc-emulation on
+sudo bash tools/install.sh --nfc-emulation off
+```
+
+`on` installs newer packages for the NFC chip from the folder `system/nfc`, with which the X23
+can also be a card. `off` brings back those of Droidian, which `on` has saved. Both replace a
+library that the mobile network, sound and Bluetooth use, too: restart the phone afterwards. The icons
+and tools stay as they are, and `--remove` leaves these packages. What it can do, what was
+tested and what happens if something fails is in [`system/nfc`](../system/nfc/README.md).
 
 ### An installation that cannot be updated
 
 The installer has to know which tools are there, to keep them. If it cannot read that, for
 example because they are from a version that had all tools in one folder, it changes nothing and
-stops. Then note which tools you have (`dkit` lists them), remove them and install them again:
+stops. Preserve the installation and note which tools you have (`dkit` lists them).
+Review its layout and resource ownership before an explicitly agreed migration or removal.
+An installation without the required ownership inventory cannot be safely removed by guessing
+which settings and files belong to dkit; `--remove` is not a workaround for that refusal.
 
-```sh
-sudo bash tools/install.sh --remove
-sudo bash tools/install.sh nmap nfc     # the names you noted, or none for all
-```
-
-Recordings, saved crashes, packages and the tools in `/opt` stay. The switch of **Power saver**
-goes back to its default and is set again if you install it.
+Recordings, saved crashes, packages and the tools in `/opt` stay. **Power saver**
+returns to its recorded original value when it still has dkit's applied value;
+a later user change is preserved.
 
 If the installer says that an installation was cut off, for example by an empty battery, it
 shows the command that brings the former version back.
@@ -169,11 +203,22 @@ and this phone as a keyboard or headset, because BlueZ and PulseAudio hold those
 weakens a pairing or changes messages of the encryption. What was tried on hardware is in
 [`docs/qualification.md`](../docs/qualification.md#bluetooth).
 
-**The dongle and its port.** ButteRFly restarts as soon as its serial port is closed, and that can crash the X23: its USB
-driver then sometimes frees the same memory twice. That is why dkit keeps the DTR line of the port up when it closes it after a
+**The dongle and its port.** ButteRFly restarts as soon as its serial port is closed, and that can crash the X23. A recorded
+kernel allocator failure occurred in the USB driver; its exact cause remains unconfirmed. That is why dkit keeps the DTR line of the port up when it closes it after a
 normal end. If a program is killed with `kill -9`, or the dongle cannot be stopped, it still restarts, so that it does not go on
 announcing itself. Programs of WHAD that you start by hand restart it as well, unless you run
 `python3 /usr/local/lib/dkit/lib/bluetooth/port.py` once after plugging in the dongle.
+
+Each dkit operation owns its WHAD handles. If a worker has not finished cleanup,
+the next operation refuses to reuse those handles; cleanup errors are reported as
+failures. These process-level safeguards do not fix the known kernel USB crash.
+
+Startup errors identify the failed stage (device creation, central, peripheral or
+scanner initialization) and distinguish a missing device, unavailable serial
+port, timeout, unsupported operation and protocol failure. Messages omit raw
+exception text and private device details. A startup failure does not trigger an
+automatic retry or reset. These diagnostics do not establish the cause of the
+previous intermittent five-second startup failures.
 
 #### More about the Bluetooth tables
 
@@ -199,40 +244,82 @@ The files can hold personal data, so only your user can read them.
 
 | Icon | Name | What it does |
 |---|---|---|
-| NFC | `nfc` | Uses the NFC chip of the phone. It shows what kind of card is held to it, reads, saves and writes [NFC tags, reads bank cards and passports](#more-about-nfc), sends the APDUs you type and checks a MIFARE DESFire card for known keys |
+| NFC | `nfc` | Uses the NFC chip of the phone. Reads and writes [NFC tags, reads bank cards and passports](#more-about-nfc), sends APDUs and checks a MIFARE DESFire card for known keys. Also offers passive capability inspection and explicit Type 4 emulation. |
 | Chameleon | `chameleon` | Card slots of a [ChameleonMini RevG](../firmware/chameleon-mini/README.md) or ChameleonTiny on USB: saves and loads cards, checks a MIFARE Classic card for known keys, sends commands |
 | Proxmark3 | `proxmark` | Recognizes cards with a [Proxmark3](../firmware/proxmark3/README.md) on USB, finds the keys of a MIFARE Classic, saves the card, opens the console and writes the firmware |
 | Key lists | `keys` | Downloads the newest lists of known keys from the project Proxmark3, for NFC and Chameleon |
 | Smart card | `smart-card` | Reads a chip card in a USB reader (CCID): the kind of card, the applications of a bank card, the certificates of a card for signing in. If such a card has a PIN, you can type it to see what the card shows only then; the tries that are left are shown, and it is not saved. The PIN of a bank card is never asked for, because it would show nothing more. It also works over SSH: `dkit smart-card`. |
 | Card dumps | `mfdread` | Shows a saved card without a reader: UID, SAK, keys, the rights of each block, values and text. It lists what NFC, Chameleon and Proxmark3 saved in `~/dkit-data`; `dkit mfdread file.bin` shows any other file. |
 
-The auto mode of **Chameleon** waits for a card and, for every type of card it is given (MIFARE
-Classic, Ultralight and NTAG, DESFire with DES, 3K3DES or AES keys, a bank card, and any other),
-reveals as much as the card discloses: at least the UID, the version, the application identifiers
-and every setting and value readable without a key. When the phone is connected it additionally
-tries the known keys for that card type and opens and decrypts what a matching key protects. It
-saves everything revealed on the phone and, where the firmware has an emulator for the type, writes
-it into a slot and emulates it; standalone, without key lists, it stores only what is readable
-without a key. It reads and clones a MIFARE Classic into a slot (Mini, 1K or 4K, with the matching
-type for a 7 byte UID) and copies it to the phone; it clones into the slots in turn, overwriting the
-one used before. Of a bank card it reads and saves what the card shows without a PIN, without a
-question, and writes that read phase — the application identifiers, the SELECT and GPO answers and
-the readable records, without the transaction history and without any key — into a slot that
-emulates it where the firmware has the EMV configuration. This is not a working payment card: a
-terminal also asks for a fresh cryptogram (GENERATE AC) and a dynamic signature, which need the
-card's secret keys and are in no readout, so the slot answers only the read phase and anything past
-it is declined. A DESFire it also clones into a slot:
-it reveals everything readable without a key (the version, the applications, and the settings
-and data of every file whose access is free) and, when key lists are present, checks the keys
-of the card and of each application. With a key it opens a secure channel (DES, 3K3DES or AES)
-and also reads the content of the files that key protects, MAC or enciphered. It then writes
-what it revealed, the keys and the decrypted file content included, into the slot and emulates
-it. Standalone, without key lists, it clones only what is readable without a key. The image is in `~/dkit-data/auto/<uid>-<time>-desfire.bin` and the keys found
-in `~/dkit-data/auto/<uid>-<time>-keys.txt`. It stops if the card asks for a delay. A DESFire EV2 or EV3 can be set to lock a key for good after a number of wrong
-logins. For these, and for a version that is not known, Chameleon and **NFC** ask each time before
-they try a key. Only `y` is a yes; without it the version and the applications are still
-shown. Until you answer, the auto mode waits. The log has no numbers of cards and
-no keys.
+For public MIFARE Plus version inventory, or an explicitly configured block read:
+
+```sh
+dkit proxmark plus --inspect --port /dev/ttyACM0 --seconds 30
+dkit proxmark plus --port /dev/ttyACM0 --layout 1k --blocks 0-3,8 --credentials /private/keys.json
+```
+
+`--inspect` requires the patched client supplied here. It uses only the explicit
+read-only GetVersion path, without keys, personalization probes or automatic
+fallback to the ordinary `hf mfp info` command. The private capture retains the
+returned version bytes; displayed family, generation and capacity describe
+reported fields. GetVersion does not establish a security level or chip originality.
+Inspection does not accept block-read arguments. The time limit includes the client
+version check; cleanup has its own bounded interval.
+
+The credential file uses `{"format":"dkit-plus-keys","version":1,"sectors":{"0":{"type":"A","key":"<32 hex digits>"}}}`
+and must be owned by the current user without group or other access. Supply a credential
+for each requested sector. The capture distinguishes the declared layout, verified SL3
+sector subset and unread blocks; it does not infer a card-wide security level. The normal
+menu remains available. Physical card and phone qualification is pending.
+
+New Chameleon acquisitions use `~/dkit-data/auto/captures/<opaque-id>/capture.json`,
+with hash- and length-checked artifacts. Credentials are separate owner-only files in
+`auto/credentials`. Unread ranges carry an explicit reason, distinct from observed zero
+bytes. Existing capture and key-search outputs are preserved. Generated profiles carry
+an immutable revision, declared command subset and source provenance; missing mandatory
+data prevents generation unless the supported limited subset is explicit. Reports
+compare only matching operation scopes and show aggregate outcomes and per-application
+counts under generated aliases, excluding private identifiers and payloads. Unknown,
+dynamic or reconstructed values do not become equality claims.
+
+The auto mode of **Chameleon** is controlled by dkit on the phone. It keeps slot 1 as the
+reader, preserves available data and uses supported native emulators only when their input
+is complete enough. Existing key-list reading, recording and sniffing remain available;
+missing dictionaries do not stop unrelated open-data reads. The existing per-card consent
+and delay handling for protected reads remain in force.
+
+A confirmed free slot 2 or above is preferred. Replacement is limited to an unchanged
+capture with a verified per-device commit history; unknown or externally changed cards
+are preserved. The ring advances only after write/readback verification. An incomplete
+DESFire remains a typed capture, rather than a complete emulator filled with guessed values.
+Unsupported or oversized captures keep their phone copy and an explicit pending second sink.
+These are phone-controlled guarantees, not a qualification of autonomous firmware rotation.
+
+Native file import checks the selected format before writing: Classic layout/provenance,
+Type 2 size and UID check bytes, DESFire allocation structure, or the EMV read-phase envelope.
+Known capture/sidecar hashes are verified; unknown byte provenance is stated separately from
+format validation. Damaged and unsupported formats are refused. No old file is converted or
+deleted. A DESFire image with a pending transaction must first be resolved on its source device.
+
+New EMV read-phase images require successful source responses, an empty PDOL,
+AIP/AFL-only GPO and a complete matching record set. Dynamic or unknown fields
+prevent automatic image generation; the private capture is still saved. Optional
+transaction-history gaps do not invalidate an otherwise proven read-phase subset.
+Structural validation of an imported historical image does not qualify its
+profile-specific dynamic fields. It is not a working payment card and does not establish
+wallet enrollment or payment authorization. AID alone does not establish a wallet provider.
+New DESFire images similarly require complete state that the native emulator can
+represent. Value files keep lower/upper bounds separate from current value and
+credit. Unknown transaction state or extended features prevent generation rather
+than supplying defaults. Existing image files are not rewritten; an incorrect
+capacity counter in an old image can now cause import validation to reject it.
+The proposed inert archive and its storage/atomicity choices remain a decision gate; see the
+[second-sink proposal](../docs/chameleon-archive-proposal.md).
+
+Normal auto mode saves required private captures and summary results. Choose **auto with full
+private APDU diagnostics** explicitly to add raw command/response journals. This choice does
+not suppress required capture data. Saved-card slots and the original active selection are
+preserved/restored according to the reader and storage rules above.
 
 The menu item **download and accumulate the device log** reads the Chameleon's own log memory —
 what every emulation, reader and sniffer run records: emulated-card commands, authentication
@@ -252,6 +339,196 @@ marks them, so a zero that was never read does not look like a zero of the card.
 
 #### More about NFC
 
+`dkit nfc` opens a menu without activating the controller. It shows the backend and
+offers passive capabilities, reader operations, saved captures, profiles and explicit
+listener activation. Starting an operation is a separate choice. Ctrl+C stops it;
+profile activation also has a finite duration. `dkit nfc read` opens the existing
+interactive card/APDU workflow.
+
+`dkit nfc capabilities --json` passively queries advertised capabilities without powering
+the chip or starting the daemon. Missing access or dependencies produce an unknown result.
+`dkit reports capabilities` keeps these live advertisements separate from the software's
+format catalog; neither proves interoperability with an untested reader.
+
+The software entries also identify common Type 4, EMV, open DESFire and document
+inspection/reading for each backend. Their reasons state the required consent or
+data scope. The FIDO client entry requires the PC/SC transport and the supported
+`fido2` version. Source-backed availability is separate from observed hardware
+qualification; no card, PIN or radio exchange is performed by this inventory.
+
+Capability inspection also supports `--backend pcsc` and `--backend chameleon`.
+These snapshots inspect installed Python package metadata and at most 512 USB sysfs
+entries. They do not open a serial port, establish a PC/SC connection, select a card,
+or enable RF. USB class/product descriptors indicate presence only; serial numbers
+and device paths are excluded. Software implementation evidence stays separate from
+hardware qualification. Firmware versions, NFC-A/B behavior, UID/ATS control and
+device-specific limits remain unknown until independently verified. An absent USB
+match is also unknown: it does not exclude non-USB readers or prove lack of support.
+
+Bounded noninteractive Type 4 discovery and acquisition use the phone NFC chip,
+an explicitly selected PC/SC reader or a Chameleon reader:
+
+```sh
+dkit nfc inspect --backend nfcd --profile type4 --seconds 30 --json
+dkit nfc read --backend nfcd --profile type4 --seconds 30 --json
+dkit nfc read --backend nfcd --profile type4 --seconds 30 --full --json
+dkit nfc read --backend pcsc --reader "exact PC/SC reader name" --profile type4 --json
+dkit nfc inspect --backend chameleon --port /dev/ttyACM0 --profile type4 --json
+dkit nfc diagnose --full
+dkit nfc captures
+```
+
+The timeout is 1..120 seconds, default 30. `inspect` selects the declared NDEF application;
+`read` acquires its NDEF file and preserves partial results. The default records status and
+the requested private capture. `--full` additionally records complete private APDU
+commands/responses and timing; use it only when that sensitive diagnostic record is wanted.
+PC/SC requires its exact `--reader`; Chameleon requires its exact `--port`. The phone
+backend accepts neither selector. Chameleon uses reserved reader slot 1 and restores
+the previous active slot; these reads do not write saved card slots. Active unified NFC
+commands require the unlocked desktop and their own temporary idle inhibitor.
+Chameleon UART reads share the absolute operation deadline, allowing the firmware's
+320 ms `SEND` response window. After an interrupted reply, cleanup first consumes
+that reply within its own bounded window. If its end cannot be established, cleanup
+fails explicitly instead of treating a late answer as confirmation of a new command.
+Other application and backend workflows remain in the interactive reader or their dedicated
+`chameleon`, `smart-card` and `proxmark` tools; these commands do not imply a universal reader.
+
+The same reader selection also supports `--profile emv` and `--profile desfire`:
+
+```sh
+dkit nfc inspect --backend pcsc --reader "exact PC/SC reader name" --profile emv --directory pse --json
+dkit nfc read --backend nfcd --profile emv --allow-state-change --json
+dkit nfc inspect --backend chameleon --port /dev/ttyACM0 --profile desfire --json
+dkit nfc read --backend nfcd --profile desfire --json
+```
+
+EMV inspection reads only the selected directory (`ppse` by default, or `pse`).
+EMV reading also selects applications and sends GPO, which may change card counters;
+it therefore requires `--allow-state-change` before the reader is opened. The
+new common read command omits optional transaction-history and GET DATA queries;
+the existing dedicated card tools retain those operations.
+
+DESFire inspection reads the available version, application and file metadata.
+DESFire reading adds openly accessible file contents. These commands do not attempt
+authentication or key search. Unavailable settings, protected files and interrupted
+reads remain explicit in the private capture, including any data already received.
+
+Document inspection and reading use `--profile document` with the same three backends:
+
+```sh
+dkit nfc inspect --backend nfcd --profile document --json
+dkit nfc read --backend pcsc --reader "exact PC/SC reader name" --profile document --access-file access.json --groups 1,2 --allow-sensitive-read --trust-store ROOTS.pem --json
+```
+
+Inspection reads public ICAO application/access metadata without authentication.
+Reading requires a private access file and explicit consent to save sensitive data.
+Create the file in a private editor with mode `0600`; keep actual document values out
+of shell history. The accepted JSON shapes are shown with synthetic values:
+
+```json
+{"method":"mrz","number":"TEST12345","birth":"900101","expiry":"300101"}
+```
+
+```json
+{"method":"can","can":"123456"}
+```
+
+The file is bounded to 4 KiB and must be an owned regular file, without symbolic links,
+duplicate or additional fields. Dates use `YYMMDD`. The default requested groups
+are 1 and 2; `--groups` accepts a distinct subset of 1, 2, 11 and 12. SOD is also
+requested for Passive Authentication. Restricted groups are not read. Access data
+and its filename are not copied into captures or ordinary reports.
+
+The existing BAC/PACE implementations are reused without silent fallback from an
+unsupported advertised PACE variant. The current reader supports files up to
+32 KiB and preserves partial results when a file cannot be completed. Acquisition
+coverage and the SOD structure, hashes, signature and trust results are separate.
+A completed read does not establish issuer trust; without an explicit trusted
+issuer bundle that result stays unverifiable. `--full` additionally saves private
+wire APDUs, including authentication traffic, only when explicitly requested.
+
+All read profiles share `--seconds 1..120` (default 30, including preparation)
+and `--max-exchanges 1..4096` (default 64), with a 1 MiB aggregate response budget.
+`--full` adds a private diagnostic journal. Results are published after resource
+cleanup; a partial capture is not reported as a complete card.
+The interactive reader menu selects the operation, profile, backend and exact
+reader or port through the same command parser. EMV reading asks for explicit
+confirmation before opening the reader; declining performs no card operation.
+
+Profiles are managed independently of captures and run results:
+
+```sh
+dkit nfc profiles create --text "Example"
+dkit nfc profiles create --url https://example.org
+dkit nfc profiles create --capture CAPTURE.json
+dkit nfc profiles list
+dkit nfc profiles show ID@1
+dkit nfc profiles import PROFILE.json
+dkit nfc profiles export ID@1 EXPORTED.json
+dkit nfc emulate --backend nfcd --profile ID@1 --duration 120
+dkit nfc emulate --backend nfcd --profile ID@1 --duration 120 --allow-write
+```
+
+Replace `ID` with the opaque identifier returned by creation or listing; omitting `@1`
+selects the latest stored revision. New profiles and imported revisions are immutable;
+import/export never replaces an existing destination. Capture-based creation accepts only
+a complete compatible Type 4 NDEF observation. The current activation engine is Type 4.
+The saved source intent is reused for the run; it is not silently replaced by generated
+content. A writable saved profile requires `--allow-write` for each activation.
+
+For these reader/profile commands, exit codes are 0 for completion, 1 for operation or local
+I/O failure, 2 for invalid input, 3 for unavailable dependencies, 4 for a busy controller and
+130 for interruption. With `--json`, errors contain a stable reason code. Document verification
+has the separate result mapping described below, including 2 for an unverifiable result.
+
+With the required NFC stack installed, Type 4 profiles can be offered explicitly:
+
+```sh
+dkit nfc emulate --backend nfcd --url https://example.org --duration 120
+dkit nfc emulate --backend nfcd --text "Example" --vcard contact.vcf
+dkit nfc emulate --backend nfcd --ndef message.ndef --writable
+```
+
+URL, text and vCard options may be repeated in order; an NDEF file is an alternative input.
+The default duration is 120 seconds and the maximum is 1800. Profiles are read-only unless
+`--writable` is explicit. Writable sessions stage updates and persist a validated new immutable
+NDEF artifact before acknowledging commit; a lost RF session or failed save keeps the previous
+message. Original input files are never overwritten. Startup waits up to five seconds for the
+adapter's actual powered card mode; this does not prove that a reader has selected the application.
+Read-only text, URL, vCard and combined messages were read on the X23 with a Chameleon;
+a combined message also passed 30 independent Proxmark reads. See the
+[qualification limits](../docs/qualification.md#nfc-and-cards). A synthetic writable text fixture
+also preserved its committed message after an interrupted replacement. Installed-version and
+broader writable qualification remain pending. Type B listening, configurable
+UID/ATS and screen-off operation remain unqualified. Another application's registration of the
+same AID may conflict; dkit's controller lease covers only dkit-owned operations.
+
+Start phone NFC operations with the screen unlocked. The operation holds its own
+desktop idle inhibitor and releases it after restoring NFC mode and power. It does
+not change screen timeout, lock or power settings. Manual locking remains available;
+continued NFC operation after a manual lock is not qualified. Missing desktop services
+or an initially locked screen stop the operation before RF activation.
+
+For a live public Type 4/NDEF source on a Chameleon reader, install both `nfc` and
+`chameleon`, then explicitly select its USB port and consent to private logs:
+
+```sh
+dkit nfc relay --chameleon /dev/ttyACM0 --duration 120 --private-log
+```
+
+Only a port identified as USB `16d0:04b2` is accepted. The runtime reserves slot 1
+as the reader and restores the original active slot afterwards; saved cards in
+slots 2 and above are untouched. It forwards only the NDEF application selection
+and public NDEF reads, with at most 128 bytes per read or the source's lower limit.
+Other applications, authentication and writes are refused locally. Source loss
+ends the relay; it does not reconnect automatically. Duration is 1..1800 seconds.
+Each source APDU has a two-second budget and serial reads/writes have a 0.25-second
+timeout; deadline checks run between backend calls. Reader-to-phone and
+phone-to-Chameleon exchanges have separate private APDU journals, including
+statuses, timing and failures. The screen summary contains counts only. Actual
+phone, reader and RF interoperability remains unqualified until the combined
+hardware check.
+
 - **Tags (NTAG, MIFARE Ultralight).** All pages that can be read without a password are saved in
   `~/dkit-data` for **Card dumps**. Links, texts, contacts and Wi-Fi networks on the tag are
   shown, and `w` writes a link, a text or a Wi-Fi network. This replaces the NFC data that was
@@ -259,23 +536,77 @@ marks them, so a zero that was never read does not look like a zero of the card.
   written, because that cannot be undone. NFC data on a card with APDUs is only read.
 - **Bank cards.** What the card shows without a PIN: the number (shortened on the screen), the
   expiry date and, if the card keeps one, the list of payments.
+  Discovery uses SELECT; the separate GPO read phase can update counters or return dynamic
+  data even with zero amount. Its declared `dkit-zero-amount-v1` terminal parameters, date and
+  fresh terminal random value are retained in the private capture. Visa, Mastercard and Mir
+  application discovery is bounded; known AIDs do not establish coverage of every issued card.
 - **Passports and identity cards.** Type `p`. The chip opens with BAC or PACE, and only for who
   has the document: type its number, the date of birth and the last day it is valid, or the six
-  digits on the front of an identity card (CAN). The tool shows the data and compares it with
-  the checksums on the chip. It does not check the signature of the state, so this is no proof
-  that a document is genuine. Fingerprints stay closed.
+  digits on the front of an identity card (CAN). The tool preserves partial reads and reports
+  unread files. It compares available files with their SOD hashes. With an explicit trust
+  bundle it can also verify the SOD signature and certificate chain. Fingerprints stay closed.
+
+Saved document captures can be checked without NFC or GI:
+
+```sh
+dkit nfc verify-document CAPTURE_DIR --trust-store ROOTS.pem --json
+```
+
+OpenSSL 3 or later is required for signature and trust checks. Status 0 means matching
+hashes, a valid SOD signature and a valid chain to the explicit bundle; 1 means malformed
+data, a mismatch or a bad signature; 2 means unverifiable. No bundle means unverifiable
+trust. No system or network roots are selected automatically. The record identifies the
+bundle by hash and records verification time; revocation, Active Authentication and Chip
+Authentication are not checked, and this does not prove possession of the original chip.
+For a live read, `dkit nfc --trust-store ROOTS.pem` uses the same checks after `p`;
+authentication results are saved only with the existing explicit dump consent.
+
+NFC security keys can be inspected through an explicitly selected PC/SC reader:
+
+```sh
+dkit smart-card fido readers
+dkit smart-card fido info --reader "exact PC/SC name"
+dkit smart-card fido test --reader "exact PC/SC name" --rp-id dkit.test --origin https://dkit.test --allow-test-credential
+```
+
+The test uses `python3-fido2` 2.2.1, its public-suffix data and pyscard to request a new
+non-discoverable test credential and verify fresh authentication against an in-memory
+local relying party. User verification is required; any PIN is entered with hidden input
+and is never retried automatically. Existing credentials are not deleted or overwritten.
+The summary excludes credential IDs, PINs and assertions. This is not a website login or
+an attestation claim; physical NFC-key interoperability still needs qualification.
+The test creates a required private session before opening a reader. Its `--seconds`
+limit is 1..120 seconds, default 60, including hidden PIN input. The ordinary
+`dkit smart-card --reader "exact PC/SC name" --seconds 120` command has a whole-operation
+deadline of 1..3600 seconds, default 120, including card insertion and PIN prompts.
+
+PC/SC connections run native calls in one isolated worker per connection, request
+exclusive access and report a busy reader without resetting it. The selected
+reader remains reserved between dkit steps. OpenSC utilities use the same lease
+and a private provider in `tools/lib/cards`, with a
+temporary per-process configuration that preserves the user's other settings.
+It limits discovery to the selected reader, requests exclusive access even for
+preliminary probes and uses `SCARD_LEAVE_CARD` when closing a connection.
+Native and configuration tests passed with OpenSC 0.27.1; physical smart-card
+interoperability still needs qualification. A timed-out child without confirmed
+native cleanup is reported as failed cleanup. Its private ownership record under
+`~/.local/state/dkit/pcsc` prevents implicit reuse. Stopping the worker bounds the
+client's wait; it does not prove that a blocked kernel or driver operation was cancelled.
+OpenSC stdout and stderr are each limited to 1 MiB.
 
 Bank cards and passports are saved only if you say yes, readable only for your user. MIFARE
 Classic does not work with the chip of the phone, use the Chameleon or the Proxmark3. The login
 to passports was tested with the examples of the standard (ICAO 9303) and a simulated chip.
 
-**APDU journals.** NFC saves every APDU command and response automatically in the same folder
-as its dumps, `~/dkit-data`. Chameleon's auto mode saves its ISO-DEP APDUs beside its dumps
-in `~/dkit-data/auto`. The names start with `nfc-apdu-` or `chameleon-apdu-`, followed by the
+**APDU journals.** NFC interactive reading and Chameleon auto mode default to summary
+diagnostics. Use `dkit nfc diagnose --full`, the bounded `read`/`inspect` option `--full`, or
+Chameleon's explicit full-diagnostics menu item to record raw APDUs. The journals are saved
+in `~/dkit-data` for NFC and `~/dkit-data/auto` for Chameleon. Required private capture data
+is retained independently of this diagnostic choice. Names start with `nfc-apdu-` or `chameleon-apdu-`, followed by the
 date and a run identifier. Each run has a `.jsonl` journal with the full bytes and a
 `.result.json` summary in the same format for both readers. Existing files are never replaced.
 Only your user can read the new files. Full APDUs can contain card numbers, PINs, keys and
-document data, even when you decline saving a separate card or passport dump.
+document data. Do not select full diagnostics if that sensitive journal is unwanted.
 
 The journal records the request before sending it, then the response or error, UTC time,
 duration and status word (SW). Follow-up APDUs for `61xx` and `6Cxx` are separate exchanges;
@@ -284,6 +615,50 @@ no further APDU is sent in that run. A run is limited to 4096 APDUs; start anoth
 continue. Type 2 page operations and raw Chameleon terminal commands are not APDUs and are
 not included. A separate sniffer capture is not decoded into this journal; the device-log
 download above decodes it instead.
+
+Reader sessions use one owner per NFC controller. The owning invocation restores
+its initial power state and requested reader mode and settles only its own session
+records. `dkit nfc recover --backend nfcd` handles abandoned state only when the user, boot, data
+folder and daemon identity match; a live owner reports busy.
+
+Bounded manual APDUs use the same explicit backend and reader selection:
+
+```sh
+dkit nfc apdu --backend nfcd --allow-state-change --json
+dkit nfc apdu --backend pcsc --reader "exact PC/SC reader name" --allow-state-change --json
+dkit nfc apdu --backend chameleon --port /dev/ttyACM0 --allow-state-change --logical --full --json
+```
+
+Enter one short APDU in hex per line; a blank line ends input. Terminal input is
+hidden. Redirected regular input files must be owned by the current user without
+group or other access. All input is validated before opening the reader. The
+default deadline is 30 seconds including input and card exchanges; `--seconds`
+allows 1..120. At most 64 input commands and 65536 input bytes are accepted.
+`--max-exchanges` bounds native exchanges to 1..256, with a default of 64.
+Exact mode sends each command unchanged. `--logical` enables bounded `61xx` and
+`6Cxx` handling, whose follow-ups also consume the exchange budget. The final
+summary contains counts, response lengths and status words; `--full` adds the
+private raw journal described above. Arbitrary APDUs can change a card, so this
+command requires `--allow-state-change`.
+
+`dkit nfc recover --backend pcsc --reader "exact PC/SC reader name"` inspects the
+selected reader's ownership record without connecting to a card. Pending state
+requires `--allow-state-change`: recovery refuses a live owner, then probes the
+exact reader with exclusive access and `SCARD_LEAVE_CARD`, without APDUs, and
+clears only a verified abandoned record. `--inventory` replaces `--reader` when
+recovering a failed PC/SC inventory worker. Chameleon recovery uses an explicit port with
+`dkit nfc recover --backend chameleon --port PORT` and inspects the existing
+recovery ledger without selecting a card. A pending restoration requires
+`--allow-state-change` and passes the ledger's device and saved-state checks
+before writing. A live owner remains busy.
+
+Logical APDU exchanges have bounded continuation, response size and elapsed time.
+The shared handling of `61xx` and `6Cxx` preserves command data and channel semantics.
+Secure-messaging commands require their application wrapper or exact mode for
+continuations; the transport does not invent an authenticated follow-up.
+PC/SC native calls have bounded worker communication and bounded cleanup. A stuck
+driver leaves explicit unverified cleanup and requires recovery; serial callbacks
+still depend on the serial driver's timeout behavior. Extended APDU commands remain unsupported.
 
 The summary says whether execution completed, failed or was interrupted, whether the exchange
 record is complete, and gives each command's status, duration and error. It makes no claim
@@ -323,11 +698,22 @@ rights of the big sectors of a 4K card, the right SAK, and Ultralight added.
 
 ### Records of earlier runs
 
+Doctor reports fine, warning, failure and incomplete counts separately. Its status is 0 for
+a complete check without faults, 1 for a confirmed fault, and 2 for an incomplete required
+check without a confirmed fault. Warnings alone do not fail the check. It changes no settings.
+Calibration status is obtained from the installed `x23-backup` verifier: `verified`, `missing`,
+`wrong_device`, `corrupt`, `unsafe_permissions`, `unverified`, `unavailable` or `identity_unknown`.
+Older archives without a verified inventory remain unverified and are preserved.
+
 The tools for Wi-Fi recordings, Bluetooth and cards note each run in
 `~/dkit-data/sessions`: when, with what, how it ended, whether everything was put back, what was
 found as numbers and kinds, and the names and checksums of the files it saved. Names, addresses,
 keys and numbers of cards are not in there, but the names of the files can hold the UID of a card.
-You can delete the folder at any time.
+Required acquisition and mutation records must be writable before their operation starts.
+Losing a required record makes an otherwise successful run fail; cleanup still runs and an
+earlier operation error retains priority. Explicitly optional passive observations may continue
+with a warning when their record cannot be saved. Remove old records only when their runs have
+ended; deleting an active record can stop the associated operation.
 
 `dkit reports` shows a menu. The same as commands:
 
@@ -345,6 +731,18 @@ dkit reports capabilities             # what the NFC chip of the phone can do
 A value that is not known is shown as not known, never as zero. If a record is not complete, the
 comparison says that what is missing there may still exist. It never says that two records are
 from the same card or device.
+
+`verify` returns 0 only for a nonempty set of fully verified artifacts, 1 for a
+changed, missing or refused artifact, and 2 when evidence is insufficient without
+a confirmed failure. Confirmed failures take precedence. It reports verified,
+changed, missing, refused and unverifiable counts separately.
+
+Finalized artifacts are hashed in bounded memory, including files larger than
+16 MiB. A file that changes while it is hashed, an unfinished recording or an old
+record without a trusted digest remains unverified. Atomic publication without
+hard-link support requires Linux `renameat2` with no-replace semantics; when neither
+mechanism is available, saving fails without replacing a prior file or exposing a
+partial recording as complete.
 
 `show` and `compare` read recordings (pcap, pcapng), MIFARE Classic, Ultralight and NTAG dumps, saved
 passports, Bluetooth reports and tables, and the JSON files of the Proxmark3 for MIFARE Classic
@@ -397,6 +795,12 @@ has to be changed: [`lib/apps.sh`](lib/apps.sh) finds the tool. The header of
 have the same name with the ending `.py`, `.c` or `.so` and are beside it. The tool finds them
 with `$APP_DIR`, and another tool with `app_dir "$DIR" <name>`.
 
+Setup declares managed configuration paths in `MANAGED`, retained external package
+trees in `EXTERNAL`, user settings as `schema|key` in `SETTINGS`, and service state
+as `system:unit` or `user:unit` in `SERVICES`. The installer snapshots these before
+package/setup operations. The private inventory supplies rollback and removal;
+do not hide additional mutable configuration in a setup hook.
+
 Code for more than one tool goes to `lib/bluetooth`, `lib/cards` or `lib/reports`. Python programs
 put the folder above `apps` and `lib` into their search path and import from there, for example
 `from lib.cards import ndef`. Tests go to `tests/<category>`. Add the tool to the table of its
@@ -417,8 +821,8 @@ row there after a test on hardware.
 - `lib/bluetooth/` – what LE devices say, recorded connections, the tests with their plans, and what takes changes back
 - `lib/cards/` – ciphers, bank cards, passports, DESFire cards, the data of NFC tags, and saved cards
 - `lib/reports/` – what saved files and recordings hold, for all kinds of them
-- `lib/installer/` – only for the installer, not on the phone: packages, drivers, icons, and the
-  replacement of the installed files
+- `lib/installer/` – only for the installer, not on the phone: packages, drivers, icons, the
+  replacement of the installed files, and the NFC packages with the way back
 - `apps/cards/smart-card.c` – source of `smart-card.so`, with the command that builds it
 
 On the phone the same folders are in `/usr/local/lib/dkit`, with the tools you have chosen.

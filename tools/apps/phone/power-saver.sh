@@ -12,11 +12,16 @@ PACKAGES=""
 ROOT=never
 
 KEY="org.adishatz.Mps screen-off-power-saving"
+SETTINGS="org.adishatz.Mps|screen-off-power-saving"
+SERVICES="user:mobile-power-saver.service"
 
 setup() {
-	as_owner gsettings get $KEY > /dev/null 2>&1 || return 0
+	local before
+	before="$(as_owner gsettings get $KEY 2>/dev/null)" || return 0
+	setting_owned "$SETTINGS" || { say "The power-saver setting was changed by the user; it is preserved"; return 0; }
+	case "$before" in false) return 0;; true) ;; *) return 0;; esac
 	as_owner gsettings set $KEY false && as_owner systemctl --user try-restart mobile-power-saver.service ||
-		say "Turn off the screen off power saver in the settings: it breaks USB devices while the screen is off"
+		{ say "Turn off the screen off power saver in the settings: it breaks USB devices while the screen is off"; return 1; }
 }
 remove() { # back to the default
 	as_owner gsettings get $KEY > /dev/null 2>&1 || return 0

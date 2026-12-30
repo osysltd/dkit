@@ -60,6 +60,18 @@
           "afterSha256": "173f8acc297d7e1ccc0bde94bc42cde23488f8369c2cd372c11605607c5953f3"
         }
       ]
+    },
+    {
+      "path": "patches/wpa3-version.patch",
+      "bytes": 904,
+      "sha256": "09b9aec16f83cd9b17e3426fc11f41a348da3debba0ca1edfabfc382e44ae409",
+      "files": [
+        {
+          "path": "os/linux/gl_cfg80211.c",
+          "beforeSha256": "025ca28c4dea95878793da8fa3039717f3efe31416db8ec5841b42c272ea8b5f",
+          "afterSha256": "34d9eebd6fdfd916434ff6999066fc5411175564fb2d039cb9f4b0fc4a5010b9"
+        }
+      ]
     }
   ]
 }

@@ -62,9 +62,13 @@ r = Session('wifi', 'x', D); ok('running', session.details(D, r.id)[0]['state'] 
 edit(r.id, writer={**json.load(open(path(r.id)))['writer'], 'pid': 2 ** 22 + 1}); ok('abandoned', session.details(D, r.id)[0]['state'] == 'abandoned')
 r = Session('wifi', 'x', D); edit(r.id, writer={**r.manifest['writer'], 'started': 1}); ok('number used again', session.details(D, r.id)[0]['state'] == 'abandoned')
 r = Session('wifi', 'x', D); edit(r.id, writer={**r.manifest['writer'], 'boot': 'x'}); ok('another start of the phone', session.details(D, r.id)[0]['state'] == 'abandoned')
-with Session('nfc', 'later', D) as s: s.cleanup = 'pending'
-session.settle(D, 'other', 'failed'); ok('settle another tool', session.details(D, s.id)[0]['cleanup'] == 'pending')
-session.settle(D, 'later', 'restored'); session.settle(D, 'later', 'failed'); m = session.details(D, s.id)[0]; ok('settle', m['cleanup'] == 'restored' and m['execution'] == 'completed' and 'state' not in json.load(open(path(s.id))))
+owner = 'ab' * 16
+with Session('nfc', 'later', D) as s:
+    s.cleanup = 'pending'; s.manifest['ownership'] = {'resource': 'later', 'id': owner}
+ok('settle another tool is refused', raises(session.settle, D, 'other', 'failed', owner, [s.id]))
+ok('unrelated cleanup stays pending', session.details(D, s.id)[0]['cleanup'] == 'pending')
+session.settle(D, 'later', 'restored', owner, [s.id]); session.settle(D, 'later', 'failed', owner, [s.id])
+m = session.details(D, s.id)[0]; ok('settle', m['cleanup'] == 'restored' and m['execution'] == 'completed' and 'state' not in json.load(open(path(s.id))))
 
 # --- interrupted while writing: never complete
 for name in ('hardware.json', 'observations.json', 'manifest.json'):
@@ -104,7 +108,7 @@ os.remove(f); ok('moved away', session.file_state(D, a) == 'missing' and session
 os.symlink('/etc/hostname', D + '/out'); ok('paths outside', all(session.file_state(D, {**a, 'path': x}) == 'refused' for x in ('../x', '/etc/hostname', 'out', '', 'a/../../x', 'a\0b')))
 small = session.SMALL; session.SMALL = 3; f = store.save(D + '/large.bin', b'12345')
 with Session('nfc', 'x', D) as s: s.keep(f)
-session.SMALL = small; a = session.details(D, s.id)[0]['artifacts'][0]; ok('a large file has no checksum yet', a['sha256'] is None and a['digest'] == 'pending' and session.file_state(D, a, True) == 'present')
+session.SMALL = small; a = session.details(D, s.id)[0]['artifacts'][0]; ok('large files have a trusted streamed checksum', a['sha256'] is not None and a['digest'] == 'known' and session.file_state(D, a, True) == 'present')
 
 # --- lists read only the manifests, and starts at the same time do not meet
 opened = []; real = session.load

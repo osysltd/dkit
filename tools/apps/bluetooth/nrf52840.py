@@ -24,19 +24,33 @@ import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
-from lib.bluetooth import ble, cli, lifecycle, menus, port # pylint: disable=wrong-import-position
+from lib.bluetooth import ble, cli, lifecycle, menus # pylint: disable=wrong-import-position
 from lib.bluetooth.ble import clean # pylint: disable=wrong-import-position
-from lib.bluetooth.radio import Finder, HostTable, Table, Trackers, finish, listen # pylint: disable=wrong-import-position
+from lib.bluetooth.radio import Finder, HostTable, Table, Trackers, close, finish, listen # pylint: disable=wrong-import-position
 from lib.session import Session # pylint: disable=wrong-import-position
+from lib.bluetooth.whad_lifetime import Owner # pylint: disable=wrong-import-position
 
 STEPS = ('--scan', '--look', '--find', '--trackers', '--links') # what this program starts itself with, and the wrapper
 
 
+def close_after_error(state):
+    """Release the dongle without replacing the operation's primary exception."""
+    try:
+        close(state)
+    except BaseException as error:
+        print('Dongle cleanup incomplete: %s' % error, file=sys.stderr, flush=True)
+
+
 def watch(interface, table):
     """Shows the table until Ctrl+C. Returns the state and whether the dongle was lost."""
-    state = {}
-    worker = threading.Thread(target=listen, args=(interface, table, state), daemon=True)
-    worker.start()
+    state = {'owner': Owner()}
+    try:
+        worker = threading.Thread(target=listen, args=(interface, table, state), daemon=True)
+        worker.start()
+    except BaseException:
+        close_after_error(state)
+        raise
+    state['worker'] = worker
     try:
         while worker.is_alive():
             worker.join(1)
@@ -44,6 +58,9 @@ def watch(interface, table):
                 ble.draw(table)
     except KeyboardInterrupt:
         pass
+    except BaseException:
+        close_after_error(state)
+        raise
     return state, not worker.is_alive()
 
 
@@ -57,26 +74,34 @@ def links(interface, folder):
     """Shows the hosts and their clients, caught from CONNECT_IND, until Ctrl+C."""
     table = HostTable()
     state, lost = watch(interface, table)
-    if state.get('ready'):
-        if sys.stdout.isatty():
-            sys.stdout.write('\x1b[H\x1b[J\x1b[?25h')
-        report = ble.Report(folder, 'Bluetooth LE connections', 'ble-links')
-        for text, full in zip(table.lines(shutil.get_terminal_size().columns), table.lines(1000)):
-            report.add(text, full)
-        if table.hosts:
-            report.save()
+    try:
+        if state.get('ready'):
+            if sys.stdout.isatty():
+                sys.stdout.write('\x1b[H\x1b[J\x1b[?25h')
+            report = ble.Report(folder, 'Bluetooth LE connections', 'ble-links')
+            for text, full in zip(table.lines(shutil.get_terminal_size().columns), table.lines(1000)):
+                report.add(text, full)
+            if table.hosts:
+                report.save()
+    except BaseException:
+        close_after_error(state)
+        raise
     leave(state, lost)
 
 
 def trackers(interface, folder):
     """Shows only tags made to be found, until Ctrl+C."""
     table = Trackers(ble.seen_trackers(folder))
-    s = Session('bluetooth', 'nrf52840', folder)
-    state, lost = watch(interface, table)
-    if state.get('ready'):
-        ble.result(table, sys.stdout.isatty(), 'Trackers of this run:')
-        ble.note_scan(s, table, ble.keep(table, 'nrf52840-tags', folder, False))
-    s.end('failed' if lost else 'completed')
+    with Session('bluetooth', 'nrf52840', folder, required=True) as s:
+        state, lost = watch(interface, table)
+        try:
+            if state.get('ready'):
+                ble.result(table, sys.stdout.isatty(), 'Trackers of this run:')
+                ble.note_scan(s, table, ble.keep(table, 'nrf52840-tags', folder, False))
+            s.end('failed' if lost else 'completed')
+        except BaseException:
+            close_after_error(state)
+            raise
     leave(state, lost)
 
 
@@ -84,25 +109,33 @@ def find(interface, host, random, name):
     """Shows the signal of one device in big, until Ctrl+C."""
     table = Finder((host, random), name)
     state, lost = watch(interface, table)
-    if state.get('ready'):
-        ble.result(table, sys.stdout.isatty(), 'Search ended:')
+    try:
+        if state.get('ready'):
+            ble.result(table, sys.stdout.isatty(), 'Search ended:')
+    except BaseException:
+        close_after_error(state)
+        raise
     leave(state, lost)
 
 
 def scan(interface, result, folder):
     """Shows the table until Ctrl+C and writes the devices to the file number result."""
     table = Table()
-    s = Session('bluetooth', 'nrf52840', folder)
-    state, lost = watch(interface, table)
-    if state.get('ready'):
-        ble.result(table, sys.stdout.isatty())
-        ble.note_scan(s, table, ble.keep(table, 'nrf52840', folder))
-    s.end('failed' if lost else 'completed')
-    with table.lock:
-        devices = [{'address': key[0], 'random': key[1], 'name': ble.label(d), 'opens': d['open'], 'rssi': d['rssi'],
-                    'info': ble.pack(d['info'])} for key, d in sorted(table.devices.items(), key=ble.order)]
-    with os.fdopen(result, 'w') as f:
-        json.dump(devices, f)
+    with Session('bluetooth', 'nrf52840', folder, required=True) as s:
+        state, lost = watch(interface, table)
+        try:
+            if state.get('ready'):
+                ble.result(table, sys.stdout.isatty())
+                ble.note_scan(s, table, ble.keep(table, 'nrf52840', folder))
+            s.end('failed' if lost else 'completed')
+            with table.lock:
+                devices = [{'address': key[0], 'random': key[1], 'name': ble.label(d), 'opens': d['open'], 'rssi': d['rssi'],
+                            'info': ble.pack(d['info'])} for key, d in sorted(table.devices.items(), key=ble.order)]
+            with os.fdopen(result, 'w') as f:
+                json.dump(devices, f)
+        except BaseException:
+            close_after_error(state)
+            raise
     leave(state, lost)
 
 
@@ -142,11 +175,14 @@ def look(interface, device, seconds, folder):
             from whad.ble import Central
             from whad.ble.exceptions import PeripheralNotFound
             from whad.device import WhadDevice
-            port.hold()
-            state['device'] = WhadDevice.create(interface)
-            state['scanner'] = central = Central(state['device'])
+            owner = state['owner']
+            state['device'] = owner.create(lambda: WhadDevice.create(interface), 40)
+            def create():
+                state['scanner'] = Central(state['device'])
+            owner.call(create, 20)
+            central = state['scanner']
             state['text'] = 'it did not answer. It may be too far away, asleep, or connected to its phone'
-            central.start()
+            owner.call(central.start, 10)
             for left in (2, 1, 0): # a connection does not always work at once
                 try:
                     peer = central.connect(host, random=random, timeout=10)
@@ -154,8 +190,8 @@ def look(interface, device, seconds, folder):
                 except PeripheralNotFound:
                     if not left:
                         raise
-                    central.stop()
-                    central.start()
+                    owner.call(central.stop, 4)
+                    owner.call(central.start, 10)
             print('Connected, asking for the services ...', flush=True)
             state['text'] = 'the connection broke off'
             state['beat'] = time.monotonic()
@@ -172,23 +208,30 @@ def look(interface, device, seconds, folder):
         except Exception as e: # pylint: disable=broad-except
             state['error'] = type(e).__name__
 
-    s, reason = Session('bluetooth', 'nrf52840', folder), None
-    worker = threading.Thread(target=work, daemon=True)
-    worker.start()
-    try:
-        while worker.is_alive() and time.monotonic() - state['beat'] < 75:
-            worker.join(0.5)
-        if not state.get('done'):
-            reason = 'connection_lost' if state.get('found') else 'no_connection'
-            report.add('\n%s: %s (%s).' % ('Not complete' if state.get('found') else 'No result',
-                                           state['text'], state.get('error', 'no answer in time')))
-    except KeyboardInterrupt:
-        report.add('\nStopped.')
-        reason = 'stopped'
-    if state.get('found'):
-        report.save()
-    ble.note_report(s, report, state, reason)
-    s.end({'stopped': 'interrupted', None: 'completed'}.get(reason, 'failed'))
+    with Session('bluetooth', 'nrf52840', folder, required=True) as s:
+        state['owner'] = Owner()
+        reason = None
+        try:
+            worker = threading.Thread(target=work, daemon=True)
+            worker.start()
+            state['worker'] = worker
+            try:
+                while worker.is_alive() and time.monotonic() - state['beat'] < 75:
+                    worker.join(0.5)
+                if not state.get('done'):
+                    reason = 'connection_lost' if state.get('found') else 'no_connection'
+                    report.add('\n%s: %s (%s).' % ('Not complete' if state.get('found') else 'No result',
+                                                   state['text'], state.get('error', 'no answer in time')))
+            except KeyboardInterrupt:
+                report.add('\nStopped.')
+                reason = 'stopped'
+            if state.get('found'):
+                report.save()
+            ble.note_report(s, report, state, reason)
+            s.end({'stopped': 'interrupted', None: 'completed'}.get(reason, 'failed'))
+        except BaseException:
+            close_after_error(state)
+            raise
     finish(state, 0 if state.get('done') else 1)
 
 

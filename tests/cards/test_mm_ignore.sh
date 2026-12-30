@@ -20,13 +20,7 @@ cat > "$T/bin/udevadm" <<'END'
 #!/bin/sh
 echo "udevadm $*" >> "$LOG"
 END
-# a tar that unpacks nothing but leaves the client the installer then runs with --help
-cat > "$T/bin/tar" <<'END'
-#!/bin/sh
-dir=""; while [ $# -gt 0 ]; do [ "$1" = -C ] && dir="$2"; shift; done
-mkdir -p "$dir/bin" && printf '#!/bin/sh\nexit 0\n' > "$dir/bin/proxmark3" && chmod +x "$dir/bin/proxmark3"
-END
-chmod +x "$T/bin/udevadm" "$T/bin/tar"
+chmod +x "$T/bin/udevadm"
 
 # --- Chameleon: one device, firmware copy skipped (no folder), rule written and applied
 LOG="$T/cham.log"; RULE_OUT="$T/cham.rule"; : > "$LOG"
@@ -49,7 +43,11 @@ is "Chameleon reloads before it triggers" "$(order "$LOG" && echo yes)" yes
 
 # --- Proxmark3: three ids, firmware present (stubbed), rule written and applied for each id
 LOG="$T/pm3.log"; RULE_OUT="$T/pm3.rule"; FW="$T/fw"; PM3_OUT="$T/pm3"; : > "$LOG"
-mkdir -p "$FW"; : > "$FW/proxmark3-arm64.tar.xz"; : > "$FW/fullimage.elf"; : > "$FW/notes.md"; : > "$FW/keys.txt"
+mkdir -p "$FW" "$T/client/bin"
+printf '#!/bin/sh\nexit 0\n' > "$T/client/bin/proxmark3"
+chmod +x "$T/client/bin/proxmark3"
+tar -cJf "$FW/proxmark3-arm64.tar.xz" -C "$T/client" .
+: > "$FW/fullimage.elf"; : > "$FW/bootrom.elf"; : > "$FW/notes.md"; : > "$FW/keys.txt"
 (
 	export LOG
 	PATH="$T/bin:$PATH"

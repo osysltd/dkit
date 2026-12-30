@@ -3,4 +3,4 @@ set -e
 . "$(dirname "$0")/kernel.sh"
 export PATH="$HOST_PATH"
 verify_inputs drivers/toolchain
-python3 -B "$(dirname "$0")/packages.py" "$W/dl"
+python3 -B "$(dirname "$0")/../../build/packages.py" "$W/dl" "$(dirname "$0")/source-manifest.json"

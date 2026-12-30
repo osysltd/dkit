@@ -1,0 +1,12 @@
+--- /dev/null
++++ b/debian/changelog
+@@ -0,0 +1,9 @@
++nfcd (2+z2+1.2.6+x23.2) unstable; urgency=medium
++
++  * Enforce exclusive AID ownership for local host applications.
++  * Local build of https://github.com/FuriLabs/nfcd
++    commit 7079570c9fffc6f687095f3d179af23c950f1be9
++
++ -- X23 build <root@localhost>  Wed, 30 Dec 2026 09:42:24 +0000
++
++

@@ -26,5 +26,10 @@ run() {
 	: > "$f"; give
 	trap : INT
 	nmap "$@" -oN "$f"
+	local result=$?
+	if [ "$result" != 0 ]; then
+		echo "Nmap did not complete. Partial output: $f" >&2
+		return "$result"
+	fi
 	echo; echo "Saved: $f"
 }

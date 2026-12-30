@@ -15,8 +15,8 @@ source_copy() { # folder: the tools of SOME, with every path of the system below
 	mkdir -p "$1/apps" && cp -r tools/lib tools/devices tools/install.sh tools/dkit.sh "$1/" || exit 1
 	for t in $SOME; do mkdir -p "$1/apps/${t%/*}"; for f in tools/apps/"$t".*; do cp "$f" "$1/apps/${t%/*}/"; done; done
 	find "$1" -name __pycache__ -prune -exec rm -r {} +
-	find "$1" -name '*.sh' -exec sed -i -E "s#=/(etc|usr/local|run|var|opt)/#=$T/sys/\1/#; s#rm -f /usr/local/#rm -f $T/sys/usr/local/#" {} +
-	if grep -rnE '(=|rm -f )/(etc|usr/local|run|var|opt)/' "$1" --include=*.sh; then echo "FAILED a real path is left"; exit 1; fi
+	find "$1" -name '*.sh' -exec sed -i -E "s#=(\"?)/(etc|usr/local|usr/lib|run|var|opt)/#=\1$T/sys/\2/#g; s#rm -f /usr/local/#rm -f $T/sys/usr/local/#g" {} +
+	if grep -rnE '(=|rm -f )"?/(etc|usr/local|usr/lib|run|var|opt)/' "$1" --include=*.sh; then echo "FAILED a real path is left"; exit 1; fi
 }
 mkdir -p "$T/stub" "$T/sys/usr/local/lib" "$T/sys/etc/systemd/system" "$T/home/dkit-data"; echo secret > "$T/home/dkit-data/card.bin"
 cat > "$T/stub/any" <<'END'
@@ -33,6 +33,8 @@ case "$me $*" in
 "getent passwd "*) echo "tester:x:0:0::$T/home:/bin/sh";;
 "runuser "*) shift 3; exec "$@";;
 "gsettings get "*) echo "[]";;
+"systemctl is-active "*|"systemctl --user is-active "*) echo inactive; exit 3;;
+"systemctl is-enabled "*|"systemctl --user is-enabled "*) echo disabled; exit 1;;
 "systemctl show -p ExecStart "*) sed -n 's/^ExecStart=\([^ ]*\) \(.*\)/ExecStart={ path=\1 ; argv[]=\1 \2 ; }/p' "$D/dkit-crash.service";;
 "systemctl show -p Environment "*) grep '^Environment=' "$D/pcscd.service.d/dkit.conf";;
 esac

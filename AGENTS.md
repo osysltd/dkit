@@ -31,16 +31,98 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
 - Cite `file:line` for findings. Separate source inspection, offline results and
   observations on hardware. State what remains unknown and how to verify it.
 - Resolve conflicts from the task and evidence. Explain any change in advice.
+- Reopen a settled question only when inputs change or new evidence warrants it.
 
-## Execution and communication
+## Audits and reviews
 
-- Work through the agreed scope without routine confirmation prompts. Resolve
-  ordinary implementation choices and continue independent work if blocked.
-- Ask when a user decision, missing input or additional authority is necessary.
-  Explain the consequence of each viable choice. Silence grants no permission.
+For general audits, reviews and refactoring proposals cover all topics below.
+For narrower requests cover only relevant topics. Name what you inspected
+even without findings. Flag unchecked areas. Advice grants no authority.
+
+Order findings by user impact and cost of further work. Give each a stable ID
+and include the following.
+
+- **Evidence and impact.** Cite the requirement and inspected `file:line`
+  locations. Trace the affected path through callers and dependencies.
+  State the expected and actual behavior, cause and consequences.
+- **Correction.** Specify the smallest complete fix, where and how to apply
+  it, what to reuse or remove and which consumers and data it affects.
+  If the cause is uncertain, give the decisive diagnostic first.
+- **Check.** Give steps and observable success criteria. For defects name
+  the regression test and assertion that fails before the fix and passes
+  afterwards. For structural changes give the relevant static checks.
+  Distinguish proposed checks from observed results.
+
+### Audit coverage
+
+- **Compatibility.** Trace obsolete aliases, adapters, fallback paths,
+  formats, settings and tests to their purpose, consumers and stored data.
+  Propose removal. Justify any required exceptions.
+  Leave decisions about conversion, reset or recreation of data to the user.
+- **Clarity.** Check weak types, repeated conversions, redundant layers,
+  duplication, hidden control flow, unclear ownership and outdated guides.
+  Preserve validation and serialization at external boundaries. Compare the
+  files and approximate bytes a reader needs for one task before and after.
+- **Workflows.** Trace promised actions from entry to visible result,
+  including errors, correction, cancellation, retry and restart. Identify
+  unreachable actions, missing connections, ignored results and the exact
+  step where users cannot proceed or recover.
+- **End-to-end tests.** Map each main scenario to actual assertions. Mark
+  coverage as complete, partial or absent. List missing steps and propose
+  the smallest set of tests covering them, including failure and recovery.
+  Prefer extending maintained tests.
+- **Placement.** Check ownership, layout, copies and separation of production
+  and test files. For each move give the rule, destination and references
+  to update.
+- **Usage.** Trace callers, dynamic discovery, registrations, configuration,
+  scripts, docs, external consumers and stored data. Check beyond search
+  results and test references. Distinguish unused, partly used and overly
+  complex features. Propose removal or simplification. List dependencies
+  losing their last consumer and evidence needed to resolve doubts.
+
+For compatibility and clarity, compare a local fix preserving ownership and
+data with a fix across all affected consumers without a new subsystem. Use
+the same example. For each option name files, consumers, removals, data and
+external effects, risks, effort and checks. Recommend one. Explain if only
+one is feasible.
+
+## Goals and autonomous execution
+
+- For each work request, set a clear goal without asking for confirmation.
+  Define the expected result and how to verify it. Preserve the user's scope,
+  exclusions and permissions. Answer ordinary questions directly.
+- Use built-in goal tracking when available. Otherwise track the goal and
+  progress as part of the task. Reuse an existing goal for the same work and
+  leave unrelated goals intact. Treat follow-ups as guidance for the current
+  task unless the user changes the objective.
+- Track implementation, checks and deployment evidence per requirement.
+  For large tasks, keep one durable record of decisions, progress and next
+  steps. After context loss or handoff, read it, check what changed and
+  resume from the last verified result.
+- Start immediately and carry the work through all required phases in order.
+  Never ask whether to continue. After planning or reporting progress, take
+  the next authorized step without waiting for a reply. Resolve routine
+  choices from the request, guides and code.
+  Investigate failures, correct their causes within scope and verify the fixes.
+- Ask only for a necessary decision, input only the user can supply or missing
+  authority. Explain what depends on the answer and the consequences of each
+  choice. Reuse answers and approvals within their scope. Silence grants no
+  permission. Continue independent work while waiting and resume dependent
+  work as soon as the blocker clears.
+- Continue until the result is verified, the user asks to pause or stop, or
+  no authorized step can advance the task. For each blocker, report what
+  remains, why it is blocked, what would unblock it and the next action.
 - Use the user's language. Report material risks, blockers and concrete results.
-- If delegation is authorized, split independent work, assign one editor per
-  file and have the lead verify the integrated changes and checks.
+- When delegation is authorized, the lead assigns one editor per file,
+  tracks dependencies and worker availability, queues ready work and
+  independently verifies each change and its checks before acceptance.
+- **Subagent naming.** Use `<task> <model> <effort>` in each subagent's name
+  or description. Adapt separators to the tool's requirements. Use the
+  resolved model and effort. Never invent values or use placeholders such
+  as `default`, `defaults` or `inherited`. Names neither select nor verify
+  these settings.
+- Give each shared resource one owner for the duration of an operation,
+  including the SSH session, phone, peripherals and shared build directories.
 
 ## Scope and compatibility
 
@@ -60,6 +142,10 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
   and the setup it prepares for first boot.
 - [Drivers](drivers/) own kernel modules and their builds. The [toolchain](drivers/toolchain/)
   owns kernel and compiler inputs. [Firmware](firmware/) owns peripheral packages.
+- System services and their libraries belong in `system/<component>/`, with their
+  source manifest, patches, build scripts and packages. `system/nfc/` owns the
+  phone's NFC stack. Shared input verification and package download code belongs
+  in [build](build/README.md), not in a device toolchain.
 - The [tools installer](tools/install.sh) handles deployment and removal.
   The [launcher](tools/dkit.sh) dispatches commands and applies privilege rules.
 - Keep each application in [apps](tools/apps/) and shared logic in [lib](tools/lib/).
@@ -75,7 +161,10 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
   Keep the wrapper and its companion files together under one globally unique
   command name. Preserve relative paths on the phone. Use `tools/lib/apps.sh`
   for discovery and `APP_DIR` for files belonging to the current tool.
-- Group shared code under `tools/lib/` by responsibility. Use `bluetooth/`,
+- Group shared code under `tools/lib/` by responsibility. Native PC/SC provider
+  source, its built library and `<name>.source-manifest.json` build-input record
+  belong together in `tools/lib/cards/`.
+  Use `bluetooth/`,
   `cards/` and `reports/` for domain libraries and `installer/` for helpers
   excluded from deployment. Reserve the library root for shared runtime
   infrastructure. Keep model-specific code in `tools/devices/`.
@@ -193,13 +282,13 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
   files and required dependencies. Do not use `rsync`, install transfer tools
   on the phone or upload a full tools directory or archive to refresh a copy.
 - Keep this shell open between commands, checks and follow-up tasks, including
-  after reporting completion. All chats share it, so run one command at a time
+  after reporting completion. The shell is shared, so run one command at a time
   and never interrupt a command that you did not start. Do not open a connection
   per command or leave a privileged shell running. Close it on the user's request.
 - Before sending commands, confirm the session still belongs to the intended
   device and account and is ready for input. Serialize commands. If SSH or
   `sudo` prompts, tell the user which window to use and why. Let them type the
-  password directly into the terminal's hidden input. Never request it in chat,
+  password directly into the terminal's hidden input. Never ask them to send it,
   capture keystrokes, record the prompt, store secrets or weaken authentication.
 - Wait for completion, check the exit status and verify the result on the phone.
   Continue automatically without asking the user to confirm password entry.
@@ -221,6 +310,8 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
 - Keep the OS installer compatible with Android `/system/bin/sh`. Use Bash
   features only where Bash is guaranteed. Respect the target system's utilities.
 - Make the smallest complete change. Reuse existing code with matching behavior.
+  Add abstractions, general mechanisms or features only for a concrete need
+  with an identified consumer.
   Avoid duplicate state, unnecessary dependencies and unrelated refactoring.
 - Validate external inputs. Handle failure, interruption and cleanup. Restore
   temporary system changes without undoing settings that predated the operation.
@@ -244,12 +335,14 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
 
 - Trace consumers before removal. Clean up obsolete code, dependencies, tests
   and documentation together. Check remaining references and installed paths.
+- After each phase, check for lingering processes and unfinished operations.
+  Remove only unneeded task-owned temporary files and obsolete outputs.
 - Consider memory, battery, startup time and SD card writes. Measure nontrivial
   optimizations before and after under comparable conditions.
 
 ## Third-party sources and patches
 
-- Each driver and firmware package owns a `source-manifest.json`. Pin the
+- Each driver, firmware package and system component owns a `source-manifest.json`. Pin the
   official repository, full commit, tree, selected paths and submodule identities.
   Share kernel and compiler pins through the [toolchain manifest](drivers/toolchain/source-manifest.json).
   Bind downloads to an approved URL, byte length and SHA-256. Record any
@@ -359,10 +452,17 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
 
 ## Verification and completion
 
-- Review the final diff, affected consumers and failure paths. For documentation
-  alone, verify claims, paths, links and formatting statically.
+- Mark the goal achieved only when evidence confirms every acceptance criterion.
+  Keep the task open while any required work, check, phone synchronization
+  or installed-version verification remains outstanding.
+- Before acceptance, verify integration in the owning project files. Review
+  the final diff, consumers and failure paths. For documentation alone,
+  verify claims, paths, links and formatting statically.
+- Before builds or tests, check prerequisites, resources and time limits.
+  Do not edit inputs during final verification. After any change, reassess
+  prior results and rerun invalidated checks.
 - For code changes, use [the test runner](tests/run.sh) from the repository root
-  on Linux or WSL. Check its prerequisites. Start with the affected group, for
+  on Linux or WSL. Start with the affected group, for
   example `bash tests/run.sh --group cards` or `bash tests/run.sh installer`,
   then run `bash tests/run.sh` before delivery.
 - Investigate every failing test, including failures in other components.
@@ -395,3 +495,36 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
 - Keep instructions consistent with the code and tests. Include prerequisites,
   risks and recovery steps where applicable. Distinguish tested configurations
   from proposed support. Keep working notes and run logs out of user guides.
+
+### Task specifications
+
+Write a self-contained document with the objective, scope, exclusions,
+verified facts, decisions, constraints and acceptance criteria. Cite applicable
+contracts and inspected source. Preserve requirement IDs and link related
+finding IDs. For each open or partial requirement give the remaining work.
+
+- **Where.** Name the exact file and function, key, schema, entry or section.
+  Anchor new files to existing integration points. For open decisions name
+  the known boundary and question.
+- **Change.** State the required behavior, concrete edits, code to extend or
+  reuse unchanged, inputs, dependencies and affected consumers.
+- **Verification.** Name test files and cases to extend or where to add new
+  scenarios. Give commands or steps, relevant inputs, revision, configuration,
+  platform and observable pass criteria. Separate static, build and behavioral
+  checks. Explain where automation cannot apply and give a manual check.
+
+Establish causes from source and existing diagnostics before prescribing
+repairs. If uncertain, specify a focused check, inputs, expected observations
+and the decision for each outcome. Add instrumentation to the plan only for
+a named open question. Preserve acceptance criteria. Diagnostics alone do
+not make a repair ready to implement. Require a representative baseline
+before choosing optimizations and comparable before and after checks.
+
+Before handoff, verify the plan against actual code, consumers, tests, failure
+and cleanup paths. Resolve what inspection can settle. Ensure the executor
+needs no prior chat, report, temporary files or earlier specification.
+
+On updates reconcile every original criterion with current evidence and
+approved changes. Retain only outstanding work, checks, restrictions and
+decisions. Omit history, logs and reasons for unfinished work. Preserve the
+original unless asked to update it. Deliver only the requested documents.

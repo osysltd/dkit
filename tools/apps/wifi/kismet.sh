@@ -11,6 +11,7 @@ PACKAGES=""
 ROOT=yes
 
 KEY_SHA=3496a7b046c133a8be8682f851aacb3e68dace45fd6324f3506e2591c79c2568
+MANAGED="/usr/share/keyrings/dkit-kismet.asc /etc/apt/sources.list.d/dkit-kismet.sources /etc/apt/preferences.d/dkit-kismet /etc/kismet/kismet_site.d/dkit.conf"
 
 setup() {
 	local key=/usr/share/keyrings/dkit-kismet.asc

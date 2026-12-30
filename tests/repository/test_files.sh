@@ -40,7 +40,7 @@ layout() { # folder with tools and tests: prints what is in the wrong place
 				[ "${BASH_REMATCH[2]}" != mon ] || echo "$path has the name of a command"
 				[ -f "${path%.*}.sh" ] || echo "$path belongs to no tool"
 			elif [[ "$path" =~ ^tools/lib/(apps|common|device|wifi)\.sh$|^tools/lib/(__init__|session|store)\.py$ ]]; then :
-			elif [[ "$path" =~ ^$libs/[a-z_]+\.py$|^tools/lib/installer/[a-z_]+\.(sh|py)$|^tools/devices/[a-z0-9_]+\.sh$ ]]; then :
+			elif [[ "$path" =~ ^$libs/[a-z_][a-z0-9_]*\.py$|^tools/lib/cards/[a-z_][a-z0-9_]*\.(c|so|source-manifest\.json)$|^tools/lib/installer/[a-z_]+\.(sh|py)$|^tools/devices/[a-z0-9_]+\.sh$ ]]; then :
 			elif [[ "$path" =~ ^tools/(install\.sh|dkit\.sh|README\.md)$|^tests/run\.sh$ ]]; then :
 			elif [[ "$path" =~ ^$groups/[a-z0-9_]+\.(sh|py)$ ]]; then :
 			else echo "$path has no place in this layout"
@@ -48,6 +48,21 @@ layout() { # folder with tools and tests: prints what is in the wrong place
 		done
 		find tools/apps -name '*.sh' ! -path '*/__pycache__/*' | sed 's/.*\///' | LC_ALL=C sort | uniq -d | sed 's/$/ is there twice/'
 		grep -rlE 'lib/installer|lib\.installer' tools --include=*.sh --include=*.py | grep -vE '^tools/(install\.sh|lib/installer/)' | sed 's/$/ uses the installer, which is not on the phone/'
+		if [ -d system ]; then
+			local component='system/[a-z0-9][a-z0-9-]*'
+			find system -name __pycache__ -prune -o -printf '%y %p\n' | LC_ALL=C sort | while IFS=' ' read -r kind path; do
+				if [ "$kind" = d ]; then
+					[[ "$path" =~ ^(system|$component|$component/(build|packages|patches)|$component/patches/[a-z0-9][a-z0-9-]*)$ ]] || echo "$path is no system component folder"
+					[ -n "$(find "$path" -name __pycache__ -prune -o -type f -print -quit)" ] || echo "$path is empty"
+					if [[ "$path" =~ ^$component$ ]]; then
+						[ -f "$path/README.md" ] && [ -f "$path/source-manifest.json" ] || echo "$path needs README.md and source-manifest.json"
+					fi
+				elif [ "$kind" != f ]; then echo "$path is a link or no normal file"
+				elif [[ "$path" =~ ^$component/(README\.md|source-manifest\.json)$|^$component/build/[a-z0-9_-]+\.(sh|py|c|h|mk)$|^$component/packages/[^/]+\.deb$|^$component/patches/([a-z0-9][a-z0-9-]*/)?[^/]+\.patch$ ]]; then :
+				else echo "$path has no place in a system component"
+				fi
+			done
+		fi
 		true
 	)
 }
@@ -60,6 +75,9 @@ wrong() { # what the check says, commands that make the mistake in a small corre
 	[ "$(layout "$T/r")" = "$1" ] || bad "the check of the layout says '$(layout "$T/r")' instead of '$1' after: $2"
 }
 wrong "" ":"; wrong "" "touch tools/apps/wifi/{new,new-er}.sh tools/lib/cards/new.py tests/cards/test_new.sh; mkdir tools/apps/wifi/__pycache__ tools/apps/phone; touch tools/apps/phone/three.sh"
+wrong "" "touch tools/lib/cards/type4.py"
+wrong "" "touch tools/lib/cards/pcsc_provider.c tools/lib/cards/pcsc_provider.so tools/lib/cards/pcsc_provider.source-manifest.json"
+wrong "tools/lib/bluetooth/pcsc_provider.c has no place in this layout" "touch tools/lib/bluetooth/pcsc_provider.c"
 wrong "tools/apps/four.sh has no place in this layout" "touch tools/apps/four.sh"; wrong "tools/four.sh has no place in this layout" "touch tools/four.sh"
 wrong "tools/apps/games is no folder of this layout
 tools/apps/games/four.sh has no place in this layout" "mkdir tools/apps/games; touch tools/apps/games/four.sh"
@@ -73,6 +91,11 @@ wrong "tools/apps/wifi/one.sh uses the installer, which is not on the phone" "ec
 wrong "tests/test_z.sh has no place in this layout" "touch tests/test_z.sh"; wrong "tests/network is empty" "mkdir tests/network"
 wrong "tests/other is no folder of this layout
 tests/other/test_z.sh has no place in this layout" "mkdir tests/other; touch tests/other/test_z.sh"
+wrong "" "mkdir -p system/nfc/{build,packages,patches/nfcd}; touch system/nfc/{README.md,source-manifest.json} system/nfc/build/build.sh system/nfc/packages/nfcd_1_arm64.deb system/nfc/patches/nfcd/01-service.patch"
+wrong "system/service.sh has no place in a system component" "mkdir system; touch system/service.sh"
+wrong "system/nfc needs README.md and source-manifest.json" "mkdir -p system/nfc; touch system/nfc/source-manifest.json"
+wrong "system/nfc/spare is no system component folder
+system/nfc/spare is empty" "mkdir -p system/nfc/spare; touch system/nfc/{README.md,source-manifest.json}"
 
 . tools/lib/apps.sh
 APPS="$(app_list "$PWD/tools")" || bad "application layout or metadata"

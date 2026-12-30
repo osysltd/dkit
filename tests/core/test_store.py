@@ -41,8 +41,9 @@ ok('without hard links', store.save(T + '/fat/d.bin', b'1') == T + '/fat/d.bin' 
 real = os.fsync; calls = []
 def second(fd): calls.append(1); (_ for _ in ()).throw(OSError(errno.ENOSPC, 'full')) if len(calls) % 2 == 0 else None
 os.fsync = second
-try: store.save(T + '/fat/e.bin', b'1'); ok('full while copying', False)
-except OSError: ok('full while copying', sorted(os.listdir(T + '/fat')) == ['d-2.bin', 'd.bin'])
+try: store.save(T + '/fat/e.bin', b'1'); ok('failed directory synchronization', False)
+except OSError: ok('failed durability is not success and leaves only complete files',
+                   sorted(os.listdir(T + '/fat')) == ['d-2.bin', 'd.bin', 'e.bin'] and open(T + '/fat/e.bin', 'rb').read() == b'1')
 os.fsync = real; os.link = link
 usage = store.shutil.disk_usage
 store.shutil.disk_usage = lambda p: type('U', (), {'free': 1500 << 20})(); ok('little space', '1500 MB' in store.low_space(T + '/not/there'))
@@ -72,7 +73,7 @@ runs = [json.load(open('%s/sessions/%s/manifest.json' % (D, n))) for n in os.lis
 ok('the record of a shell tool', len(runs) == 1 and runs[0]['execution'] == 'completed' and runs[0]['tool'] == 'test' and [a['path'].endswith('.pcap') for a in runs[0]['artifacts']] == [True] and not r.stderr, (r, runs))
 r = shell('tracked rfid; kill -HUP $$; sleep 1'); r = shell('tracked rfid; stop "a reason"')
 states = sorted(json.load(open('%s/sessions/%s/manifest.json' % (D, n)))['execution'] for n in os.listdir(D + '/sessions')); ok('closed and failed', states == ['completed', 'failed', 'interrupted'], states)
-r = shell('tracked rfid; chmod() { :; }; rm -r "$OUT/sessions"; echo still works'); ok('a record that is lost does not stop a tool', 'still works' in r.stdout and r.returncode == 0, r)
+r = shell('tracked rfid optional; chmod() { :; }; rm -r "$OUT/sessions"; echo still works'); ok('an optional record that is lost does not stop inspection', 'still works' in r.stdout and r.returncode == 0, r)
 # nothing writes past these helpers, in no folder of the tools. The exceptions are files, not names
 import pathlib, re
 OWN_WAY = {'lib/store.py', 'lib/common.sh', 'lib/installer/folder.py', 'apps/phone/crash.py', 'apps/cards/keys.py'}

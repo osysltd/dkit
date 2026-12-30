@@ -1,9 +1,10 @@
 # The commands and menus of the three Bluetooth tools, the recordings of a run, and the dongle with an imitation of WHAD
 import contextlib, io, json, os, signal, stat, struct, subprocess, sys, time, types
+from unittest.mock import patch
 from fake_bluez import FakeBus, ME, OTHER, PEER, ROOT, SERVICE, Device, Place, Value, connect_to, end, long_uuid, ok, plan, raises
 from lib import session, store
 from lib.bluetooth import att, assessment, bluez_backend, capabilities, capture, cli, gatt, lifecycle, menus, operations, peripheral, port, privileged, radio, scenarios, whad_backend
-from lib.bluetooth.problems import BUSY, DONE, FAILED, INVALID, UNAVAILABLE, Invalid
+from lib.bluetooth.problems import BUSY, DONE, FAILED, INVALID, UNAVAILABLE, Invalid, StorageFailed
 P = Place(); bus = FakeBus(); bluez_backend.Bus = lambda session=False: bus; lifecycle.runtime_folder = lambda: P.runtime.path
 operations.Pace.next = lambda s: None
 class Input(io.StringIO):
@@ -35,7 +36,10 @@ code, o, e = run('bluetooth', *inventory, '--adapter', 'hci9'); ok(code == UNAVA
 other = lifecycle.Runtime(P.runtime.path); other.lock((ME.replace(':', '').lower(), 'control')); code, o, e = run('bluetooth', *inventory); ok(code == BUSY and 'Another dkit tool' in e); other.unlock()
 d.links = None; code, o, e = run('bluetooth', *inventory, '--json'); ok(code == FAILED and json.loads(o)['reason'] == 'no_connection'); d.links = 0
 P2 = os.path.join(P.top, 'full'); os.mkdir(P2, 0o500)
-if os.getuid(): ok(scenarios.execute(scenarios.Context('bluetooth', operations.checked(plan('inventory')), P2, P.say, bus=bus))[0] == FAILED)
+n, recorded = len(d.sent), runs()
+with patch.object(assessment.session, 'Session', side_effect=PermissionError('synthetic unavailable record directory')):
+    failure = raises(StorageFailed, scenarios.execute, scenarios.Context('bluetooth', operations.checked(plan('inventory')), P2, P.say, bus=bus))
+ok(failure.reason == 'evidence_not_saved' and len(d.sent) == n and runs() == recorded and not P.runtime.locks and not os.listdir(P2), 'startup storage failure did work or leaked ownership')
 real = store.replace
 def full(path, *a): raise OSError(28, 'No space left on device')
 store.replace = full; n = len(d.sent); code, o, e = run('bluetooth', *inventory); ok(code == FAILED and 'cannot be' in e and len(d.sent) == n and not P.runtime.locks, (code, e)); store.replace = real # without evidence it does not start
@@ -56,7 +60,11 @@ connect_to(d)
 code, o, e = run('bluetooth', 'capabilities', '--json'); rows = {(r['operation'], r['transport'], r['role']): r for r in json.loads(o)}
 ok(code == 0 and rows['gatt_client_unpaired', 'le', 'client']['ready'] == 'yes' and rows['capture_classic_radio', 'classic', 'observer']['supported'] == 'no' and rows['capture_local_hci', 'both', 'observer']['permission'] == 'root' and all(r['reason'] for r in rows.values() if r['ready'] != 'yes'))
 ok('docs/qualification.md' in run('bt-grab', 'capabilities')[1]); bus.adapter['Roles'] = ['central']; ok(next(r for r in capabilities.bluez(bus, bluez_backend.adapters(bus)[0]) if r['operation'] == 'gatt_server')['reason'] == 'no_peripheral_role'); bus.adapter['Roles'] = ['central', 'peripheral']
-radio.PYTHON = '/none'; ok(run('nrf52840', 'capabilities')[0] == 0 and 'whad missing' in run('nrf52840', 'capabilities')[1]); ok(run('nrf52840', *inventory)[0] == UNAVAILABLE and run('nrf52840', 'capture', 'radio', '--allow', 'payload')[0] == UNAVAILABLE)
+# Keep later scenarios inert even on a host with WHAD and a connected dongle.
+radio.PYTHON = '/none'
+with patch.object(capabilities, 'WHAD', '/none'):
+    ok(run('nrf52840', 'capabilities')[0] == 0 and 'whad missing' in run('nrf52840', 'capabilities')[1])
+ok(run('nrf52840', *inventory)[0] == UNAVAILABLE and run('nrf52840', 'capture', 'radio', '--allow', 'payload')[0] == UNAVAILABLE)
 ok(run('bluetooth', 'recover')[0] == 0); P.runtime.prepare(); open(P.runtime.path + '/journal-%s.json' % ('c' * 32), 'w').write('x'); code, o, e = run('bluetooth', 'recover'); ok(code == FAILED and 'cannot be used' in o, o); os.unlink(P.runtime.path + '/journal-%s.json' % ('c' * 32))
 
 # --- the local recording: a program instead of sudo
@@ -141,7 +149,7 @@ class Central:
     def connect(s, address, random=False, timeout=0): Central.to = address, random; return Far()
     can_be_central = can_be_peripheral = can_scan = lambda s: True
     can_sniff_new_connection = lambda s: False
-port_order = []; port.hold, port.release, port.keep = (lambda: port_order.append('hold')), (lambda: port_order.append('release')), (lambda: None) # the real one is in test_port.py
+port_order = []; port.hold, port.release, port.keep = (lambda owner: port_order.append('hold')), (lambda owner: port_order.append('release')), (lambda: None) # the real one is in test_port.py
 whad, ble_ = types.ModuleType('whad'), types.ModuleType('whad.ble'); dev = types.ModuleType('whad.device'); ble_.Central, whad.ble = Central, ble_
 dev.WhadDevice = types.SimpleNamespace(create=lambda name: port_order.append('create') or types.SimpleNamespace(close=lambda: port_order.append('close'))); sys.modules.update({'whad': whad, 'whad.ble': ble_, 'whad.device': dev})
 code, o, e = run('nrf52840', *inventory, '--json'); v = json.loads(o); ok(code == 0 and v['backend'] == 'whad' and v['versions'] == {'whad': '1.2.18', 'mtu': '50'} and v['operations'][0]['size'] == 3 and Central.to == (PEER, False), (code, e, o))
@@ -150,7 +158,7 @@ code, o, e = run('nrf52840', 'le', 'access', '--plan', file(plan('access', 'le',
 for error, found in ((InsufficientAuthenticationError(), ('refused', 'insufficient_authentication')), (GattTimeoutException(), ('timeout', 'no_answer')), (ConnectionLostException(), ('lost', 'connection_lost'))):
     Far.fail = error; code, o, e = run('nrf52840', 'le', 'transact', '--plan', file(plan('transact', 'le', 'whad', operations=[{'method': 'read', 'at': at(2)}])), '--json'); x = json.loads(o)['operations'][0]; ok((x['delivery'], x['error']) == found, (x, found))
 Far.fail = None; c = whad_backend.Client(PEER, False); a = c.attributes()[1]; raises(gatt.NotPossible, c.write_long, a, b'x' * 47); c.write_long(a, b'x' * 48); ok(Far.written[-1] == (5, b'x' * 48)); c.reconnect(); ok(c.generation == 1); c.close()
-ok(whad_backend.abilities() == {'central', 'peripheral', 'scan'}); raises(gatt.NoAnswer, whad_backend.bounded, lambda: time.sleep(1), 0.05)
+ok(whad_backend.abilities() == {'central', 'peripheral', 'scan'})
 ok({(r['ready'], r['reason']) for r in capabilities.whad() if r['supported'] == 'yes'} <= {('no', 'no_dongle')}); rows = {r['operation']: r for r in capabilities.whad({'central', 'scan'})}; ok(rows['gatt_server']['reason'] in ('not_in_firmware',) and rows['gatt_client_paired']['supported'] == 'no')
 # the dongle as a test device: the same engine answers, a stranger is disconnected
 class HookReturnValue(Exception): value = property(lambda s: s.args[0])
@@ -193,8 +201,15 @@ code, o, e = run('nrf52840', 'le', 'emulate', '--target', PEER, '--address-type'
 ok(code == 0 and visits == [b'TEST-MARKER', None, (0x12, None, 3), b'\1', (0x0a, None, 8), (0x0c, None, 8), None, (0x0a, None, 8)] and Peripheral.last.gone == [1] and len(Peripheral.last.shown) == 2 and Peripheral.last.did[:8] == ['stop', 'listen', 'stop', 'device'] * 2 and Peripheral.last.stopped and 'unknown_client_refused' in v['limitations'] and ('notified', 'accepted') in [(e['event'], e['result']) for e in v['events']] and OTHER not in o and v['cleanup']['status'] == 'restored', (code, visits, v['limitations'], e))
 visits.clear(); Peripheral.works = False; code, o, e = run('nrf52840', 'le', 'emulate', '--target', PEER, '--address-type', 'public', '--timeout', '3', '--allow', 'emulation', '--json'); ok(code == FAILED and json.loads(o)['reason'] == 'dongle_lost', (code, o)); Peripheral.works = True
 ok(port_order[:2] == ['hold', 'create'] and port_order[-3:] == ['stop', 'release', 'close'] and port_order.count('hold') == port_order.count('release') == port_order.count('close'), port_order) # otherwise the dongle restarts at each end
+class WhadDeviceTimeout(Exception): pass
+def init_timeout(*args, **kwargs): raise WhadDeviceTimeout('/dev/PRIVATE-DEVICE PRIVATE-SERIAL')
+ble_.Peripheral = init_timeout
+code, o, e = run('nrf52840', 'le', 'emulate', '--target', PEER, '--address-type', 'public', '--timeout', '1', '--allow', 'emulation', '--json')
+ok(code == UNAVAILABLE and json.loads(o)['reason'] == 'whad_peripheral_init_timeout' and 'PRIVATE' not in o + e, (code, o, e))
+ble_.Peripheral = Peripheral
+ok(port_order[-4:] == ['hold', 'create', 'release', 'close'] and port_order.count('hold') == port_order.count('release') == port_order.count('close'), port_order) # no connector exists to stop after constructor failure
 def busy(name): raise OSError('busy')
-dev.WhadDevice.create = busy; code, o, e = run('nrf52840', *inventory, '--json'); ok(code == UNAVAILABLE and json.loads(o)['reason'] == 'no_dongle', (code, o))
+dev.WhadDevice.create = busy; code, o, e = run('nrf52840', *inventory, '--json'); ok(code == UNAVAILABLE and json.loads(o)['reason'] == 'whad_device_create_serial_unavailable', (code, o))
 
 # --- the table: what was there before is noted before BlueZ switches Pairable on for the agent (DEF-BT-08)
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'apps', 'bluetooth'))
@@ -208,5 +223,12 @@ for name in ('bluetooth', 'bt-grab', 'nrf52840'):
     r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'apps', 'bluetooth', name + '.py'), 'nothing'], capture_output=True, text=True, timeout=60); ok(r.returncode == INVALID and 'use: dkit ' + name in r.stderr and 'Traceback' not in r.stderr, r)
     env = {**os.environ, 'APP': os.path.join(ROOT, 'tools', 'apps', 'bluetooth', name + '.sh'), 'APP_DIR': os.path.join(ROOT, 'tools', 'apps', 'bluetooth'), 'DIR': os.path.join(ROOT, 'tools'), 'OUT': P.data}
     r = subprocess.run(['bash', '-c', '. "$APP"; run --help'], capture_output=True, text=True, timeout=60, env=env); ok(r.returncode == 0 and 'use: dkit ' + name in r.stdout, r)
-r = subprocess.run(['bash', '-c', '. "$APP"; run le inventory'], capture_output=True, text=True, timeout=60, env=env); ok(r.returncode == UNAVAILABLE and 'WHAD is not installed' in r.stdout, r)
+missing_whad = '''. "$APP"
+function [ {
+    if [[ $# == 3 && $1 == -x && $2 == /opt/whad/bin/wsniff && $3 == ']' ]]; then return 1; fi
+    builtin [ "$@"
+}
+run le inventory
+'''
+r = subprocess.run(['bash', '-c', missing_whad], capture_output=True, text=True, timeout=60, env=env); ok(r.returncode == UNAVAILABLE and 'WHAD is not installed' in r.stdout, r)
 end()

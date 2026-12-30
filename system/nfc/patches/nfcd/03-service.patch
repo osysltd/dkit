@@ -1,0 +1,11 @@
+--- a/debian/nfcd.service
++++ b/debian/nfcd.service
+@@ -1,8 +1,6 @@
+ [Unit]
+ Description=NFC daemon
+ After=lxc@android.service
+-ConditionPathExists=!/home/furios/.nfc_disable
+-ConditionPathIsMountPoint=!/var/lib/andromeda/rootfs
+ 
+ [Service]
+ Type=dbus

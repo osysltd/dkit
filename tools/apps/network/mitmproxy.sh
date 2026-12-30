@@ -9,6 +9,7 @@ PACKAGES="python3-venv"
 ROOT=no
 
 VERSION=12.3.2 # pypi.org/project/mitmproxy
+EXTERNAL="/opt/mitmproxy"
 
 setup() {
 	python3 -m venv /opt/mitmproxy && pip_install /opt/mitmproxy "mitmproxy==$VERSION" &&
@@ -26,5 +27,11 @@ run() {
 	echo "there and install the certificate. Remove both when you are done."
 	read -r -p "Press Enter to start. In mitmproxy: q and y end it. "
 	record mitm; f="$F.flows"
-	/opt/mitmproxy/bin/mitmproxy --listen-host "$a" --listen-port 8080 -w "$f"; echo "Saved: $f"
+	/opt/mitmproxy/bin/mitmproxy --listen-host "$a" --listen-port 8080 -w "$f"
+	local result=$?
+	if [ "$result" != 0 ]; then
+		echo "mitmproxy did not complete. Partial output: $f" >&2
+		return "$result"
+	fi
+	echo "Saved: $f"
 }

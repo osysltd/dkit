@@ -45,17 +45,31 @@ class Run:
         try:
             self.begin()
         except BaseException:
+            cleanup = [lambda: self.runtime.unlock(*self.locks)]
             if self.journal:
-                self.journal.forget() # nothing was changed yet
+                cleanup.insert(0, self.journal.forget) # nothing was changed yet
+            failed = False
+            for action in cleanup:
+                try:
+                    action()
+                except Exception:
+                    failed = True
+                    self.say('Startup cleanup could not be completed.')
             if self.session and not self.session.ended:
-                self.session.end('failed')
-            self.runtime.unlock(*self.locks)
+                self.session.cleanup = 'failed' if failed else 'restored'
+                try:
+                    self.session.end('failed')
+                except Exception:
+                    self.say('The failed startup record could not be saved.')
             raise
         return self
 
     def begin(self):
         self.start = time.monotonic()
-        self.session = session.Session('bluetooth', self.tool, self.root)
+        try:
+            self.session = session.Session('bluetooth', self.tool, self.root, required=True)
+        except (OSError, ValueError) as error:
+            raise StorageFailed('The record of the run cannot be saved, so it does not start.') from error
         if not self.session.id:
             raise StorageFailed('The record of the run cannot be saved, so it does not start.')
         self.id = self.session.id
@@ -174,7 +188,10 @@ class Run:
             self.code = self.code or FAILED
         for o in observations(value):
             self.session.observations.append(o)
-        self.session.end(execution)
+        try:
+            self.session.end(execution)
+        except (OSError, ValueError):
+            self.unsaved, self.code = True, self.code or FAILED
         self.tell()
 
     def coverage(self, execution):

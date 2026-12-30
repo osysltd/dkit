@@ -10,6 +10,7 @@ PACKAGES=""
 ROOT=yes
 
 MODULES=/var/lib/dkit/modules.sha256
+MANAGED="$MODULES"
 
 setup() { # the checksums of the drivers in the repository, to recognize them later
 	local d f
@@ -22,7 +23,7 @@ setup() { # the checksums of the drivers in the repository, to recognize them la
 remove() { rm -f "$MODULES"; }
 
 run() {
-	local T="${DKIT_TEST_ROOT:-}" OKS=0 WARNS=0 FAILS=0 KREL M
+	local T="${DKIT_TEST_ROOT:-}" OKS=0 WARNS=0 FAILS=0 INCOMPLETE=0 KREL M
 	KREL="$(uname -r)"
 	M="$T/usr/lib/modules/$KREL"
 
@@ -31,6 +32,7 @@ run() {
 	fix() { echo "      -> $*"; }
 	warn() { WARNS=$((WARNS + 1)); echo "WARN  $*"; }
 	bad() { FAILS=$((FAILS + 1)); echo "FAIL  $*"; }
+	incomplete() { INCOMPLETE=$((INCOMPLETE + 1)); echo "UNKNOWN $*"; }
 	count() { grep -cE "$1" <<< "$2"; }
 	checksum() { sha256sum < "$1" | cut -d ' ' -f 1; }
 	in_session() { # a command in the session of the user, whose settings they are
@@ -48,10 +50,11 @@ run() {
 			fix "The kernel of the boot menu and the installed packages differ: install Droidian again with matching images"
 		fi
 		[ -n "$KERNEL_PACKAGES" ] || return 0
-		packages="$(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' "$KERNEL_PACKAGES" 2>/dev/null | awk '$1 ~ /^[ih]i/ {print $2}')"
-		held="$(apt-mark showhold 2>/dev/null)"
+		if ! packages="$(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' "$KERNEL_PACKAGES" 2>/dev/null)"; then incomplete "Kernel package inventory is unavailable"; return; fi
+		packages="$(awk '$1 ~ /^[ih]i/ {print $2}' <<< "$packages")"
+		if ! held="$(apt-mark showhold 2>/dev/null)"; then incomplete "Kernel package holds could not be read"; return; fi
 		for p in $packages; do grep -qx -- "$p" <<< "$held" || missing="$missing $p"; done
-		if [ -z "$packages" ]; then info "No kernel packages are installed"
+		if [ -z "$packages" ]; then incomplete "No installed kernel packages could be identified"
 		elif [ -z "$missing" ]; then good "The kernel packages are on hold"
 		else
 			bad "apt may update the kernel packages, then the drivers no longer match"
@@ -92,11 +95,14 @@ run() {
 		if [ "$saver" = true ]; then
 			warn "The screen off power saver is on: USB devices fail while the screen is off"
 			fix "dkit power-saver"
-		elif [ "${limit:-0}" -ge 0 ] && [ "${limit:-950000}" -lt 500000 ]; then
+		elif ! [[ "$limit" =~ ^-?[0-9]{1,9}$ ]]; then
+			incomplete "USB real-time scheduling limit could not be read"
+		elif [ "$limit" -ge 0 ] && [ "$limit" -lt 500000 ]; then
 			warn "Real-time tasks get only $limit us per second, USB devices time out"
 			fix "systemctl --user restart mobile-power-saver, or restart the phone"
-		else good "USB interrupts have enough time (${limit:-unknown} us)"
+		else good "USB interrupts have enough time ($limit us)"
 		fi
+		[ "$KLOG_VALID" = yes ] || return 0
 		errors="$(count 'usb .*error -110' "$KLOG")"
 		[ "$errors" = 0 ] || { warn "$errors USB timeouts (error -110) since the start"; fix "Take the device out, restart the phone, then plug it in"; }
 	}
@@ -179,17 +185,22 @@ run() {
 			bad "Recordings: $OWNER cannot write to $OUT"
 			fix "Look at: ls -ld $OUT"
 		fi
-		kind="$(stat -f -c %T "$OUT" 2>/dev/null)"
-		mode="$(stat -c %a "$OUT" 2>/dev/null)"
+		if ! kind="$(stat -f -c %T "$OUT" 2>/dev/null)" || ! mode="$(stat -c %a "$OUT" 2>/dev/null)" || ! [[ "$mode" =~ ^[0-7]{3,4}$ ]]; then
+			incomplete "Recordings: filesystem or permissions could not be read"
+			return 0
+		fi
 		case "$kind" in
 		msdos|vfat|exfat) warn "Recordings: the file system $kind cannot keep them private";;
 		*) if [ "$((0$mode & 077))" = 0 ]; then good "Recordings: only $OWNER can read them"
 		   else warn "Recordings: other users of the phone can look into $OUT"; fix "chmod go= $OUT"
 		   fi;;
 		esac
-		[ "$(df -Pm "$OUT" | awk 'END {print $1}')" != "$(df -Pm / | awk 'END {print $1}')" ] || return 0
-		free="$(df -Pm "$OUT" | awk 'END {print $4}')"
-		if [ "${free:-0}" -lt 500 ]; then bad "Recordings: only $free MB are free"; fix "Look into $OUT, nothing there is deleted by itself"
+		local inventory root_inventory
+		if ! inventory="$(df -Pm "$OUT" 2>/dev/null)" || ! root_inventory="$(df -Pm / 2>/dev/null)"; then incomplete "Recordings: available space could not be read"; return 0; fi
+		free="$(awk 'END {print $4}' <<< "$inventory")"
+		if ! [[ "$free" =~ ^[0-9]{1,12}$ ]]; then incomplete "Recordings: available space is invalid"; return 0; fi
+		[ "$(awk 'END {print $1}' <<< "$inventory")" != "$(awk 'END {print $1}' <<< "$root_inventory")" ] || return 0
+		if [ "$free" -lt 500 ]; then bad "Recordings: only $free MB are free"; fix "Look into $OUT, nothing there is deleted by itself"
 		elif [ "$free" -lt 2000 ]; then warn "Recordings: only $free MB are free"
 		else good "Recordings: $free MB are free"
 		fi
@@ -228,12 +239,18 @@ run() {
 	}
 	check_storage() {
 		local free errors d="$T/sys/block/$SYSTEM_DISK/device"
-		free="$(df -Pm / | awk 'END {print $4}')"
-		if [ "${free:-0}" -lt 500 ]; then bad "Only $free MB are free"; fix "sudo apt clean, and look into ~/dkit-data"
+		local inventory
+		if ! inventory="$(df -Pm / 2>/dev/null)"; then incomplete "Root filesystem space could not be read"
+		else
+		free="$(awk 'END {print $4}' <<< "$inventory")"
+		if ! [[ "$free" =~ ^[0-9]{1,12}$ ]]; then incomplete "Root filesystem space is invalid"
+		elif [ "$free" -lt 500 ]; then bad "Only $free MB are free"; fix "sudo apt clean, and look into ~/dkit-data"
 		elif [ "$free" -lt 2000 ]; then warn "Only $free MB are free"
 		else good "$free MB are free"
 		fi
+		fi
 		[ -n "$SYSTEM_DISK" ] || return 0
+		[ "$KLOG_VALID" = yes ] || return 0
 		errors="$(count "$SYSTEM_DISK.*(I/O error|error -)|(I/O|critical medium) error.*$SYSTEM_DISK|EXT4-fs error" "$KLOG")"
 		if [ "$errors" = 0 ]; then good "SD card $(cat "$d/name" "$d/date" 2>/dev/null | paste -sd ' '): no errors since the start"
 		else bad "$errors errors of the SD card since the start"; fix "Save your data and try another card"
@@ -241,27 +258,32 @@ run() {
 	}
 	check_system() {
 		local failed oops new program
-		failed="$(systemctl --failed --plain --no-legend 2>/dev/null | awk '{print $1}' |
-			grep -vxF -- "$(tr ' ' '\n' <<< "${ALWAYS_FAILED:--}")" | paste -sd ' ')"
+		if ! failed="$(systemctl --failed --plain --no-legend 2>/dev/null)"; then
+			incomplete "Failed-service inventory could not be read"
+		else
+		failed="$(awk '{print $1}' <<< "$failed" | grep -v '^$' | grep -vxF -- "$(tr ' ' '\n' <<< "${ALWAYS_FAILED:--}")" | paste -sd ' ')"
 		if [ -z "$failed" ]; then good "No service failed that normally runs"
-		else warn "Services that failed: $failed"; fix "journalctl -b -u NAME"
+		else bad "Services that failed: $failed"; fix "journalctl -b -u NAME"
 		fi
-		oops="$(count 'Unable to handle kernel|Internal error: |kernel BUG at|CFI failure' "$KLOG")"
-		[ "$oops" = 0 ] || { bad "The kernel reported $oops serious errors since the start"; fix "sudo dmesg | grep -A 40 'Unable to handle'"; }
+		fi
+		if [ "$KLOG_VALID" = yes ]; then
+			oops="$(count 'Unable to handle kernel|Internal error: |kernel BUG at|CFI failure' "$KLOG")"
+			[ "$oops" = 0 ] || { bad "The kernel reported $oops serious errors since the start"; fix "sudo dmesg | grep -A 40 'Unable to handle'"; }
+		fi
 		app_exists "$DIR" crash || return 0
 		program="$(app_dir "$DIR" crash)/crash.py"
 		if ! systemctl -q is-enabled dkit-crash.service 2>/dev/null ||
 			! grep -qxF "ExecStart=/usr/bin/python3 $program save" "$T/etc/systemd/system/dkit-crash.service" 2>/dev/null; then
 			warn "Kernel crashes are not saved"; fix "sudo bash tools/install.sh crash"
 		fi
-		new="$(python3 "$program" new)"
-		if [ "${new:-0}" = 0 ]; then good "No new kernel crashes"
+		if ! new="$(python3 "$program" new)" || ! [[ "$new" =~ ^[0-9]{1,9}$ ]]; then incomplete "New kernel-crash count could not be read"; return 0; fi
+		if [ "$new" = 0 ]; then good "No new kernel crashes"
 		else warn "$new kernel crashes you have not looked at"; fix "dkit crash"
 		fi
 	}
 
-	local KLOG
-	KLOG="$(dmesg 2>/dev/null)"
+	local KLOG KLOG_VALID=yes
+	if ! KLOG="$(dmesg 2>/dev/null)"; then KLOG_VALID=no; KLOG=""; incomplete "Kernel log could not be read"; fi
 	echo "$DEVICE, $(date '+%Y-%m-%d %H:%M'), up $(($(cut -d . -f 1 /proc/uptime) / 60)) minutes"
 	echo
 	check_kernel
@@ -276,5 +298,8 @@ run() {
 	device_doctor "$T"
 	check_system
 	echo
-	echo "$OKS fine, $WARNS warnings, $FAILS failures"
+	echo "$OKS fine, $WARNS warnings, $FAILS failures, $INCOMPLETE incomplete"
+	[ "$FAILS" = 0 ] || return 1
+	[ "$INCOMPLETE" = 0 ] || return 2
+	return 0
 }

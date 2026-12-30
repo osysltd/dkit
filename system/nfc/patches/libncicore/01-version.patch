@@ -1,0 +1,13 @@
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,10 @@
++libncicore (1.1.32+x23.1) unstable; urgency=medium
++
++  * Local build of https://github.com/FuriLabs/libncicore
++    commit 688236aee6c7c5f97a678f1f17c908b3b56c507a
++
++ -- X23 build <root@localhost>  Tue, 29 Dec 2026 12:00:00 +0000
++
+ libncicore (1.1.32) unstable; urgency=low
+ 
+   * Require only passive modes for card emulation

@@ -1,5 +1,6 @@
 """Offline supply-chain checks with synthetic files and no external source cache."""
 
+import argparse
 import contextlib
 import hashlib
 import io
@@ -14,7 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "build"), str(ROOT / "drivers/toolchain")]
+sys.path.insert(0, str(ROOT / "build"))
 sys.dont_write_bytecode = True
 import diffs
 import packages
@@ -53,6 +54,40 @@ class Integrity(unittest.TestCase):
 
     def test_checkout(self):
         subprocess.run([sys.executable, "-B", ROOT / "build/verify.py"], check=True)
+
+    def test_native_pcsc_build_inputs(self):
+        manifest = verify.read(ROOT / "tools/lib/cards/pcsc_provider.source-manifest.json")
+        verify.check_downloads(manifest, None)
+        self.assertEqual(manifest['source'], 'tools/lib/cards/pcsc_provider.c')
+        self.assertEqual(manifest['output'], 'tools/lib/cards/pcsc_provider.so')
+        self.assertEqual(manifest['target'], 'aarch64-linux-gnu')
+        toolchain = verify.read(ROOT / manifest['toolchainManifest'])
+        verify.check_downloads(toolchain, None)
+        names = {item['name'] for item in toolchain['packages']}
+        self.assertTrue({'gcc-14-aarch64-linux-gnu', 'libc6', 'libc6-dev'} <= names)
+
+    def test_system_component_discovery_and_dispatch(self):
+        # A phone daemon is a system component, not peripheral firmware.
+        (self.root / "drivers/toolchain").mkdir(parents=True)
+        (self.root / "firmware").mkdir()
+        component = self.root / "system/nfc"
+        component.mkdir(parents=True)
+        manifest = {"sources": {"daemon": {
+            "repository": "https://example.invalid/daemon",
+            "commit": "a" * 40, "tree": "b" * 40,
+            "patches": [step("patches/daemon/a.patch", FIRST, OLD, MID)],
+        }}, "packages": []}
+        (component / "patches/daemon").mkdir(parents=True)
+        (component / "patches/daemon/a.patch").write_bytes(FIRST)
+        (component / verify.MANIFEST).write_text(json.dumps(manifest))
+        self.assertIn("system/nfc", verify.components(self.root))
+        args = argparse.Namespace(git=None, before=None, after=None, packages=None, export=None)
+        verify.verify(self.root, "system/nfc", args)
+        with patch.object(verify, "check_sources") as check:
+            args.export = self.root / "export"
+            with self.assertRaisesRegex(ValueError, "source"):
+                verify.verify(self.root, "system/nfc", args)
+            check.assert_not_called()
 
     def test_discovery_and_external_firmware(self):
         # A fresh checkout with one driver, no central file list and no build outputs.
@@ -101,6 +136,27 @@ class Integrity(unittest.TestCase):
         (driver / "source-manifest.json").unlink()
         check(error="source-manifest.json")
 
+    def test_single_source_downloads_are_verified(self):
+        component = self.root / "firmware/example"
+        component.mkdir(parents=True)
+        item = dict(**record("input.deb", OLD), version="1",
+                    url="https://deb.debian.org/debian/pool/main/e/example/input.deb")
+        manifest = dict(source=dict(repository="https://example.invalid/repo",
+                                    commit="a" * 40, tree="b" * 40), patches=[], packages=[item])
+        (component / verify.MANIFEST).write_text(json.dumps(manifest))
+        args = argparse.Namespace(git=None, before=None, after=None, packages=self.root, export=None)
+        with self.assertRaisesRegex(ValueError, "missing regular file"):
+            verify.verify(self.root, "firmware/example", args)
+        (self.root / "input.deb").write_bytes(OLD)
+        verify.verify(self.root, "firmware/example", args)
+        (self.root / "input.deb").write_bytes(MID)
+        with self.assertRaisesRegex(ValueError, "differs"):
+            verify.verify(self.root, "firmware/example", args)
+        item["url"] = "https://deb.debian.org.example/debian/pool/input.deb"
+        (component / verify.MANIFEST).write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "invalid package URL"):
+            verify.verify(self.root, "firmware/example", args)
+
     def test_exact_intermediate_hashes_and_creation(self):
         patches = verify.series(self.root, self.manifest)
         with patch.object(diffs, "original", return_value=OLD) as read:
@@ -141,6 +197,64 @@ class Integrity(unittest.TestCase):
         (self.root / entries[0]["path"]).write_bytes(FIRST.replace(b"one", b"two"))
         with self.assertRaisesRegex(ValueError, "patch bytes"):
             verify.series(self.root, self.manifest)
+
+    def test_component_of_several_projects(self):
+        # Each project has its own patches; none may be missing, foreign or left over.
+        shutil.rmtree(self.root / "patches")
+        source = dict(repository="https://example.invalid/x", commit="a" * 40, tree="b" * 40)
+        manifest = {"sources": {}, "packages": [dict(
+            **record("input.deb", OLD), version="1", url="https://production.repo.droidian.org/pool/input.deb")]}
+        for name in ("one", "two"): # both change a file of the same name
+            (self.root / "patches" / name).mkdir(parents=True)
+            (self.root / "patches" / name / "a.patch").write_bytes(FIRST)
+            manifest["sources"][name] = dict(source, patches=[step(f"patches/{name}/a.patch", FIRST, OLD, MID)])
+            (self.root / "src" / name).mkdir(parents=True)
+            (self.root / "src" / name / "file.c").write_bytes(OLD)
+        args = argparse.Namespace(git=None, before=self.root / "src", after=None, packages=None)
+
+        def check(error=None):
+            if error:
+                with self.assertRaisesRegex(ValueError, error):
+                    verify.check_sources(self.root, manifest, args)
+            else:
+                verify.check_sources(self.root, manifest, args)
+
+        check()
+        (self.root / "src/two/file.c").write_bytes(MID)
+        check("source SHA-256")
+        args.before, args.after = None, self.root / "src"
+        check("source SHA-256")
+        (self.root / "src/one/file.c").write_bytes(MID)
+        check()
+        args.after, args.packages = None, self.root
+        check("missing regular file")
+        (self.root / "input.deb").write_bytes(MID)
+        check("size differs")
+        (self.root / "input.deb").write_bytes(OLD)
+        check()
+        manifest["packages"][0]["url"] = "http://production.repo.droidian.org/pool/input.deb"
+        check("invalid package URL")
+        manifest["packages"].clear()
+        extra = self.root / "patches/one/b.patch"
+        extra.write_bytes(SECOND)
+        check("patch set")
+        extra.unlink()
+        for place in ("patches/three", "."): # of no project
+            extra = self.root / place / "c.patch"
+            extra.parent.mkdir(exist_ok=True)
+            extra.write_bytes(SECOND)
+            check("patch set")
+            extra.unlink()
+        manifest["sources"]["two"]["patches"] = manifest["sources"]["one"]["patches"]
+        check("unexpected or duplicate patch")
+        manifest["sources"]["two"] = dict(source, commit="short", patches=[])
+        check("digest")
+        with patch.object(verify, "check_git") as call:
+            manifest["sources"] = {"one": manifest["sources"]["one"]}
+            shutil.rmtree(self.root / "patches/two")
+            args.git = Path("/repos")
+            check()
+            self.assertEqual(call.call_args.args[0], Path("/repos/one"))
 
     def test_images_and_links(self):
         path = self.root / "file.c"
@@ -206,6 +320,40 @@ class Integrity(unittest.TestCase):
                         packages.acquire(self.root, entry)
                         self.assertEqual(dest.read_bytes(), OLD)
                 self.assertEqual(set(self.root.iterdir()), before)
+
+    def test_downloads_of_another_component(self):
+        manifest = self.root / "other.json"
+        manifest.write_text(json.dumps({"packages": [dict(**record("input.deb", OLD), url="https://example.invalid/x")]}))
+        cache = self.root / "cache"
+        cache.mkdir()
+        (cache / "input.deb").write_bytes(OLD)
+        subprocess.run([sys.executable, "-B", ROOT / "build/packages.py", cache, manifest], check=True)
+        self.assertEqual([p.name for p in cache.iterdir()], ["input.deb"])
+
+    def test_toolchain_uses_shared_downloader_and_explicit_manifest(self):
+        build = self.root / "build"
+        build.mkdir()
+        for name in ("packages.py", "verify.py", "diffs.py"):
+            shutil.copyfile(ROOT / "build" / name, build / name)
+        toolchain = self.root / "drivers/toolchain"
+        toolchain.mkdir(parents=True)
+        shutil.copyfile(ROOT / "drivers/toolchain/02-get.sh", toolchain / "02-get.sh")
+        (toolchain / "kernel.sh").write_text(
+            'W="$TEST_BUILD"\nHOST_PATH=$PATH\nverify_inputs() { [ "$1" = drivers/toolchain ]; }\n')
+        (toolchain / "source-manifest.json").write_text(json.dumps({"packages": [dict(
+            **record("input.deb", OLD), url="https://example.invalid/unreachable")]}))
+        cache = self.root / "kernel cache/dl"
+        cache.mkdir(parents=True)
+        (cache / "input.deb").write_bytes(OLD)
+        subprocess.run(["bash", toolchain / "02-get.sh"], check=True,
+                       env=dict(os.environ, TEST_BUILD=str(cache.parent)), cwd=self.root)
+        self.assertEqual((cache / "input.deb").read_bytes(), OLD)
+        unselected = self.root / "unselected-cache"
+        result = subprocess.run([sys.executable, "-B", build / "packages.py", unselected],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CACHE MANIFEST", result.stderr)
+        self.assertFalse(unselected.exists())
 
     def test_offline_missing_inputs_do_not_download(self):
         # Stop on the first missing input in an isolated copy, before any build step.

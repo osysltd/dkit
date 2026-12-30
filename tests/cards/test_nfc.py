@@ -11,7 +11,7 @@ sys.modules.update({'gi': gi, 'gi.repository': repo})
 T = tempfile.TemporaryDirectory()
 os.environ['OUT'] = T.name
 import mfdread, nfc
-from lib.cards import carddump, cipher, desfire, emv, ndef, passport as p
+from lib.cards import carddump, cipher, desfire, emv, ndef, passport as p, type4_reader
 H, R = bytes.fromhex, random.Random(9)
 k = bad = 0
 def ok(what, good):
@@ -176,7 +176,9 @@ def losing(safe, left): # the connection breaks off after this many commands
     return send
 for left in range(0, 60, 3):
     d = p.read_all(losing(p.open_card(Passport(), info)[0], left), None, (Lost,)); c = p.compare(d); said(d)
-    ok('broken off after %d' % left, not c.mismatch and sorted(sum(c, [])) == d.requested and all(DG[n] == d.files[n] for n in d.files if n))
+    ok('broken off after %d' % left, not c.mismatch and sorted(sum(c, [])) == d.requested and all(
+        DG[n].startswith(d.files[n]) and n in c.unread if n in d.errors else DG[n] == d.files[n]
+        for n in d.files if n))
 ok('other errors are not hidden', refused(p.read_all, losing(p.open_card(Passport(), info)[0], 5), kind=Lost))
 ok('three lines', dict(p.mrz(p.do(0x61, p.do(0x5F1F, b'I<UTOD231458907<<<<<<<<<<<<<<<7408122F1204159UTO<<<<<<<<<<<6ERIKSSON<<ANNA<MARIA<<<<<<<<<<'))))
    == {'Name': 'ANNA MARIA', 'Surname': 'ERIKSSON', 'Document': 'I D23145890', 'Issued by': 'UTO', 'Nationality': 'UTO', 'Born': '12.08.74', 'Sex': 'F', 'Valid until': '15.04.12'})
@@ -192,17 +194,27 @@ out = with_input(ANSWERS + ['n'], nfc.read_passport, Passport())
 ok('shown', all(x in out for x in ('Opened with BAC', 'ANNA MARIA', 'Kraków', 'fits the checksums')) and not saved())
 out = with_input(ANSWERS + ['y'], nfc.read_passport, Passport(damage=0x10B))
 ok('changed data is shown', 'Data group 11 does not fit its checksum' in out and 'was changed' not in out)
-names = saved(); ok('saved', [os.path.basename(n) for n in names] == ['DG1.bin', 'DG11.bin', 'DG2.bin', 'SOD.bin', 'photo.jpg'])
-folder = os.path.join(T.name, os.path.dirname(names[0]))
-ok('photo', open(folder + '/photo.jpg', 'rb').read() == PHOTO)
-if os.name == 'posix': ok('only for the owner', stat.S_IMODE(os.stat(folder).st_mode) == 0o700 and stat.S_IMODE(os.stat(folder + '/photo.jpg').st_mode) == 0o600)
+names = saved(); manifest = next(os.path.join(T.name, n) for n in names if os.path.basename(n) == 'capture.json')
+captured = nfc.capture.load(manifest)
+artifacts = {a['role']: os.path.join(os.path.dirname(manifest), a['path']) for a in captured['artifacts']}
+ok('saved', set(artifacts) == {'document_dg1', 'document_dg11', 'document_dg2', 'document_sod', 'document_authentication', 'document_photo'})
+folder = os.path.dirname(manifest)
+authentication = json.load(open(artifacts['document_authentication']))
+ok('document authentication summary is private and honest', authentication['signature']['status'] == 'unverifiable'
+   and authentication['trust']['status'] == 'unverifiable' and authentication['access']['method'] == 'BAC'
+   and 'L898902C' not in json.dumps(authentication) and MRZ not in json.dumps(authentication))
+ok('photo', open(artifacts['document_photo'], 'rb').read() == PHOTO)
+if os.name == 'posix': ok('only for the owner', stat.S_IMODE(os.stat(folder).st_mode) == 0o700 and stat.S_IMODE(os.stat(artifacts['document_photo']).st_mode) == 0o600)
 ok('dates', nfc.day('6.8.1969') == nfc.day('690806') == nfc.day('06.08.69') == '690806' and all(refused(nfc.day, x) for x in ('', '691306', '32.01.2000', 'x')))
 APP = {'aid': 'A0000000041010', 'label': 'Mastercard\x1b[2J', 'number': '5555555555554444', 'expiry': '3112', 'records': {}, 'payments': [{'date': '261201', 'shop': 'A\x1bB'}]}
 emv.read_card = lambda send: [APP]
 before = saved(); out = with_input(['n'], nfc.bank_card, None)
 ok('bank card', '555555******4444' in out and '5555555555554444' not in out and '\x1b' not in out and 'until 12/31' in out and saved() == before)
 with_input(['y'], nfc.bank_card, None); new = [n for n in saved() if n not in before]
-ok('bank card saved', len(new) == 1 and json.load(open(os.path.join(T.name, new[0]))) == [APP])
+manifest = next(os.path.join(T.name, n) for n in new if os.path.basename(n) == 'capture.json')
+captured = nfc.capture.load(manifest)
+raw = os.path.join(os.path.dirname(manifest), captured['artifacts'][0]['path'])
+ok('bank card saved', len(new) == 2 and json.load(open(raw)) == [APP])
 
 # --- NDEF
 def one(record): return ndef.describe(ndef.records(ndef.message(*record))[0][0])
@@ -281,8 +293,9 @@ nfc.nfc = tag = Tag(16); ok('too long', 'it needs' in refused(nfc.write_ndef, nf
 nfc.nfc = tag = Tag(45); before = saved()
 out = with_input(['w', '1', 'example.com', 'y', 'w', '1', 'other.com', 'n', ''], nfc.tag_menu, nfc.Type2('t0'))
 ok('menu', 'Written and checked.' in out and ndef.describe(ndef.records(tag.text())[0][0]) == ['Link: https://example.com'])
-new = [n for n in saved() if n not in before]; data = open(os.path.join(T.name, new[0]), 'rb').read()
-ok('Card dumps opens it', len(data) == 180 and 'NTAG213' in carddump.show(data, 45)[0] and any(new[0] == n for _, n, _ in mfdread.saved_cards()))
+new = [n for n in saved() if n not in before]
+raw = next(n for n in new if n.endswith('.bin')); data = open(os.path.join(T.name, raw), 'rb').read()
+ok('Card dumps opens it', len(data) == 180 and 'NTAG213' in carddump.show(data, 45)[0] and any(raw == n for _, n, _ in mfdread.saved_cards()))
 tag.p[3] = H('E110120F'); ok('read only', 'It is read only.' in with_input([], nfc.tag_menu, nfc.Type2('t0')))
 tag.p[3] = bytes(4); ok('not prepared', 'not prepared' in with_input([], nfc.tag_menu, nfc.Type2('t0')))
 
@@ -299,7 +312,9 @@ def lost_menu(page, area):
     with contextlib.redirect_stdout(out):
         try: nfc.tag_menu(nfc.Type2('t0'))
         except repo.GLib.Error: end = 'lost'
-    ok('nothing saved', saved() == before and end == 'lost'); return out.getvalue()
+    new = [n for n in saved() if n not in before]
+    manifest = next(os.path.join(T.name, n) for n in new if os.path.basename(n) == 'capture.json')
+    ok('partial capture saved', nfc.capture.load(manifest)['coverage'] == 'partial' and end == 'lost'); return out.getvalue()
 out = lost_menu(9, ndef.field(two + bytes(60))); ok('interrupted tag', 'stopped after 10 pages' in out and 'https://a.b' in out and 'WARNING: the NFC data' in out and 'empty' not in out)
 out = lost_menu(9, bytes(100)); ok('interrupted before a field', 'the rest of the tag was not read' in out and 'There is no field' not in out and 'empty' not in out)
 nfc.nfc = tag = Tag(45); tag.p[3] = H('E1401200'); ok('unknown format', 'format 4.0' in with_input([], nfc.tag_menu, nfc.Type2('t0')))
@@ -311,7 +326,7 @@ class Type4:
     def __call__(self, c):
         if c[1] == 0xA4: self.file = {0xE103: H('000F20003B00340406E10404000000'), 0xE104: len(MESSAGE).to_bytes(2, 'big') + MESSAGE}.get(int.from_bytes(c[5:7], 'big')); return H('9000' if self.file else '6A82')
         at = c[2] << 8 | c[3]; ok('not more than the card gives at once', c[4] <= 0x3B); return self.file[at:at + c[4]] + H('9000')
-ok('type 4', nfc.read_type4(Type4()) == (MESSAGE, None) and code(nfc.read_type4(lambda c: H('6A82'))) == ('read_failed', 0))
+ok('type 4', type4_reader.read(Type4(), select_application=False, interrupted=(nfc.DBusError,)) == (MESSAGE, None) and code(type4_reader.read(lambda c: H('6A82'), select_application=False, interrupted=(nfc.DBusError,))) == ('read_failed', 0))
 def type4(message, cc='000F20003B00340406E10404000000', size=None, stop=99): # stop: the command after which the card is gone, negative: it refuses
     files, state = {0xE103: H(cc), 0xE104: (len(message) if size is None else size).to_bytes(2, 'big') + message}, {'n': 0}
     def send(c):
@@ -321,7 +336,7 @@ def type4(message, cc='000F20003B00340406E10404000000', size=None, stop=99): # s
             raise repo.GLib.Error()
         if c[1] == 0xA4: state['f'] = files.get(int.from_bytes(c[5:7], 'big')); return H('9000' if state['f'] else '6A82')
         return state['f'][c[2] << 8 | c[3]:][:c[4]] + H('9000')
-    return nfc.read_type4(send)
+    return type4_reader.read(send, select_application=False, interrupted=(nfc.DBusError,))
 ok('type 4, empty', type4(b'') == (b'', None) and 'is empty' in told(*type4(b'')))
 for stop in (*range(1, 8), *range(-7, 0)):
     message, problem = type4(MESSAGE, stop=stop); text = told(message, problem)
@@ -329,6 +344,8 @@ for stop in (*range(1, 8), *range(-7, 0)):
 ok('type 4, no field', code(type4(b'', '000F20003B00340506E10404000000')) == ('unknown_format', 0) and code(type4(b'', '000F50003B00340406E10404000000')) == ('unknown_format', 0))
 ok('type 4, wrong length', code(type4(bytes(30), '000F20003B00340406E10400200000', 200)) == ('invalid_length', 30))
 ok('type 4, damaged records', 'https://a.b' in told(*type4(two[:-1])) and 'WARNING' in told(*type4(two[:-1])) and 'WARNING' in told(*type4(two[:5])) and 'WARNING' not in told(*type4(two)))
+ok('type 4, descriptor after another TLV', type4(MESSAGE, '001220003B00340501AA0406E10404000000') == (MESSAGE, None))
+ok('type 4, skip a protected file', type4(MESSAGE, '001720003B00340406E1050020FF000406E10404000000') == (MESSAGE, None))
 # answers in pieces
 answers = {'00A40400': (b'ab', 0x6102), '00C00000': (b'cd', 0x9000), '00B00000': (b'', 0x6C03)}
 nfc.transmit = lambda tag, *c: answers[bytes(c[:4]).hex().upper()] if c[5] != 3 else (b'xyz', 0x9000)

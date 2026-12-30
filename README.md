@@ -21,7 +21,11 @@ needed to prepare the files.
 ## Prepare the folder on Windows
 
 Use a Git checkout, Windows PowerShell 5.1, Git and `curl.exe` on PATH.
-Allow 8 GB of free space on a drive that supports files larger than 4 GB.
+Use a drive that supports files larger than 4 GB. The script calculates the
+additional free space required for the current Git-visible files, both ZIPs,
+four expanded images and a 256 MiB reserve, and checks again before expansion.
+Existing output already occupies space on that volume and is not counted twice.
+Previous output directories are inventoried and retained, never deleted automatically.
 Run [Prepare-Upload.ps1](Prepare-Upload.ps1) from PowerShell:
 
 ```powershell
@@ -62,6 +66,10 @@ three ready-to-use images. The second contains the source for `vendor.img`.
   and choose the ZIP starting with `droidian-OFFICIAL-phosh-phone-volla_vidofnir-api32-arm64-next_`.
   Take all three images from the same ZIP. The Droidian checksums below apply
   only to the tested build dated `20261115`.
+
+The installer accepts the pinned image set below. Another nightly needs an
+explicitly reviewed image identity and compatibility update before installation.
+It does not accept a replacement merely because its filename or size matches.
 
 ## 2. Make vendor.img
 
@@ -167,10 +175,17 @@ RTL8192EU and RTL8188ETV. Details are in the folders.
    the calibration, which both systems share. Do not publish it, and never write the
    copy of one phone to another.
 
-`apt upgrade` is safe for the boot menu: the kernel packages are on hold, and
-Droidian is configured not to write its kernel over Volla OS. Before the first
-upgrade check that `apt-mark showhold` lists the `linux-…-vidofnir` packages. If
-it prints nothing, restart Droidian and check again.
+The backup manifest binds its members, lengths and checksums to the verified
+identity of this phone. A missing, corrupt or unverified archive is not a valid
+backup. Preserve it for review; do not overwrite it or restore another phone's
+calibration to make the check pass.
+
+Before `apt upgrade`, verify both kernel package holds and boot-image flash
+suppression with `dkit doctor`. `apt-mark showhold` must list the installed
+`linux-…-vidofnir` packages, but holds alone do not prove that flash suppression
+is effective. If Doctor reports missing, conflicting or unverified safeguards,
+do not upgrade until they are resolved. First-boot setup can leave these checks
+pending; a completed login or a marker file does not establish upgrade readiness.
 
 ## Tools and SSH
 
@@ -181,6 +196,10 @@ sudo bash tools/install.sh              # all tools
 sudo bash tools/install.sh nmap nfc     # only these
 sudo bash tools/install.sh --remove     # removes the icons
 ```
+
+With `sudo bash tools/install.sh --nfc-emulation on` the NFC chip can also be a card, and
+`--nfc-emulation off` takes that back. It replaces packages of the system, see
+[`system/nfc`](system/nfc/README.md).
 
 It adds the USB Wi-Fi drivers and the command `dkit` (device kit), and puts the icons into
 the folder **Tools** of the app list:
@@ -222,10 +241,16 @@ does not come up, take the card out.
 | USB devices time out (`error -110`) when the screen is off | Turn off **Screen off power saver** in the settings and restart the phone. It cuts the time for real-time tasks, and with it USB interrupts, to 5 percent. `tools/install.sh` does this for you. The battery lasts shorter without it. |
 | No mobile network after some starts | Installations made before 2026-12-28 do not have the fix `x23-wait-sim`: install again, or bring the network back until the next start with `sudo systemctl restart ModemManager`. |
 | `4G` with an exclamation mark, no mobile data | Droidian did not create a data connection. Add one with the access point (APN) of your operator: `sudo nmcli connection add type gsm ifname "*" con-name Mobile apn internet`. |
+| Mobile network, sound, Bluetooth or NFC do not work after `--nfc-emulation on` | Restart the phone once. If that does not help: `sudo bash tools/install.sh --nfc-emulation off`, it needs no internet, and restart again. |
 | The phone does not see any USB device | Take everything out of the USB port and restart. It can happen when something was plugged in during the start. |
 | A Chameleon or Proxmark3 is not found, or its port answers nothing (ModemManager grabbed it) | Installations made before 2026-12-29 wrote the udev ignore rule but did not apply it to an already connected reader: install the tool again, or unplug and replug the reader. |
 
 The report of the installer is in `Download/droidian-x23-log.txt`.
+
+If an SD partition write fails after it starts, its contents may be incomplete;
+the installer leaves the new boot entry inactive. Menu recovery does not undo a
+raw partition write. Keep Volla OS available and use Boot Manager for the approved
+installation or recovery procedure, after resolving the reported failure.
 
 To remove Droidian, delete its entry in Volla Boot Manager.
 
@@ -245,16 +270,29 @@ To remove Droidian, delete its entry in Volla Boot Manager.
   RevG with MIFARE Classic and DESFire in one
 - [`firmware/proxmark3/`](firmware/proxmark3/README.md) – client for the phone and firmware for the
   Proxmark3 RDV1, RDV2, RDV3 and Easy
-- [`build/`](build/README.md) – checks driver and firmware source manifests,
+- [`system/nfc/`](system/nfc/README.md) – the phone's NFC service and libraries,
+  packaged for Droidian, with which the phone can also be a card
+- [`build/`](build/README.md) – checks driver, firmware and system source manifests,
   external firmware and patches offline with `python3 build/verify.py`
 - `drivers/build-all.sh` – builds all drivers and compares them with those in the repository
 - `drivers/toolchain/` – the version of the kernel, and the download of the compiler, the
   headers and the source
 - `tools/install.sh` – installer for the tools with icons
 - [`tools/`](tools/README.md) – the tools, in folders for Wi-Fi, network, Bluetooth, cards and
-  the phone, and the code they share
+  the phone, and the code they share. `tools/lib/cards` also owns the private
+  OpenSC provider, its native source/library and build-input record; see the
+  [host build instructions](build/README.md#private-opensc-provider).
 - [`docs/qualification.md`](docs/qualification.md) – what was tested, and on which hardware
 - `tests/run.sh` – the tests, they run on a PC with Linux or WSL and need no phone. All of them,
   one (`bash tests/run.sh doctor`) or a group (`bash tests/run.sh --group cards`)
+
+Offline checks require Bash, dash, Python 3.9 or later, Git, cpio, binutils,
+dpkg-deb and flock. Document signature fixtures also require OpenSSL 3 or later.
+FIDO interoperability fixtures use python3-fido2 2.2.1 and pyscard;
+the test reports explicitly when those optional libraries are unavailable.
+Native PC/SC fixtures require root-owned inert libraries, a host C compiler and
+the pinned PC/SC headers, or prebuilt inert fixtures. They never use a real card.
+OpenSC parser fixtures additionally need the native OpenSC library; unavailable
+dependencies are reported as skipped checks.
 
 The images are not in the repository because of their size.

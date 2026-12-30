@@ -19,3 +19,4 @@ Makefile text eol=lf
 *.eep    binary
 *.elf    binary
 *.xz     binary
+*.deb    binary

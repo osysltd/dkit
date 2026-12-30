@@ -1,10 +1,12 @@
-"""Full, private APDU journals and one result format for nfcd and Chameleon.
+"""Full, private APDU journals and one result format for NFC transports.
 
 A reply records what happened, without judging a card's security. No command is
 sent before its request has been written to the journal. Importing does nothing.
 """
 import contextvars
+from dataclasses import dataclass
 import json
+import math
 import os
 import re
 import secrets
@@ -13,9 +15,75 @@ import time
 from lib import session, store
 
 FORMAT, JOURNAL, VERSION = 'dkit-apdu-result', 'dkit-apdu-journal', 1
-BACKENDS = {'nfcd': 'nfc', 'chameleon': 'chameleon'}
-MAX_EXCHANGES, MAX_APDU = 4096, 65544
+BACKENDS = {'nfcd': 'nfc', 'chameleon': 'chameleon', 'pcsc': 'smart-card'}
+HARD_EXCHANGES, MAX_APDU = 4096, 65544
+MAX_EXCHANGES = HARD_EXCHANGES
 ACTIVE = contextvars.ContextVar('dkit_apdu', default=None)
+CURRENT_BUDGET = contextvars.ContextVar('dkit_apdu_budget', default=None)
+COUNTED_EXCHANGE = contextvars.ContextVar('dkit_counted_exchange', default=None)
+
+class Cancelled(KeyboardInterrupt):
+    pass
+
+class MalformedResponse(ValueError):
+    pass
+
+@dataclass(frozen=True)
+class Limits:
+    seconds: float = 30
+    exchanges: int = 64
+    response_bytes: int = 1 << 20
+    frames: int = 4096
+    wtx: int = 64
+
+    def __post_init__(self):
+        if isinstance(self.seconds, bool) or not isinstance(self.seconds, (int, float)) or not math.isfinite(self.seconds) or not 0 < self.seconds <= 3600:
+            raise ValueError('APDU time limit must be positive and at most one hour')
+        for name, maximum in (('exchanges', HARD_EXCHANGES), ('response_bytes', 64 << 20), ('frames', 1 << 20), ('wtx', 4096)):
+            value = getattr(self, name)
+            if type(value) is not int or not 1 <= value <= maximum:
+                raise ValueError('invalid APDU limit: ' + name)
+
+class Budget:
+    def __init__(self, limits=None, clock=None, parent=None):
+        self.limits, self.clock = limits or Limits(), clock or time.monotonic
+        self.deadline, self.counts = self.clock() + self.limits.seconds, {}
+        self.parent, self.cancelled = parent, False
+
+    def cancel(self):
+        self.cancelled = True
+
+    def maximum(self, name):
+        value = getattr(self.limits, name)
+        return min(value, self.parent.maximum(name)) if self.parent else value
+
+    def check(self):
+        if self.parent:
+            self.parent.check()
+        if self.cancelled:
+            raise Cancelled('APDU operation cancelled')
+        if self.clock() >= self.deadline:
+            raise TimeoutError('APDU time limit reached')
+
+    def step(self, kind):
+        self.check()
+        self.counts[kind] = self.counts.get(kind, 0) + 1
+        if self.counts[kind] > getattr(self.limits, kind):
+            raise TimeoutError('APDU %s limit reached' % kind)
+        if self.parent:
+            self.parent.step(kind)
+
+def remaining_ms(default=10000):
+    if type(default) is not int or not 1 <= default <= 3600000:
+        raise ValueError('invalid callback timeout')
+    budget = CURRENT_BUDGET.get()
+    if budget is None:
+        return default
+    budget.check()
+    while budget:
+        default = min(default, math.ceil((budget.deadline - budget.clock()) * 1000))
+        budget = budget.parent
+    return max(1, default)
 
 def parse(text):
     b = bytes.fromhex(text.replace(':', ' '))
@@ -25,24 +93,109 @@ def parse(text):
         return (*b, b'', 0)
     if len(b) == 5:
         return (*b[:4], b'', b[4] or 256)
+    if not b[4]:
+        raise ValueError('extended APDUs are not supported')
     data, rest = b[5:5 + b[4]], b[5 + b[4]:]
     if not b[4] or len(data) < b[4] or len(rest) > 1:
         raise ValueError('the length byte %02X does not fit the data' % b[4])
     return (*b[:4], data, (rest[0] or 256) if rest else 0)
 
 def encode(cla, ins, p1, p2, data=b'', le=0):
-    if len(data) > 255 or not 0 <= le <= 256:
+    if any(type(n) is not int or not 0 <= n <= 255 for n in (cla, ins, p1, p2)):
+        raise ValueError('invalid APDU header')
+    data = wire_bytes(data)
+    if len(data) > 255 or type(le) is not int or not 0 <= le <= 256:
         raise ValueError('only short APDUs are supported')
     return bytes((cla, ins, p1, p2)) + (bytes((len(data),)) + data if data else b'') + (bytes((le & 255,)) if le else b'')
 
+def wire_bytes(value):
+    if not isinstance(value, (bytes, bytearray, memoryview)):
+        raise ValueError('APDU data must be bytes')
+    if isinstance(value, memoryview) and (value.format != 'B' or value.ndim != 1):
+        raise ValueError('APDU view must contain bytes')
+    return bytes(value)
+
+def command_bytes(value):
+    value = wire_bytes(value)
+    if not 4 <= len(value) <= 261:
+        raise ValueError('invalid or unsupported APDU size')
+    parse(value.hex())
+    return value
+
+def response_bytes(value, budget=None):
+    if not isinstance(value, (bytes, bytearray, memoryview)):
+        raise MalformedResponse('APDU response must be bytes')
+    if not 2 <= len(value) <= MAX_APDU:
+        raise MalformedResponse('invalid APDU response size')
+    try:
+        value = wire_bytes(value)
+    except ValueError as error:
+        raise MalformedResponse(str(error)) from error
+    if budget and len(value) - 2 > budget.maximum('response_bytes'):
+        raise MalformedResponse('APDU response size limit reached')
+    return value
+
 def exchange(command, send):
-    active = ACTIVE.get()
-    return active.exchange(command, send) if active else send()
+    command = command_bytes(command)
+    budget = CURRENT_BUDGET.get() or Budget()
+    token = CURRENT_BUDGET.set(budget)
+    try:
+        budget.check()
+        if COUNTED_EXCHANGE.get() is budget:
+            COUNTED_EXCHANGE.set(None)
+        else:
+            budget.step('exchanges')
+        active = ACTIVE.get()
+        result = active.exchange(command, send) if active else response_bytes(send(), budget)
+        budget.check()
+        return result
+    finally:
+        CURRENT_BUDGET.reset(token)
+
+def logical(command, send, limits=None, clock=None):
+    """Follow response/length continuations without discarding data or channel."""
+    command = command_bytes(command)
+    budget = Budget(limits, clock, CURRENT_BUDGET.get())
+    token = CURRENT_BUDGET.set(budget)
+    pieces, size = [], 0
+    try:
+        while True:
+            budget.step('exchanges')
+            counted = COUNTED_EXCHANGE.set(budget)
+            try:
+                answer = response_bytes(send(command), budget)
+            finally:
+                COUNTED_EXCHANGE.reset(counted)
+            budget.check()
+            body, status = answer[:-2], answer[-2:]
+            secure = not command[0] & 0x80 and bool(command[0] & (0x20 if command[0] & 0x40 else 0x0C))
+            if status[0] in (0x61, 0x6C) and secure:
+                raise ValueError('secure-messaging continuation requires an application wrapper; use exact exchange')
+            if status[0] == 0x6C:
+                cla, ins, p1, p2, data, _ = parse(command.hex())
+                command = encode(cla, ins, p1, p2, data, status[1] or 256)
+                continue
+            size += len(body)
+            if size > budget.maximum('response_bytes'):
+                raise ValueError('APDU response size limit reached')
+            pieces.append(body)
+            if status[0] != 0x61:
+                return b''.join(pieces) + status
+            command = encode(command[0] & ~0x10, 0xC0, 0, 0, b'', status[1] or 256)
+    finally:
+        CURRENT_BUDGET.reset(token)
 
 def error_code(error):
     if isinstance(error, (KeyboardInterrupt, EOFError, session.Closed)):
         return 'interrupted'
-    return 'timeout' if isinstance(error, TimeoutError) else 'transport_error'
+    if isinstance(error, TimeoutError):
+        return 'timeout'
+    if isinstance(error, MalformedResponse):
+        return 'malformed_response'
+    reason = getattr(error, 'transport_reason', None)
+    if reason in ('rf_lost', 'malformed_response'):
+        return reason
+    return 'local_io_error' if isinstance(error, OSError) else 'transport_error'
 
 class Run:
     def __init__(self, record, backend, folder):
@@ -83,9 +236,7 @@ class Run:
             raise
 
     def exchange(self, command, send):
-        command = bytes(command)
-        if not 4 <= len(command) <= MAX_APDU:
-            raise ValueError('invalid APDU size')
+        command = command_bytes(command)
         if len(self.steps) >= MAX_EXCHANGES:
             raise ValueError('APDU journal limit reached; end this run before sending more commands')
         if self.broken:
@@ -99,19 +250,26 @@ class Run:
         self.write({'event': 'request', 'ordinal': step['ordinal'], 'at_utc': session.utc(),
                     'at_ms': round((started - self.started) * 1000, 3), 'command': command.hex().upper()})
         sent_at = time.monotonic()
-        response = None
+        response, response_size, truncated = None, None, False
         try:
-            response = bytes(send())
-            if not 2 <= len(response) <= MAX_APDU:
-                raise ValueError('invalid APDU response size')
+            value = send()
+            if isinstance(value, (bytes, bytearray)):
+                response_size = len(value)
+                truncated = response_size > MAX_APDU
+                response = bytes(value[:MAX_APDU])
+                if truncated:
+                    raise MalformedResponse('invalid APDU response size')
+            response = response_bytes(value, CURRENT_BUDGET.get())
+            response_size = len(response)
         except BaseException as error:
             step.update(outcome='interrupted' if error_code(error) == 'interrupted' else 'error',
                         reason='invalid_response' if response is not None else error_code(error),
-                        response_bytes=len(response) if response is not None else None,
+                        response_bytes=response_size,
                         elapsed_ms=round(max(0, time.monotonic() - sent_at) * 1000, 3))
             try:
                 self.write({'event': 'error', 'at_utc': session.utc(), **step,
-                            **({'response': response.hex().upper()} if response is not None else {})})
+                            **({'response': response.hex().upper()} if response is not None else {}),
+                            **({'response_truncated': True} if truncated else {})})
             except OSError:
                 print('The APDU error could not be written to its journal.', file=sys.stderr)
             raise
@@ -199,7 +357,7 @@ def check(value):
         else:
             need(step['status'] is None)
             need(step['response_bytes'] is None or step['reason'] == 'invalid_response' and integer(step['response_bytes'], 0, (1 << 63) - 1))
-            need(step['reason'] in ('no_reply', 'interrupted', 'timeout', 'transport_error', 'invalid_response'))
+            need(step['reason'] in ('no_reply', 'interrupted', 'timeout', 'transport_error', 'local_io_error', 'rf_lost', 'malformed_response', 'invalid_response'))
             need((step['outcome'] == 'pending') == (step['elapsed_ms'] is None))
             need((step['outcome'] == 'pending') == (step['reason'] == 'no_reply'))
             need((step['reason'] == 'invalid_response') == (step['response_bytes'] is not None))

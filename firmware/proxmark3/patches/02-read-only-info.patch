@@ -1,0 +1,33 @@
+--- a/client/src/cmdhfmfp.c
++++ b/client/src/cmdhfmfp.c
+@@ -277,13 +277,29 @@
+     CLIParserContext *ctx;
+     CLIParserInit(&ctx, "hf mfp info",
+                   "Get info from MIFARE Plus tags",
+-                  "hf mfp info");
++                  "hf mfp info\n"
++                  "hf mfp info --read-only  -> bounded GetVersion only");
+ 
+     void *argtable[] = {
+         arg_param_begin,
++        arg_lit0(NULL, "read-only", "only GetVersion; no signature, authentication or personalization probes"),
+         arg_param_end
+     };
+     CLIExecWithReturn(ctx, Cmd, argtable, true);
++    bool read_only = arg_get_lit(ctx, 1);
++    CLIParserFree(ctx);
++
++    if (read_only) {
++        uint8_t version[28] = {0};
++        int version_len = sizeof(version);
++        int res = get_plus_version(version, &version_len);
++        if (res != PM3_SUCCESS) {
++            PrintAndLogEx(WARNING, "Read-only GetVersion failed (%d)", res);
++            return res;
++        }
++        PrintAndLogEx(NORMAL, "DKIT_MFP_VERSION %s", sprint_hex_inrow(version, version_len));
++        return PM3_SUCCESS;
++    }
+ 
+     PrintAndLogEx(NORMAL, "");
+     PrintAndLogEx(INFO, "--- " _CYAN_("Tag Information") " ---------------------------");

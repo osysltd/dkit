@@ -7,7 +7,6 @@ import argparse
 import contextlib
 import hashlib
 import json
-import os
 import pathlib
 import re
 import signal
@@ -32,48 +31,15 @@ def type2_fixture(data):
             and data[4] ^ data[5] ^ data[6] ^ data[7] ^ data[8] == 0 and data[12] == 0xE1)
 
 @contextlib.contextmanager
-def keep_awake(Gio, GLib):
-    flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
-    desktop = Gio.DBusConnection.new_for_address_sync('unix:path=/run/user/%d/bus' % os.getuid(), flags, None, None)
-    cookie = None
-    try:
-        locked = desktop.call_sync('org.gnome.ScreenSaver', '/org/gnome/ScreenSaver', 'org.gnome.ScreenSaver',
-                                   'GetActive', None, None, 0, 10000, None).unpack()[0]
-        if locked:
-            raise RuntimeError('unlock the phone screen before this check')
-        cookie = desktop.call_sync('org.gnome.SessionManager', '/org/gnome/SessionManager', 'org.gnome.SessionManager',
-                                   'Inhibit', GLib.Variant('(susu)', ('dkit', 0, 'NFC hardware check', 8)),
-                                   None, 0, 10000, None).unpack()[0]
-        yield
-    finally:
-        try:
-            if cookie is not None:
-                desktop.call_sync('org.gnome.SessionManager', '/org/gnome/SessionManager', 'org.gnome.SessionManager',
-                                  'Uninhibit', GLib.Variant('(u)', (cookie,)), None, 0, 10000, None)
-        finally:
-            desktop.close_sync(None)
-
-@contextlib.contextmanager
 def phone_reader(tools, out):
     nfc = load_app(tools / 'apps/cards/nfc.py')
     nfc['OUT'] = str(out)
     Gio, GLib = nfc['Gio'], nfc['GLib']
-    with keep_awake(Gio, GLib):
-        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
-        def prop(method, value=None):
-            args = GLib.Variant('(ss)', ('org.neard.Adapter', 'Powered')) if method == 'Get' else \
-                   GLib.Variant('(ssv)', ('org.neard.Adapter', 'Powered', GLib.Variant('b', value)))
-            return bus.call_sync('org.neard', '/nfc0', 'org.freedesktop.DBus.Properties', method,
-                                 args, None, 0, 10000, None).unpack()
-        powered = prop('Get')[0]
-        try:
-            if not powered:
-                prop('Set', True)
-            nfc['nfc']('/', 'Daemon', 'RequestMode', GLib.Variant('(uu)', (2, 5)))
-            yield nfc
-        finally:
-            if not powered:
-                prop('Set', False)
+    lease = nfc['nfc_lifecycle'].Lease(lambda: nfc['power'](), nfc['power'], nfc['identity'], str(out))
+    with nfc['operation'](lease):
+        cookie = nfc['nfc']('/', 'Daemon', 'RequestMode', GLib.Variant('(uu)', (2, 5)))[0]
+        lease.defer(lambda: nfc['nfc']('/', 'Daemon', 'ReleaseMode', GLib.Variant('(u)', (cookie,))))
+        yield nfc
 
 def wait_tag(nfc, interface, seconds):
     end = time.monotonic() + seconds
@@ -132,7 +98,8 @@ def main():
             raise RuntimeError('Proxmark command failed: ' + result.stdout[-2000:])
         return result.stdout
 
-    with Serial(cham[0], 115200, timeout=6) as port, contextlib.ExitStack() as cleanup:
+    manager = ns['slot_manager']()
+    with manager.lease(), Serial(cham[0], 115200, timeout=6) as port, contextlib.ExitStack() as cleanup:
         ns['port'] = port
         command = ns['command']
         if args.mode in ('restore-reader', 'reader-field'):
@@ -152,11 +119,13 @@ def main():
                 configs[number] = command('CONFIG?')
         finally:
             command('SETTING=' + first)
-        free = [number for number, config in configs.items() if config in ('NONE', 'ISO14443A_READER')]
+        unconfigured = [number for number, config in configs.items() if number >= 2 and config == 'NONE']
         print('Chameleon firmware:', command('VERSION?'))
-        print('Slots:', configs, 'available for reader tests:', free)
-        if args.mode not in ('nfcd', 'sniff'):
-            print('Proxmark client connection ready')
+        print('Slots:', configs)
+        print('Reserved reader slot 1:', configs.get(1, 'not found'))
+        print('Unconfigured slots 2+:', unconfigured, '(storage contents not checked)')
+        if pm:
+            print('Proxmark USB serial device detected:', pm)
         if args.mode == 'inventory':
             return
         if args.mode == 'inspect-cards':

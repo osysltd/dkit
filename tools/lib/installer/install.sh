@@ -56,16 +56,54 @@ folder() { # name in the repository: prints where it is, next to the folder tool
 }
 
 usb_driver() { # module, firmware (path below /usr/lib/firmware) or nothing
-	local d
-	d="$(folder "drivers/wlan_$1")" && [ -f "$d/$1.ko" ] || return 0
-	if [ "$(modinfo -F vermagic "$d/$1.ko" | cut -d ' ' -f 1)" != "$(uname -r)" ]; then
+(
+	local d version release size need free report module target firmware="" fwtarget="" stage="" fwstage=""
+	local modules=/usr/lib/modules firmware_root=/usr/lib/firmware
+	d="$(folder "drivers/wlan_$1")" && [ -f "$d/$1.ko" ] || exit 0
+	module="$d/$1.ko"
+	[ ! -L "$module" ] || die "the module is a link"
+	version="$(modinfo -F vermagic "$module")" && release="$(uname -r)" || die "the module or running kernel cannot be identified"
+	[ -n "$version" ] && [ -n "$release" ] || die "the module or running kernel identity is empty"
+	if [ "${version%% *}" != "$release" ]; then
 		say "$1.ko is not for this kernel, it is skipped"
-		return 0
+		exit 0
 	fi
-	install -D -m 644 "$d/$1.ko" "/usr/lib/modules/$(uname -r)/updates/$1.ko" || die "cannot install $1.ko"
-	[ -z "$2" ] || install -D -m 644 "$d/${2##*/}" "/usr/lib/firmware/$2" || die "the firmware ${2##*/} for $1.ko is missing"
+	target="$modules/$release/updates/$1.ko"
+	size="$(stat -c %s "$module")" && [[ "$size" =~ ^[0-9]{1,15}$ ]] && [ "$size" -gt 0 ] || die "the module size is unavailable"
+	need=$((size + 65536))
+	if [ -n "$2" ]; then
+		firmware="$d/${2##*/}"; fwtarget="$firmware_root/$2"
+		[ -f "$firmware" ] && [ ! -L "$firmware" ] || die "the firmware ${2##*/} for $1.ko is missing"
+		size="$(stat -c %s "$firmware")" && [[ "$size" =~ ^[0-9]{1,15}$ ]] && [ "$size" -gt 0 ] || die "the firmware size is unavailable"
+		need=$((need + size))
+	fi
+	if cmp -s "$module" "$target" && { [ -z "$firmware" ] || cmp -s "$firmware" "$fwtarget"; }; then
+		say "The USB Wi-Fi driver $1 is unchanged"
+		exit 0
+	fi
+	for d in "$modules" ${firmware:+"$firmware_root"}; do
+		report="$(df -PB1 "$d")" || die "available driver space is unknown"
+		free="$(awk 'NR == 2 {print $4}' <<< "$report")"
+		[[ "$free" =~ ^[0-9]{1,15}$ ]] && [ "$free" -ge "$need" ] || die "not enough space for the complete driver set"
+	done
+	if [ -n "$WORK" ]; then
+		effects remember "$WORK/effects" "usb-$1" external "$target" || die "cannot save the former module"
+		[ -z "$firmware" ] || effects remember "$WORK/effects" "usb-$1" external "$fwtarget" || die "cannot save the former firmware"
+	fi
+	mkdir -p "${target%/*}" || die "cannot prepare the module directory"
+	stage="$(mktemp -d "${target%/*}/.dkit-driver.XXXXXX")" || die "cannot stage the module"
+	trap '[ -z "$stage" ] || rm -rf -- "$stage"; [ -z "$fwstage" ] || rm -rf -- "$fwstage"' EXIT
+	install -m 644 "$module" "$stage/module" && cmp -s "$module" "$stage/module" || die "cannot stage the complete module"
+	if [ -n "$firmware" ]; then
+		mkdir -p "${fwtarget%/*}" || die "cannot prepare the firmware directory"
+		fwstage="$(mktemp -d "${fwtarget%/*}/.dkit-driver.XXXXXX")" || die "cannot stage the firmware"
+		install -m 644 "$firmware" "$fwstage/firmware" && cmp -s "$firmware" "$fwstage/firmware" || die "cannot stage the complete firmware"
+	fi
+	[ -z "$WORK" ] || touch "$WORK/modules-changed" || die "cannot record the driver change"
+	mv -f "$stage/module" "$target" && { [ -z "$firmware" ] || mv -f "$fwstage/firmware" "$fwtarget"; } || die "cannot publish the complete driver set"
 	say "Installed the USB Wi-Fi driver $1"
-	depmod -a || die "depmod failed"
+	[ -n "$WORK" ] || depmod -a || die "depmod failed"
+)
 }
 
 # --- icons
@@ -113,6 +151,7 @@ close_data() { # only the user can look into the folder for recordings. The file
 		say "Closed $data for other users"
 	else
 		say "$data could not be closed for other users"
+		return 1
 	fi
 }
 

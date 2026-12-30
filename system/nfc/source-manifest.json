@@ -1,0 +1,395 @@
+{
+  "sources": {
+    "libgbinder": {
+      "repository": "https://github.com/droidian/libgbinder",
+      "commit": "fad75da25e378f2c44d9c81c231db43b90016e62",
+      "tree": "7e4b7925783add740d765897f53d977c25889e67",
+      "patches": [
+        {
+          "path": "patches/libgbinder/01-version.patch",
+          "bytes": 433,
+          "sha256": "c6aa616ea48b0acce7fd7fbccf3260ec05892c8a06325f2035654b14e029a123",
+          "files": [
+            {
+              "path": "debian/changelog",
+              "beforeSha256": "8eaaada7cd7e571201691beb86fee7053833372aff54dbbbbb9a792d1c02fdde",
+              "afterSha256": "126a3be5a309a09006c39c8f918c4fa72693ad91d5c800b2560d76e520a0ea51"
+            }
+          ]
+        }
+      ]
+    },
+    "libnfcdef": {
+      "repository": "https://github.com/FuriLabs/libnfcdef",
+      "commit": "f18ff121aa518394505e8c885377dbc8711252d6",
+      "tree": "bebcb507ce0053f74cbc9dd7340206ecd2ba199c",
+      "patches": [
+        {
+          "path": "patches/libnfcdef/01-version.patch",
+          "bytes": 370,
+          "sha256": "7c76fcdda573a702a604d5825bd3e2b32c251bbc4c2f056c0b8a6a296c3b5580",
+          "files": [
+            {
+              "path": "debian/changelog",
+              "beforeSha256": "114cb288a1216aad689d4882b6e00966e99db70cb9183d065570ba5965a8e1d1",
+              "afterSha256": "e959e0550137a563c58eb5f2f0ccba745b748d326838c2c3dfa1fae7cec9b639"
+            }
+          ]
+        }
+      ]
+    },
+    "libncicore": {
+      "repository": "https://github.com/FuriLabs/libncicore",
+      "commit": "688236aee6c7c5f97a678f1f17c908b3b56c507a",
+      "tree": "81890c652c471bcd1a60ed309efc60d927c3ffe1",
+      "patches": [
+        {
+          "path": "patches/libncicore/01-version.patch",
+          "bytes": 394,
+          "sha256": "8debba0e58a3a3d3db7337ccdeabffcb272e6b6937082f84c789f0dc1bbe3d62",
+          "files": [
+            {
+              "path": "debian/changelog",
+              "beforeSha256": "d14763be2d978e001475bfa305b4eef303f9ecdee85d2a928473a334f1af5548",
+              "afterSha256": "0172e4192e85850a2f68bfe73daa1763ac3e2b4172b9be86d9395c6cc262fcae"
+            }
+          ]
+        }
+      ]
+    },
+    "nfcd": {
+      "repository": "https://github.com/FuriLabs/nfcd",
+      "commit": "7079570c9fffc6f687095f3d179af23c950f1be9",
+      "tree": "d04a3086220f3222fe85ef372221c77ac4ccadae",
+      "patches": [
+        {
+          "path": "patches/nfcd/01-version.patch",
+          "bytes": 348,
+          "sha256": "e0fd86f9c32a74dffbc039842ab949a6d786af76f6d20815294aaeacdc550f49",
+          "files": [
+            {
+              "path": "debian/changelog",
+              "beforeSha256": null,
+              "afterSha256": "045fe1f2bb0f636895a3fb9bc30c3317161747154903900b7f5284fd97938964"
+            }
+          ]
+        },
+        {
+          "path": "patches/nfcd/02-dependencies.patch",
+          "bytes": 289,
+          "sha256": "4a1c3f08ab59d24f57b4167208678aeb186382fa6b55fd81e5f75538713e4f38",
+          "files": [
+            {
+              "path": "debian/control",
+              "beforeSha256": "fff516e503b827654d48fa98e8b5084a84aa8d60bf7451d354d64bcabb317f2d",
+              "afterSha256": "b482995af7465046501463c3cd561be3d904b7b0494b71f741a1684e62a2d9f4"
+            }
+          ]
+        },
+        {
+          "path": "patches/nfcd/03-service.patch",
+          "bytes": 253,
+          "sha256": "7a0288adbbd3f8394d0b09646c63654052f4fbaa00cccdb239fc75fa0acaf8e3",
+          "files": [
+            {
+              "path": "debian/nfcd.service",
+              "beforeSha256": "4167928072a1e7ca297955ad7ea87439f0370f455bd40341a7abde2e3863e965",
+              "afterSha256": "e720911351d412135f1f7c4f81a1a691617e00d8c8d132f1b13e589569dc0eda"
+            }
+          ]
+        },
+        {
+          "path": "patches/nfcd/04-aid-owner.patch",
+          "bytes": 3920,
+          "sha256": "66aaad7058d83ebbc034b05cfc34fb545329fe7fd1dd12ce98583e62a7d7faf6",
+          "files": [
+            {
+              "path": "core/src/nfc_manager.c",
+              "beforeSha256": "4d8aaaf19ec46c5d3fafd44b70ca30f98d0300c2026ac7d579b8242de17f41cc",
+              "afterSha256": "481b7425e327165fff52c92d4220d1486abac3579eee2a55ec49199412b9b5b2"
+            },
+            {
+              "path": "unit/core_manager/test_core_manager.c",
+              "beforeSha256": "4a416a2212ca1a6375e606fa4f68448932eace5108b8d4b9fa4d9810abc24af6",
+              "afterSha256": "505ca7850a3047f2b958e4fe0b92693375f9ecf3f6710899c12f27b125889940"
+            },
+            {
+              "path": "unit/plugins_dbus_service_plugin/test_plugins_dbus_service_plugin.c",
+              "beforeSha256": "655d54a935c887623324fd90d96ebbf5521a5c2df7d8ee0f712761cb5e4af84c",
+              "afterSha256": "1df850deb5cc76f0c98917161dbf097c7666223dad87207c7f1bd13a2464c7fa"
+            }
+          ]
+        }
+      ]
+    },
+    "libnciplugin": {
+      "repository": "https://github.com/FuriLabs/libnciplugin",
+      "commit": "fcb325b3ca2ef62a2e8d5ccf21b622f328a041b3",
+      "tree": "6b0e3d1970b28396cacec0a7a527c7f7e627475b",
+      "patches": [
+        {
+          "path": "patches/libnciplugin/01-version.patch",
+          "bytes": 390,
+          "sha256": "30dbf17cad83279aa93b7f0ad729f8bdbb5bdc30d5afefeb65c1b445d9958c99",
+          "files": [
+            {
+              "path": "debian/changelog",
+              "beforeSha256": "77e4cdb7ee740504f06198b314fdf6f1279d20b1a61c8862b9d806f5c6cc1261",
+              "afterSha256": "4675d92644d1cb249488246932e775bae219bbff34db920679f58f529ba1fa50"
+            }
+          ]
+        }
+      ]
+    },
+    "nfcd-binder-plugin": {
+      "repository": "https://github.com/FuriLabs/nfcd-binder-plugin",
+      "commit": "e0e9565d3e055f17a043a67054224f0c9c9dadc2",
+      "tree": "f3b7560be622e8385caad9336037809bd5f651d4",
+      "patches": [
+        {
+          "path": "patches/nfcd-binder-plugin/01-version.patch",
+          "bytes": 305,
+          "sha256": "2837b5e0e67289529429341539994c1e7551eb8f579fed9e1303af6e0c5b3443",
+          "files": [
+            {
+              "path": "debian/changelog",
+              "beforeSha256": null,
+              "afterSha256": "6a91c835576a14ddd0da83b96eb19ec1e671ef1ad2428b39d53849505cf98877"
+            }
+          ]
+        },
+        {
+          "path": "patches/nfcd-binder-plugin/02-dependencies.patch",
+          "bytes": 376,
+          "sha256": "d17d8acb27440a27c8484471eec2cb2897a3cd3a929c226e5035ce5e4270b0c6",
+          "files": [
+            {
+              "path": "debian/control",
+              "beforeSha256": "2f86f33f443b6b3d7808398ed1bcf3aa825a122673cf2959bef34ef360f82e3a",
+              "afterSha256": "1abd6689275fb4d51304086ec84e5bf56ef406fbd653a754d9747db0c9a34147"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "toolchain": "Debian 13 arm64 with trixie-backports, GCC 14, run by qemu-user",
+  "packages": [
+    {
+      "path": "libglibutil.deb",
+      "bytes": 26964,
+      "sha256": "909756ace39fb059cbb421ad762b7cc4b35d232e531aa3598cc567c0f5279b4d",
+      "version": "1.0.70-1+z2+git20230705035128.7a94699.next.production",
+      "url": "https://production.repo.droidian.org/pool/main/libg/libglibutil/libglibutil_1.0.70-1+z2+git20230705035128.7a94699.next.production_arm64.deb"
+    },
+    {
+      "path": "libncicore.deb",
+      "bytes": 31440,
+      "sha256": "b1e11fdeeb14dee6a7aefc53a55b7154b25e599a328ce96638e19b53ab4dd680",
+      "version": "1.1.20-2+z2+git20230702013644.e0a572c.next.production",
+      "url": "https://production.repo.droidian.org/pool/main/libn/libncicore/libncicore_1.1.20-2+z2+git20230702013644.e0a572c.next.production_arm64.deb"
+    },
+    {
+      "path": "libnciplugin.deb",
+      "bytes": 10748,
+      "sha256": "7efedb6e79898d4104fe22a7323a56e74ab28a800bd9b2f15e73239016dc67a7",
+      "version": "1.1.0-3+z2+git20230702020609.24f1a4a.next.production",
+      "url": "https://production.repo.droidian.org/pool/main/libn/libnciplugin/libnciplugin_1.1.0-3+z2+git20230702020609.24f1a4a.next.production_arm64.deb"
+    },
+    {
+      "path": "nfcd-binder-plugin.deb",
+      "bytes": 10496,
+      "sha256": "0a2243722f1f07292d00c057123370c11c300d2bae858c95cc212a9f4360c408",
+      "version": "1.1.9-2+git20230702040304.81e7c48.trixie.production",
+      "url": "https://production.repo.droidian.org/pool/main/n/nfcd-binder-plugin/nfcd-binder-plugin_1.1.9-2+git20230702040304.81e7c48.trixie.production_arm64.deb"
+    },
+    {
+      "path": "nfcd-tools.deb",
+      "bytes": 56144,
+      "sha256": "689d9a9c33a2f183dcae8c2a2e37647e535d16d787a39a203a1ed9a2a87b16ce",
+      "version": "2+z1+git20230703010420.cde1dcd.next.production",
+      "url": "https://production.repo.droidian.org/pool/main/n/nfcd/nfcd-tools_2+z1+git20230703010420.cde1dcd.next.production_arm64.deb"
+    },
+    {
+      "path": "nfcd.deb",
+      "bytes": 116256,
+      "sha256": "6bdd8192567eb09f69fe4804c4cad1ec491582143161545694815e607a4ee69d",
+      "version": "2+z1+git20230703010420.cde1dcd.next.production",
+      "url": "https://production.repo.droidian.org/pool/main/n/nfcd/nfcd_2+z1+git20230703010420.cde1dcd.next.production_arm64.deb"
+    },
+    {
+      "path": "libglibutil1.deb",
+      "bytes": 29028,
+      "sha256": "a170b8020fda36eb548bcbc6ef69a28a98d17122675ac05e734622a9f1b43c22",
+      "version": "1.0.83-4~bpo13+1",
+      "url": "https://snapshot.debian.org/file/ac3dcc06b402aa980be5a24b8b466dbf9709c4ba/libglibutil1_1.0.83-4~bpo13%2B1_arm64.deb"
+    }
+  ],
+  "build_provenance": {
+    "format": "dkit-build-provenance",
+    "schema_version": 1,
+    "component": "system/nfc/nfcd",
+    "package_version": "2+z2+1.2.6+x23.2",
+    "upstream_commit": "7079570c9fffc6f687095f3d179af23c950f1be9",
+    "patches": [
+      "patches/nfcd/01-version.patch",
+      "patches/nfcd/02-dependencies.patch",
+      "patches/nfcd/03-service.patch",
+      "patches/nfcd/04-aid-owner.patch"
+    ],
+    "host_packages": [
+      {
+        "name": "bash",
+        "version": "5.2.37-2+b9",
+        "architecture": "amd64"
+      },
+      {
+        "name": "dpkg",
+        "version": "1.22.22",
+        "architecture": "amd64"
+      },
+      {
+        "name": "binutils-aarch64-linux-gnu",
+        "version": "2.44-3",
+        "architecture": "amd64"
+      },
+      {
+        "name": "gcc-14-aarch64-linux-gnu",
+        "version": "14.2.0-19cross1",
+        "architecture": "amd64"
+      },
+      {
+        "name": "make",
+        "version": "4.4.1-2",
+        "architecture": "amd64"
+      },
+      {
+        "name": "perl",
+        "version": "5.40.1-6+deb13u1",
+        "architecture": "amd64"
+      },
+      {
+        "name": "python3",
+        "version": "3.13.5-1",
+        "architecture": "amd64"
+      }
+    ],
+    "sysroot_packages": [
+      {
+        "name": "debhelper",
+        "version": "13.24.2",
+        "architecture": "all"
+      },
+      {
+        "name": "pkgconf",
+        "version": "1.8.1-4",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libglib2.0-dev",
+        "version": "2.84.4-3~deb13u5",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libglib2.0-0t64",
+        "version": "2.84.4-3~deb13u5",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libglibutil-dev",
+        "version": "1.0.83-4~bpo13+1",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libglibutil1",
+        "version": "1.0.83-4~bpo13+1",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libnfcdef-dev",
+        "version": "1.1.0+x23.1",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libnfcdef",
+        "version": "1.1.0+x23.1",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libncicore-dev",
+        "version": "1.1.32+x23.1",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libncicore",
+        "version": "1.1.32+x23.1",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libmagic-dev",
+        "version": "1:5.46-5",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libmagic1t64",
+        "version": "1:5.46-5",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libc6-dev",
+        "version": "2.41-12+deb13u5",
+        "architecture": "arm64"
+      },
+      {
+        "name": "libc6",
+        "version": "2.41-12+deb13u5",
+        "architecture": "arm64"
+      }
+    ],
+    "build_command": [
+      "make",
+      "-f",
+      "debian/rules",
+      "binary-arch",
+      "CROSS_COMPILE=aarch64-linux-gnu-",
+      "KEEP_SYMBOLS=1"
+    ],
+    "environment": {
+      "DEB_BUILD_ARCH": "amd64",
+      "DEB_HOST_ARCH": "arm64",
+      "DEB_HOST_GNU_TYPE": "aarch64-linux-gnu",
+      "PERL5LIB": "${SYSROOT}/usr/share/perl5",
+      "DH_AUTOSCRIPTDIR": "${SYSROOT}/usr/share/debhelper/autoscripts",
+      "PKG_CONFIG_SYSROOT_DIR": "${SYSROOT}",
+      "PKG_CONFIG_LIBDIR": "${SYSROOT}/usr/lib/aarch64-linux-gnu/pkgconfig:${SYSROOT}/usr/share/pkgconfig",
+      "DEB_BUILD_OPTIONS": "parallel=4 nocheck",
+      "DEB_CFLAGS_MAINT_APPEND": "--sysroot=${SYSROOT}",
+      "DEB_LDFLAGS_MAINT_APPEND": "--sysroot=${SYSROOT}"
+    },
+    "packaging_adapters": {
+      "pkg-config": "#!/bin/sh\nexec ${QEMU} -L ${SYSROOT} ${SYSROOT}/usr/bin/pkgconf \"$@\"\n",
+      "gdbus-codegen": "#!/bin/sh\nexec /usr/bin/python3 -B ${SYSROOT}/usr/bin/gdbus-codegen \"$@\"\n",
+      "dpkg-query": "#!/usr/bin/python3\nimport subprocess,sys\nroot='${SYSROOT}'\nargs=sys.argv[1:]\nsearch='--search' in args or '-S' in args\nmapped=[arg[len(root):] if search and arg.startswith(root+'/') else arg for arg in args]\nresult=subprocess.run(['/usr/bin/dpkg-query','--admindir='+root+'/var/lib/dpkg',*mapped],capture_output=True)\nout=result.stdout\nif search:\n lines=[]\n for line in out.decode().splitlines(keepends=True):\n  if ': /' in line:\n   package,path=line.split(': ',1); line=package+': '+root+path\n  lines.append(line)\n out=''.join(lines).encode()\nsys.stdout.buffer.write(out); sys.stderr.buffer.write(result.stderr); sys.exit(result.returncode)\n",
+      "dpkg-shlibdeps": "#!/bin/sh\nexec /usr/bin/dpkg-shlibdeps --admindir=${SYSROOT}/var/lib/dpkg -l${SYSROOT}/usr/lib/aarch64-linux-gnu -l${SYSROOT}/usr/lib \"$@\"\n",
+      "dwz": "#!/bin/sh\nexec ${QEMU} -L ${SYSROOT} ${SYSROOT}/usr/bin/dwz \"$@\"\n",
+      "dh_helpers": "Symlinks to ${SYSROOT}/usr/bin/dh* Perl scripts; PERL5LIB and DH_AUTOSCRIPTDIR above select their matching data."
+    },
+    "verification": [
+      "Pinned source and exact patch postimages verified",
+      "All package ELF files are AArch64 without host RPATH/RUNPATH or embedded sysroot path",
+      "Target dynamic loader resolved dependencies of all six packaged executables without invoking program entry",
+      "Package dependencies, file inventory, modes, maintainer scripts and exported ABI match the previous x23.1 packages",
+      "core_manager: 8 passed; dbus_service_plugin: 20 passed via explicit QEMU, without registering binfmt",
+      "No daemon start, target installation or phone operation during build"
+    ],
+    "artifacts": [
+      "nfcd_2+z2+1.2.6+x23.2_arm64.deb",
+      "nfcd-tools_2+z2+1.2.6+x23.2_arm64.deb"
+    ],
+    "paths": {
+      "SYSROOT": "/root/nfc-build/chroot",
+      "QEMU": "/root/nfc-build/host/root/usr/bin/qemu-aarch64"
+    },
+    "adapter_template_note": "Replace ${SYSROOT} and ${QEMU} with the absolute paths above or their verified equivalents before writing executable adapter files."
+  }
+}

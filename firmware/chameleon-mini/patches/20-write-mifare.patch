@@ -1,0 +1,538 @@
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -1,213 +1,217 @@
+ #if defined(CONFIG_ISO14443A_READER_SUPPORT) || defined(CONFIG_ISO14443A_SNIFF_SUPPORT)
+ 
+ #include "Reader14443A.h"
+ #include "LEDHook.h"
+ #include "Application.h"
+ #include "ISO14443-3A.h"
+ #include "../Codec/Reader14443-2A.h"
+ #include "Crypto1.h"
+ #include "StandaloneClone.h"
+ #include "../System.h"
+ #include "../Random.h"
+ 
+ #include "../Terminal/Terminal.h"
+ 
+ #define CHECK_BCC(B) ((B[0] ^ B[1] ^ B[2] ^ B[3]) == B[4])
+ #define IS_CASCADE_BIT_SET(buf) (buf[0] & 0x04)
+ #define IS_ISO14443A_4_COMPLIANT(buf) (buf[0] & 0x20)
+ 
+ #define TRYCOUNT_MAX    16
+ 
+ #define FLAGS_MASK		0x03
+ #define FLAGS_PARITY_OK	0x01
+ #define FLAGS_NO_DATA	0x02
+ 
+ // TODO replace remaining magic numbers
+ 
+ uint8_t ReaderSendBuffer[CODEC_BUFFER_SIZE];
+ uint16_t ReaderSendBitCount;
+ uint8_t ReaderKeyCount;
+ 
+ static bool Selected = false;
+ Reader14443Command Reader14443CurrentCommand = Reader14443_Do_Nothing;
+ 
+ static enum {
+     STATE_IDLE,
+     STATE_HALT,
+     STATE_READY,
+     STATE_ACTIVE_CL1, // must be ordered sequentially
+     STATE_ACTIVE_CL2,
+     STATE_ACTIVE_CL3,
+     STATE_SAK_CL1, // must be ordered sequentially
+     STATE_SAK_CL2,
+     STATE_SAK_CL3,
+     STATE_ATS,
+     STATE_DESELECT,
+     STATE_DESFIRE_INFO,
+     STATE_UL_C_AUTH,
+     STATE_UL_EV1_GETVERSION,
+     STATE_END
+ } ReaderState = STATE_IDLE;
+ 
+ static struct {
+     uint16_t ATQA;
+     uint8_t SAK;
+     uint8_t UID[10];
+     enum {
+         UIDSize_No_UID = 0,
+         UIDSize_Single = 4,
+         UIDSize_Double = 7,
+         UIDSize_Triple = 10
+     } UIDSize;
+ } CardCharacteristics = {0};
+ 
+ typedef enum {
+     CardType_NXP_MIFARE_Mini = 0, // do NOT assign another CardType item with a specific value since there are loops over this type
+     CardType_NXP_MIFARE_Classic_1k,
+     CardType_NXP_MIFARE_Classic_4k,
+     CardType_NXP_MIFARE_Ultralight,
+ //	CardType_NXP_MIFARE_Ultralight_C,
+ //	CardType_NXP_MIFARE_Ultralight_EV1,
+     CardType_NXP_MIFARE_DESFire,
+     CardType_NXP_MIFARE_DESFire_EV1,
+     CardType_IBM_JCOP31,
+     CardType_IBM_JCOP31_v241,
+     CardType_IBM_JCOP41_v22,
+     CardType_IBM_JCOP41_v231,
+     CardType_Infineon_MIFARE_Classic_1k,
+     CardType_Gemplus_MPCOS,
+     CardType_Innovision_Jewel,
+     CardType_Nokia_MIFARE_Classic_4k_emulated_6212,
+     CardType_Nokia_MIFARE_Classic_4k_emulated_6131
+ } CardType;
+ 
+ typedef struct {
+     uint16_t ATQA;
+     bool ATQARelevant;
+ 
+     uint8_t SAK;
+     bool SAKRelevant;
+ 
+     uint8_t ATS[16];
+     uint8_t ATSSize;
+     bool ATSRelevant;
+ 
+     char Manufacturer[16];
+     char Type[64];
+ } CardIdentificationType;
+ 
+ static const CardIdentificationType PROGMEM CardIdentificationList[] = {
+     [CardType_NXP_MIFARE_Mini] 				= { .ATQA = 0x0004, .ATQARelevant = true, .SAK = 0x09, .SAKRelevant = true, .ATSRelevant = false, .Manufacturer = "NXP", .Type = "MIFARE Mini" },
+     [CardType_NXP_MIFARE_Classic_1k] 		= { .ATQA = 0x0004, .ATQARelevant = true, .SAK = 0x08, .SAKRelevant = true, .ATSRelevant = false, .Manufacturer = "NXP", .Type = "MIFARE Classic 1k" },
+     [CardType_NXP_MIFARE_Classic_4k] 		= { .ATQA = 0x0002, .ATQARelevant = true, .SAK = 0x18, .SAKRelevant = true, .ATSRelevant = false, .Manufacturer = "NXP", .Type = "MIFARE Classic 4k" },
+     [CardType_NXP_MIFARE_Ultralight]        = { .ATQA = 0x0044, .ATQARelevant = true, .SAK = 0x00, .SAKRelevant = true, .ATSRelevant = false, .Manufacturer = "NXP", .Type = "MIFARE Ultralight" },
+     //[CardType_NXP_MIFARE_Ultralight_C]      = { .ATQA=0x0044, .ATQARelevant=true, .SAK=0x00, .SAKRelevant=true, .ATSRelevant=false, .Manufacturer="NXP", .Type="MIFARE Ultralight C" },
+     //[CardType_NXP_MIFARE_Ultralight_EV1]    = { .ATQA=0x0044, .ATQARelevant=true, .SAK=0x00, .SAKRelevant=false, .ATSRelevant=false, .Manufacturer="NXP", .Type="MIFARE Ultralight EV1" },
+     // for the following two, setting ATSRelevant to true would cause checking the ATS value, but the NXP paper for distinguishing cards does not recommend this
+     [CardType_NXP_MIFARE_DESFire] 			= { .ATQA = 0x0344, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = false, .ATSSize = 5, .ATS = {0x75, 0x77, 0x81, 0x02, 0x80}, .Manufacturer = "NXP", .Type = "MIFARE DESFire" },
+     [CardType_NXP_MIFARE_DESFire_EV1] 		= { .ATQA = 0x0344, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = false, .ATSSize = 5, .ATS = {0x75, 0x77, 0x81, 0x02, 0x80}, .Manufacturer = "NXP", .Type = "MIFARE DESFire EV1" },
+     [CardType_IBM_JCOP31] 					= { .ATQA = 0x0304, .ATQARelevant = true, .SAK = 0x28, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 9, .ATS = {0x38, 0x77, 0xb1, 0x4a, 0x43, 0x4f, 0x50, 0x33, 0x31}, .Manufacturer = "IBM", .Type = "JCOP31" },
+     [CardType_IBM_JCOP31_v241] 				= { .ATQA = 0x0048, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 12, .ATS = {0x78, 0x77, 0xb1, 0x02, 0x4a, 0x43, 0x4f, 0x50, 0x76, 0x32, 0x34, 0x31}, .Manufacturer = "IBM", .Type = "JCOP31 v2.4.1" },
+     [CardType_IBM_JCOP41_v22] 				= { .ATQA = 0x0048, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 12, .ATS = {0x38, 0x33, 0xb1, 0x4a, 0x43, 0x4f, 0x50, 0x34, 0x31, 0x56, 0x32, 0x32}, .Manufacturer = "IBM", .Type = "JCOP41 v2.2" },
+     [CardType_IBM_JCOP41_v231] 				= { .ATQA = 0x0004, .ATQARelevant = true, .SAK = 0x28, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 13, .ATS = {0x38, 0x33, 0xb1, 0x4a, 0x43, 0x4f, 0x50, 0x34, 0x31, 0x56, 0x32, 0x33, 0x31}, .Manufacturer = "IBM", .Type = "JCOP41 v2.3.1" },
+     [CardType_Infineon_MIFARE_Classic_1k] 	= { .ATQA = 0x0004, .ATQARelevant = true, .SAK = 0x88, .SAKRelevant = true, .ATSRelevant = false, .Manufacturer = "Infineon", .Type = "MIFARE Classic 1k" },
+     [CardType_Gemplus_MPCOS] 				= { .ATQA = 0x0002, .ATQARelevant = true, .SAK = 0x98, .SAKRelevant = true, .ATSRelevant = false, .Manufacturer = "Gemplus", .Type = "MPCOS" },
+     [CardType_Innovision_Jewel] 			= { .ATQA = 0x0C00, .ATQARelevant = true, .SAKRelevant = false, .ATSRelevant = false, .Manufacturer = "Innovision R&T", .Type = "Jewel" },
+     [CardType_Nokia_MIFARE_Classic_4k_emulated_6212] = { .ATQA = 0x0002, .ATQARelevant = true, .SAK = 0x38, .SAKRelevant = true, .ATSRelevant = false, .Manufacturer = "Nokia", .Type = "MIFARE Classic 4k - emulated (6212 Classic)" },
+     [CardType_Nokia_MIFARE_Classic_4k_emulated_6131] = { .ATQA = 0x0008, .ATQARelevant = true, .SAK = 0x38, .SAKRelevant = true, .ATSRelevant = false, .Manufacturer = "Nokia", .Type = "MIFARE Classic 4k - emulated (6131 NFC)" }
+ };
+ 
+ static CardType CardCandidates[ARRAY_COUNT(CardIdentificationList)];
+ static uint8_t CardCandidatesIdx = 0;
+ 
+ static enum {
+     LOGIN_SELECT,
+     LOGIN_NONCE,
+     LOGIN_ANSWER
+ } LoginState;
+ static uint8_t LoginKey, LoginTries;
+ uint8_t ReadCount;
+ static uint8_t ReadDump[240], ReadIndex, ReadTries, ReadNonce[4];
+-static enum { READ_SELECT, READ_NONCE, READ_AUTH, READ_DATA } ReadState;
++static enum { READ_SELECT, READ_NONCE, READ_AUTH, READ_DATA, READ_WRITE_ACK, READ_WRITE_DONE } ReadState;
+ 
+ uint16_t addParityBits(uint8_t *Buffer, uint16_t BitCount) {
+     if (BitCount == 7)
+         return 7;
+     if (BitCount % 8)
+         return BitCount;
+     uint8_t *currByte, * tmpByte;
+     uint8_t *const lastByte = Buffer + BitCount / 8 + BitCount / 64; // starting address + number of bytes + number of parity bytes
+     currByte = Buffer + BitCount / 8 - 1;
+     uint8_t parity;
+     memset(currByte + 1, 0, lastByte - currByte); // zeroize all bytes used for parity bits
+     while (currByte >= Buffer) { // loop over all input bytes
+         parity = OddParityBit(*currByte); // get parity bit
+         tmpByte = lastByte;
+         while (tmpByte > currByte) { // loop over all bytes from the last byte to the current one -- shifts the whole byte string
+             *tmpByte <<= 1; // shift this byte
+             *tmpByte |= (*(tmpByte - 1) & 0x80) >> 7; // insert the last bit from the previous byte
+             tmpByte--; // go to the previous byte
+         }
+         *(++tmpByte) &= 0xFE; // zeroize the bit, where we want to put the parity bit
+         *tmpByte |= parity & 1; // add the parity bit
+         currByte--; // go to previous input byte
+     }
+     return BitCount + (BitCount / 8);
+ }
+ 
+ uint16_t removeParityBits(uint8_t *Buffer, uint16_t BitCount) {
+     // Short frame, no parity bit is added
+     if (BitCount == 7)
+         return 7;
+ 
+     uint16_t i;
+     for (i = 0; i < (BitCount / 9); i++) {
+         Buffer[i] = (Buffer[i + i / 8] >> (i % 8));
+         if (i % 8)
+             Buffer[i] |= (Buffer[i + i / 8 + 1] << (8 - (i % 8)));
+     }
+     return BitCount / 9 * 8;
+ }
+ 
+ bool checkParityBits(uint8_t *Buffer, uint16_t BitCount) {
+     if (BitCount == 7)
+         return true;
+ 
+     //if (BitCount % 9 || BitCount == 0)
+     //	return false;
+ 
+     uint16_t i;
+     uint8_t currentByte, parity;
+     for (i = 0; i < (BitCount / 9); i++) {
+         currentByte = (Buffer[i + i / 8] >> (i % 8));
+         if (i % 8)
+             currentByte |= (Buffer[i + i / 8 + 1] << (8 - (i % 8)));
+         parity = OddParityBit(currentByte);
+         if (((Buffer[i + i / 8 + 1] >> (i % 8)) ^ parity) & 1) {
+             return false;
+         }
+     }
+     return true;
+ }
+ 
+ void Reader14443AAppTimeout(void) {
+     Reader14443AAppReset();
+     Reader14443ACodecReset();
+     ReaderState = STATE_IDLE;
+ }
+ 
+ void Reader14443AAppInit(void) {
+     ReaderState = STATE_IDLE;
+ }
+ 
+ void Reader14443AAppReset(void) {
++    if (Reader14443CurrentCommand == Reader14443_Write_Mf) {
++        memset(ReaderSendBuffer, 0, 24);
++        Reader_FWT = ISO14443A_RX_PENDING_TIMEOUT;
++    }
+     ReaderState = STATE_IDLE;
+     Reader14443CurrentCommand = Reader14443_Do_Nothing;
+     Selected = false;
+     LoginState = LOGIN_SELECT;
+     LoginKey = 0;
+     LoginTries = 0;
+     ReadState = READ_SELECT;
+     ReadTries = 0;
+ }
+ 
+@@ -582,96 +586,132 @@
++/* Complete one known-key write; no retries after authentication or either ACK. */
++static uint16_t Reader14443A_WriteEnd(bool Written) {
++    Reader14443AAppReset();
++    Reader14443ACodecReset();
++    CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, Written ? "OK" : "WRITEFAILED");
++    return 0;
++}
++
+ /* The answer of the terminal is the blocks as hex, or NO DATA */
+ static uint16_t Reader14443A_ReadEnd(bool Found) {
+     char Answer[2 * sizeof(ReadDump) + 2] = "NO DATA";
+     if (Found) {
+         BufferToHexString(Answer, sizeof(Answer), ReadDump, ReadCount * 16);
+     }
+     CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, Answer);
+     Reader14443AAppReset();
+     CodecReaderFieldStop();
+     return 0;
+ }
+ 
+ /* Sends the command to read one block, encrypted with the running key stream */
+ static uint16_t ReadBlock(uint8_t *Buffer, uint8_t Block) {
+     Buffer[0] = 0x30;
+     Buffer[1] = Block;
+     ISO14443AAppendCRCA(Buffer, 2);
+     addParityBits(Buffer, 4 * BITS_PER_BYTE);
+     Crypto1EncryptWithParity(Buffer, 4 * 9);
+     return 4 * 9;
+ }
+ 
+ /* Reads blocks of one sector of a MIFARE Classic card after a login with a known key.
+  * ReaderSendBuffer: command 60 or 61, first block, number of blocks, then the six key bytes. */
+ static uint16_t Reader14443A_ReadMf(uint8_t *Buffer, uint16_t BitCount) {
+     uint8_t Expected[4], i;
+ 
++    if (ReadState == READ_WRITE_ACK || ReadState == READ_WRITE_DONE) {
++        // A short encrypted ACK has no parity and consumes exactly four stream bits.
++        if (BitCount != 4 || ((Buffer[0] ^ Crypto1Nibble()) & 0x0F) != 0x0A)
++            return Reader14443A_WriteEnd(false);
++        if (ReadState == READ_WRITE_DONE)
++            return Reader14443A_WriteEnd(true);
++        memcpy(Buffer, &ReaderSendBuffer[8], 16);
++        ISO14443AAppendCRCA(Buffer, 16);
++        addParityBits(Buffer, 18 * BITS_PER_BYTE);
++        Crypto1EncryptWithParity(Buffer, 18 * 9);
++        ReadState = READ_WRITE_DONE;
++        Reader_FWT = 10; // bounded wait for the card's EEPROM write completion
++        return 18 * 9;
++    }
++
+     if (ReadState == READ_DATA) {
+         if (BitCount == 18 * 9) {
+             Crypto1EncryptWithParity(Buffer, 18 * 9);
+             if (checkParityBits(Buffer, BitCount)) {
+                 removeParityBits(Buffer, BitCount);
+                 if (ISO14443_CRCA(Buffer, 18) == 0) {
+                     memcpy(&ReadDump[ReadIndex * 16], Buffer, 16);
+                     if (++ReadIndex >= ReadCount) {
+                         return Reader14443A_ReadEnd(true);
+                     }
+                     return ReadBlock(Buffer, ReaderSendBuffer[1] + ReadIndex);
+                 }
+             }
+         }
+         return Reader14443A_ReadEnd(false);
+     }
+ 
+     if (ReadState == READ_AUTH) {
+         ReadState = READ_SELECT;
+         if (BitCount == 4 * 9) {
+             Crypto1EncryptWithParity(Buffer, 4 * 9);
+             memcpy(Expected, ReadNonce, 4);
+             Crypto1PRNG(Expected, 96);
+             if (checkParityBits(Buffer, BitCount)) {
+                 removeParityBits(Buffer, BitCount);
+                 if (!memcmp(Buffer, Expected, 4)) {
++                    if (Reader14443CurrentCommand == Reader14443_Write_Mf) {
++                        Buffer[0] = 0xA0;
++                        Buffer[1] = ReaderSendBuffer[1];
++                        ISO14443AAppendCRCA(Buffer, 2);
++                        addParityBits(Buffer, 4 * BITS_PER_BYTE);
++                        Crypto1EncryptWithParity(Buffer, 4 * 9);
++                        ReadState = READ_WRITE_ACK;
++                        return 4 * 9;
++                    }
+                     ReadIndex = 0;
+                     ReadState = READ_DATA;
+                     return ReadBlock(Buffer, ReaderSendBuffer[1]);
+                 }
+             }
+         }
+-        return Reader14443A_ReadEnd(false);
++        return Reader14443CurrentCommand == Reader14443_Write_Mf ?
++               Reader14443A_WriteEnd(false) : Reader14443A_ReadEnd(false);
+     }
+ 
+     if (ReadState == READ_NONCE) {
+         ReadState = READ_SELECT;
+         if (BitCount == 4 * 9 && checkParityBits(Buffer, BitCount)) {
+             removeParityBits(Buffer, BitCount);
+             memcpy(ReadNonce, Buffer, 4);
+             memcpy(Expected, ReadNonce, 4);
+-            Crypto1Setup(&ReaderSendBuffer[3], &CardCharacteristics.UID[CardCharacteristics.UIDSize - 4], Expected);
++            Crypto1Setup(&ReaderSendBuffer[Reader14443CurrentCommand == Reader14443_Write_Mf ? 2 : 3],
++                         &CardCharacteristics.UID[CardCharacteristics.UIDSize - 4], Expected);
+             for (i = 0; i < 4; i++) {
+                 Buffer[i] = RandomGetByte();
+             }
+             memcpy(&Buffer[4], ReadNonce, 4);
+             Crypto1PRNG(&Buffer[4], 64);
+             addParityBits(Buffer, 8 * BITS_PER_BYTE);
+             Crypto1ReaderAuthWithParity(Buffer);
+             ReadState = READ_AUTH;
+             return 8 * 9;
+         }
+-        return Reader14443A_ReadEnd(false);
++        return Reader14443CurrentCommand == Reader14443_Write_Mf ?
++               Reader14443A_WriteEnd(false) : Reader14443A_ReadEnd(false);
+     }
+ 
+     if (ReaderState <= STATE_HALT && ++ReadTries > 50) {
+-        return Reader14443A_ReadEnd(false);
++        return Reader14443CurrentCommand == Reader14443_Write_Mf ?
++               Reader14443A_WriteEnd(false) : Reader14443A_ReadEnd(false);
+     }
+     BitCount = Reader14443A_Select(Buffer, BitCount);
+     if (!Selected) {
+         return BitCount;
+     }
+     Buffer[0] = ReaderSendBuffer[0];
+     Buffer[1] = ReaderSendBuffer[1];
+     ISO14443AAppendCRCA(Buffer, 2);
+     ReadState = READ_NONCE;
+     return addParityBits(Buffer, 4 * BITS_PER_BYTE);
+ }
+ 
+@@ -678,7 +718,8 @@
+ uint16_t Reader14443AAppProcess(uint8_t *Buffer, uint16_t BitCount) {
+     switch (Reader14443CurrentCommand) {
+         case Reader14443_Check_Keys:
+             return Reader14443A_CheckKeys(Buffer, BitCount);
+         case Reader14443_Read_Mf:
++        case Reader14443_Write_Mf:
+             return Reader14443A_ReadMf(Buffer, BitCount);
+ 
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.h
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.h
+@@ -1,46 +1,47 @@
+ #ifndef READER14443A_H
+ #define READER14443A_H
+ 
+ #include "Application.h"
+ #include "Codec/Codec.h"
+ 
+ #define CRC_INIT 0x6363
+ 
+ extern uint8_t ReaderSendBuffer[];
+ extern uint16_t ReaderSendBitCount;
+ 
+ /* CHECK_KEYS: 60 or 61, the block and keys of six bytes in ReaderSendBuffer */
+ #define READER_KEYS_MAX     40
+ extern uint8_t ReaderKeyCount;
+ /* READ_MF: number of blocks to read */
+ extern uint8_t ReadCount;
+ 
+ void Reader14443AAppInit(void);
+ void Reader14443AAppReset(void);
+ void Reader14443AAppTask(void);
+ void Reader14443AAppTick(void);
+ void Reader14443AAppTimeout(void);
+ 
+ uint16_t Reader14443AAppProcess(uint8_t *Buffer, uint16_t BitCount);
+ 
+ uint16_t addParityBits(uint8_t *Buffer, uint16_t bits);
+ uint16_t removeParityBits(uint8_t *Buffer, uint16_t BitCount);
+ bool checkParityBits(uint8_t *Buffer, uint16_t BitCount);
+ uint16_t ISO14443_CRCA(uint8_t *Buffer, uint8_t ByteCount);
+ 
+ typedef enum {
+     Reader14443_Do_Nothing,
+     Reader14443_Send,
+     Reader14443_Send_Raw,
+     Reader14443_Get_UID,
+     Reader14443_Autocalibrate,
+     Reader14443_Read_MF_Ultralight,
+     Reader14443_Identify,
+     Reader14443_Identify_Clone,
+     Reader14443_Clone_MF_Ultralight,
+     Reader14443_Check_Keys,
+-    Reader14443_Read_Mf
++    Reader14443_Read_Mf,
++    Reader14443_Write_Mf
+ } Reader14443Command;
+ 
+ 
+ #endif //READER14443A_H
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -281,6 +281,13 @@
+         .ExecParamFunc = CommandExecParamReadMf,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
++    },
++    {
++        .Command    = COMMAND_WRITE_MF,
++        .ExecFunc   = NO_FUNCTION,
++        .ExecParamFunc = CommandExecParamWriteMf,
++        .SetFunc    = NO_FUNCTION,
++        .GetFunc    = NO_FUNCTION
+     },
+     {
+         .Command	= COMMAND_GETUID,
+@@ -403,6 +410,7 @@
+ uint16_t TerminalBufferIdx = 0;
+ 
+ void (*CommandLinePendingTaskTimeout)(void) = NO_FUNCTION;  // gets called on Timeout
++const char *CommandLinePendingTaskTimeoutMessage = NULL; // optional fixed PROGMEM reply
+ static bool TaskPending = false;
+ static uint16_t TaskPendingSince;
+ 
+@@ -455,6 +463,7 @@
+         TaskPendingSince = SystemGetSysTick();
+     } else {
+         CommandLinePendingTaskTimeout = NO_FUNCTION;
++        CommandLinePendingTaskTimeoutMessage = NULL;
+     }
+ 
+     /* This delimiter has not been registered with this command */
+@@ -568,10 +577,16 @@
+ 
+ INLINE void Timeout(void) {
+     void (*TimeoutCallback)(void) = CommandLinePendingTaskTimeout;
++    const char *TimeoutMessage = CommandLinePendingTaskTimeoutMessage;
+     CommandLinePendingTaskTimeout = NO_FUNCTION;
++    CommandLinePendingTaskTimeoutMessage = NULL;
+     TaskPending = false;
+-    TerminalSendStringP(GetStatusMessageP(COMMAND_ERR_TIMEOUT_ID));
++    TerminalSendStringP(GetStatusMessageP(TimeoutMessage ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_TIMEOUT_ID));
+     TerminalSendStringP(PSTR(STATUS_MESSAGE_TRAILER));
++    if (TimeoutMessage) {
++        TerminalSendStringP(TimeoutMessage);
++        TerminalSendStringP(PSTR(OPTIONAL_ANSWER_TRAILER));
++    }
+ 
+     if (TimeoutCallback != NO_FUNCTION) {
+         TimeoutCallback(); // the retired task cannot clear a replacement handler
+@@ -589,6 +604,7 @@
+ void CommandLinePendingTaskBreak(void) {
+     if (!TaskPending) {
+         CommandLinePendingTaskTimeout = NO_FUNCTION;
++        CommandLinePendingTaskTimeoutMessage = NULL;
+         return;
+     }
+ 
+@@ -600,6 +616,7 @@
+         return;
+     TaskPending = false;
+     CommandLinePendingTaskTimeout = NO_FUNCTION;
++    CommandLinePendingTaskTimeoutMessage = NULL;
+ 
+     TerminalSendStringP(GetStatusMessageP(ReturnStatusID));
+     TerminalSendStringP(PSTR(STATUS_MESSAGE_TRAILER));
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.h
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.h
+@@ -21,6 +21,7 @@
+ /* Functions for timeout commands */
+ void CommandLinePendingTaskFinished(CommandStatusIdType ReturnStatusID, char const *const OutMessage);  // must be called, when the intended task is finished
+ extern void (*CommandLinePendingTaskTimeout)(void);  // gets called on timeout to end the pending task
++extern const char *CommandLinePendingTaskTimeoutMessage; // optional fixed PROGMEM timeout reply
+ void CommandLinePendingTaskBreak(void); // this manually triggers a timeout
+ 
+ #endif /* COMMANDLINE_H_ */
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.c
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.c
+@@ -597,6 +597,29 @@
+ #endif
+ }
+ 
++/* WRITE_MF: exactly auth(60/61), block, six key bytes and sixteen data bytes. */
++CommandStatusIdType CommandExecParamWriteMf(char *OutMessage, const char *InParams) {
++#ifndef CONFIG_ISO14443A_READER_SUPPORT
++    return COMMAND_ERR_INVALID_USAGE_ID;
++#else
++    if (GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER)
++        return COMMAND_ERR_INVALID_USAGE_ID;
++    if (strlen(InParams) != 48)
++        return COMMAND_ERR_INVALID_PARAM_ID;
++    if (HexStringToBuffer(ReaderSendBuffer, 24, InParams) != 24 ||
++            (ReaderSendBuffer[0] & 0xFE) != 0x60) {
++        memset(ReaderSendBuffer, 0, 24);
++        return COMMAND_ERR_INVALID_PARAM_ID;
++    }
++    ApplicationReset();
++    Reader14443CurrentCommand = Reader14443_Write_Mf;
++    Reader14443ACodecStart();
++    CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
++    CommandLinePendingTaskTimeoutMessage = PSTR("WRITEFAILED");
++    return TIMEOUT_COMMAND;
++#endif
++}
++
+ CommandStatusIdType CommandExecGetUid(char *OutMessage) { // this function is for reading the uid in reader mode
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.h
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.h
+@@ -171,6 +171,9 @@
+ #define COMMAND_READ_MF		"READ_MF"
+ CommandStatusIdType CommandExecParamReadMf(char *OutMessage, const char *InParams);
+ 
++#define COMMAND_WRITE_MF       "WRITE_MF"
++CommandStatusIdType CommandExecParamWriteMf(char *OutMessage, const char *InParams);
++
+ #define COMMAND_GETUID		"GETUID"
+ CommandStatusIdType CommandExecGetUid(char *OutMessage);
+ 

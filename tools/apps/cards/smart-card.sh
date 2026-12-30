@@ -9,12 +9,13 @@ COMMENT="Chip cards in a USB reader: kind of card, applications, certificates"
 COLOR="#613583"
 ICON='<rect x="26" y="38" width="76" height="52" rx="7"/><rect x="38" y="54" width="20" height="18" rx="3"/><path d="M70 76h20"/>'
 ORDER=168
-PACKAGES="pcscd libccid pcsc-tools opensc openssl python3-pyscard"
+PACKAGES="pcscd libccid pcsc-tools opensc openssl python3-pyscard python3-fido2"
 ROOT=no
 
 PCSCD=/etc/systemd/system/pcscd.service.d/dkit.conf
 ACCESS=/etc/polkit-1/rules.d/50-dkit-smart-card.rules
-MANAGED="$PCSCD"
+MANAGED="$PCSCD $ACCESS"
+SERVICES="system:pcscd.service system:pcscd.socket"
 
 integrate() { # without smart-card.so the answers of every card are lost, see smart-card.c
 	cmp -s "$APP_DIR/smart-card.so" "$APP_DEST/smart-card.so" && mkdir -p "${PCSCD%/*}" &&
@@ -33,10 +34,9 @@ polkit.addRule(function(action, subject) {
 		return polkit.Result.YES;
 });
 END
-	chmod 644 "$ACCESS"
+	chmod 644 "$ACCESS" || return 1
 	# a reader that was plugged in before the packages came does not belong to pcscd yet
 	udevadm control --reload && udevadm trigger --subsystem-match=usb --property-match=DEVTYPE=usb_device && udevadm settle -t 10
-	return 0
 }
 remove() {
 	rm -f "$PCSCD" "$ACCESS"
@@ -45,6 +45,15 @@ remove() {
 }
 
 run() {
+	if [ "${1:-}" = fido ]; then
+		shift
+		PYTHONPATH="$DIR" python3 -m lib.cards.fido_client "$@"
+		return
+	fi
+	if [ $# -gt 0 ]; then
+		OUT="$OUT" python3 "$APP_DIR/smart-card.py" "$@"
+		return
+	fi
 	echo "1  read the card and save a report"
 	echo "2  watch the reader: cards going in and out (Ctrl+C stops it)"
 	case "$(ask "Number, Enter = 1: ")" in

@@ -11,6 +11,11 @@ it on and adds that code, so `tcpdump`, `airodump-ng` and similar tools get
 could not scan after monitor mode, and `airodump-ng` did not start, because the
 driver told it that monitor mode is off.
 
+A separate [WPA3 version patch](patches/wpa3-version.patch) recognizes the version
+flag sent by modern wpa_supplicant for SAE. The original driver treated this flag
+as disabled WPA. The correction uses the existing RSN, SAE authentication and
+protected-management-frame paths. It does not change the monitor patch.
+
 ## What works
 
 Measured on the phone:
@@ -20,6 +25,11 @@ Measured on the phone:
 - management frames, control frames on 5 GHz, and the WPA handshake (EAPOL)
 - switching back: normal Wi-Fi connects again after a few seconds, without a
   restart
+
+With the WPA3 version patch, one reboot and one monitor-mode round trip passed on
+the X23 with Droidian 102 (2026-11-16), the pinned kernel and wpa_supplicant 2:2.11-7.
+The saved network connected using SAE, CCMP and PMF; it reconnected with the same
+profile after returning from monitor mode. This does not qualify every WPA3 access point.
 
 Limits:
 
@@ -43,6 +53,12 @@ warning and Droidian keeps the stock driver.
 
 The module replaces the stock driver once, at the first start of Droidian. The
 stock one stays next to it with the ending `.stock`.
+
+For an existing installation, do not rerun the OS installer to update this module.
+Keep the current module and the original `.stock`, verify the replacement against
+the running kernel, then replace only the module file and refresh that kernel's
+dependency index. The replacement takes effect after a normal reboot. Keep the
+original `.stock` unchanged so that the original driver remains available.
 
 To go back to the stock driver, run this in Droidian and restart the phone:
 
@@ -75,9 +91,23 @@ sudo systemctl start wpa_supplicant NetworkManager
 
 ## Build
 
-The [source manifest](source-manifest.json) binds the ten changed files to
-the kernel subtree. The [shared checks](../../build/README.md) require the
-whole checkout. Both entry points use the same diff and check file hashes.
+The [source manifest](source-manifest.json) binds the changed files and ordered
+patches to the kernel subtree. The [shared checks](../../build/README.md) require
+the whole checkout. Both entry points apply the same series and check file hashes.
+
+Preparation uses private staging directories and the shared build lock. It
+extracts fresh verified headers and source, then replaces the prepared pair.
+An interrupted replacement is restored before the next preparation or build.
+A failed compiler or symbol check cannot publish an earlier module. The
+`--update` operation retains the original five modules until the complete new
+set has been written and checked; interrupted recovery keeps its evidence.
+
+`03-patch.sh` applies the complete manifest-ordered series and checks every
+intermediate file hash and exact hunk position before changing source files.
+`04-build.sh` refuses an incomplete patched tree. Run `03-patch.sh` again to
+restore the affected files from verified pristine inputs after an interruption.
+The comparison output name `stock` instead requires verified pristine source;
+build it before applying patches, using a separate output from `monitor`.
 
 On Debian (also in WSL), as root, from this folder. The scripts work in
 `/root/x23` and need several GB there.
@@ -110,6 +140,7 @@ export. If a patch no longer fits, it stops and shows where.
 ## Files
 
 - `patches/monitor.patch` – the change to the `gen4m` source, 10 files
+- `patches/wpa3-version.patch` – recognize the WPA3 version flag in the existing RSN path
 - [`../toolchain`](../toolchain) – version of the kernel, compiler, headers and source, for all drivers
 - `build/01` to `04` – source tree, headers, patch, build; `05` compares the result with the
   stock driver, built the same way as `stock` before the patch

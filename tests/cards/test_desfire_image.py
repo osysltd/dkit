@@ -30,7 +30,8 @@ card = {
          'keyvalues': [aes_key, None, aes_key],
          'files': [
             {'no': 1, 'type': di.FILE_STANDARD, 'mode': 0, 'access': (0xEE, 0xEE), 'data': b'hello world'},
-            {'no': 2, 'type': di.FILE_VALUE, 'mode': 3, 'access': (0x00, 0x00), 'value': {'value': 1000, 'limit': 0}},
+            {'no': 2, 'type': di.FILE_VALUE, 'mode': 3, 'access': (0x00, 0x00),
+             'value': {'current': 1000, 'lower': -100, 'upper': 2000, 'credit': 0, 'limited': 0}},
          ]},
         {'aid': (0xAA, 0xBB, 0xCC), 'settings': 0x0F, 'keys': 2, 'keytype': di.KEY_TYPE_3K3DES,
          'keyvalues': [k3_key, k3_key],
@@ -65,7 +66,7 @@ ok('app1 has two files', a1 and len(a1['files']) == 2, a1 and len(a1['files']))
 f1 = a1 and next((f for f in a1['files'] if f['no'] == 1), None)
 ok('standard file data cloned', f1 and f1['type'] == di.FILE_STANDARD and f1['data'] == b'hello world', f1 and f1.get('data'))
 fv = a1 and next((f for f in a1['files'] if f['no'] == 2), None)
-ok('value file present', fv and fv['type'] == di.FILE_VALUE and fv['value']['value'] == 1000, fv and fv.get('value'))
+ok('value file present', fv and fv['type'] == di.FILE_VALUE and fv['value']['current'] == 1000, fv and fv.get('value'))
 ok('app2 found with 2 3K3DES keys', a2 and a2['keys'] == 2 and a2['keytype'] == di.KEY_TYPE_3K3DES, a2 and (a2['keys'], a2['keytype']))
 ok('app2 3K3DES key value kept (24 bytes)', a2 and a2['keyvalues'][0] == k3_key, a2 and len(a2['keyvalues'][0]))
 fb = a2 and a2['files'][0]
@@ -75,7 +76,9 @@ ok('backup file data cloned', fb and fb['type'] == di.FILE_BACKUP and fb['data']
 mapbytes = img[di.MAP_ADDR:di.MAP_ADDR + (di.HEAP_BLOCKS + 7) // 8]
 popcount = sum(bin(b).count('1') for b in mapbytes)
 picc_blocks = di.key_blocks(1 | di.KEY_TYPE_DES)  # the PICC master key is not charged
-ok('charged matches the map minus the PICC key block', got['charged'] == popcount - picc_blocks, (got['charged'], popcount, picc_blocks))
+descriptors = sum(len(app['files']) for app in card['apps'])  # firmware descriptors are uncharged
+ok('charged excludes PICC keys and file descriptors', got['charged'] == popcount - picc_blocks - descriptors,
+   (got['charged'], popcount, picc_blocks, descriptors))
 ok('charged within capacity', 0 < got['charged'] <= got['capacity'], got['charged'])
 
 # a sparse card (only an AID, nothing else) still builds and parses with safe defaults

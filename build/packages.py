@@ -1,12 +1,13 @@
-"""Acquire only approved package bytes, preserving prior files on failure."""
+"""Acquire only approved package bytes, preserving prior files on failure.
+
+packages.py CACHE MANIFEST: the pinned packages of a build component.
+"""
 
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "build"))
 from verify import check_file, read, require, safe
 
 
@@ -30,8 +31,11 @@ def acquire(folder, record):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: packages.py CACHE MANIFEST")
     cache = Path(sys.argv[1])
     cache.mkdir(parents=True, exist_ok=True)
     require(not cache.is_symlink(), f"linked package cache: {cache}")
-    for package in read(HERE / "source-manifest.json")["packages"]:
+    manifest = Path(sys.argv[2])
+    for package in read(manifest)["packages"]:
         acquire(cache, package)

@@ -1,82 +1,121 @@
 #!/bin/bash
-# Builds ../proxmark3-arm64.tar.xz, the client for the phone, and the firmware
-# ../fullimage.elf and ../bootrom.elf on a PC with Debian 13 (also in WSL). Needs the
-# packages git, make, g++, file, xz-utils and gcc-aarch64-linux-gnu. All other compilers
-# and headers are only unpacked in /root/x23/pm3, nothing is installed for them.
-set -e
+# Build pinned https://github.com/RfidResearchGroup/proxmark3 exports on the host.
+# --client-only never builds or publishes firmware. No packages are installed.
+set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 COMMIT=ddb90fe0ec55df48ca4304fcc2337de12593b80b
-W=/root/x23/pm3
+W=${PM3_BUILD_ROOT:-/root/x23/pm3}
 T=$W/tc
-R=$T/root
+R=$T/prepared/root
 A=aarch64-linux-gnu
 export LC_ALL=C TZ=UTC
+offline=no check=no client_only=no output=$HERE input_options=()
+while [ "$#" != 0 ]; do
+	case "$1" in
+	--offline) offline=yes; input_options+=(--offline);;
+	--check-inputs) check=yes;;
+	--client-only) client_only=yes;;
+	--output) shift; [ "$#" != 0 ] || { echo "--output requires a directory" >&2; exit 2; }; output=$(realpath -m -- "$1");;
+	--replace-cache) input_options+=(--replace-cache);;
+	*) echo "usage: $0 [--offline] [--check-inputs] [--replace-cache] [--client-only] [--output DIR]" >&2; exit 2;;
+	esac
+	shift
+done
 mkdir -p "$W" && cd "$W"
-
-# --- source
+exec 8< "$W"
+flock -n 8 || { echo "another Proxmark build owns $W" >&2; exit 1; }
+python3 -B "$HERE/build/inputs.py" "$T" "${input_options[@]}"
+[ "$check" = no ] || exit 0
 
 [ -d src ] || git init -q src
-git -C src cat-file -e "$COMMIT^{commit}" 2>/dev/null ||
+if ! git -C src cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+	[ "$offline" = no ] || { echo "missing pinned source in offline mode" >&2; exit 1; }
 	git -C src fetch -q --depth 1 https://github.com/RfidResearchGroup/proxmark3 "$COMMIT"
+fi
 python3 -B "$HERE/../../build/verify.py" firmware/proxmark3 --git src
-for d in client firmware; do
-	rm -rf "${W:?}/$d" && git -C src worktree prune && git -C src worktree add -q -f --detach "$W/$d" "$COMMIT"
-done
 
-# --- compilers
-
-if [ ! -e "$T/done" ]; then
-	rm -rf "${T:?}" && mkdir -p "$T"/{lists/partial,debs/partial,root,bin,armbin}
-	: > "$T/status"
-	echo "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.pgp arch=amd64,arm64] https://deb.debian.org/debian trixie main" > "$T/s.list"
-	apt=(apt-get -q -o "Dir::Etc::sourcelist=$T/s.list" -o Dir::Etc::sourceparts=/dev/null -o "Dir::State::lists=$T/lists"
-		-o "Dir::State::status=$T/status" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=
-		-o APT::Architectures::=amd64 -o APT::Architectures::=arm64 -o APT::Sandbox::User=root)
-	"${apt[@]}" update
-	(cd "$T/debs" && "${apt[@]}" download gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-dev libnewlib-arm-none-eabi \
-		g++-14-$A libstdc++-14-dev-arm64-cross linux-libc-dev \
-		{libc6-dev,libc6,libgcc-14-dev,libgcc-s1,libstdc++-14-dev,libstdc++6,libatomic1,libcrypt-dev}:arm64 \
-		{libreadline-dev,libreadline8t64,libncurses-dev,libtinfo6,libbz2-dev,libbz2-1.0,liblz4-dev,liblz4-1,libxxhash0,zlib1g-dev,zlib1g}:arm64)
-	for d in "$T"/debs/*.deb; do dpkg-deb -x "$d" "$R"; done
-	[ -e "$R/lib" ] || ln -s usr/lib "$R/lib"
-	cp -an /usr/lib/gcc-cross/$A/14/. "$R/usr/lib/gcc-cross/$A/14/"
-	cp -an /usr/libexec/gcc-cross/$A/14/. "$R/usr/libexec/gcc-cross/$A/14/"
-	mkdir -p "$R/usr/$A/bin"
-	for x in as ld ld.bfd ar nm ranlib; do ln -sfn "/usr/bin/$A-$x" "$R/usr/$A/bin/$x"; done
-	printf '#!/bin/sh\nexec %s --sysroot=%s "$@"\n' "/usr/bin/$A-gcc" "$R" > "$T/bin/a64gcc"
-	printf '#!/bin/sh\nexec %s --sysroot=%s "$@"\n' "$R/usr/bin/$A-g++-14" "$R" > "$T/bin/a64g++"
-	# only zlib is taken from the system, all other libraries come with the source or are left out
-	printf '#!/bin/sh\ncase "$*" in *zlib*) case "$*" in *--libs*) echo -lz;; esac; exit 0;; esac\nexit 1\n' > "$T/bin/pkg-config"
-	for x in gcc g++; do
-		printf '#!/bin/sh\nexec %s -isystem %s "$@"\n' "$R/usr/bin/arm-none-eabi-$x" "$R/usr/include/newlib" > "$T/armbin/arm-none-eabi-$x"
-	done
-	chmod 755 "$T"/bin/* "$T"/armbin/*
-	touch "$T/done"
+# Keep original caches and every failed build available for review.
+umask 077
+S=$(mktemp -d "$W/build.XXXXXXXX")
+pids=() publish_temp=
+finish() {
+	local status=$?
+	trap - EXIT
+	if [ "$status" != 0 ]; then
+		for pid in $(jobs -pr); do kill "$pid" 2>/dev/null || :; done
+	fi
+	wait || :
+	[ -z "$publish_temp" ] || rm -f -- "$publish_temp"
+	echo "Proxmark build evidence: $S" >&2
+	exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+python3 -B "$HERE/build/source.py" "$W/src" "$S/client" > "$S/version.txt"
+mapfile -t version < "$S/version.txt"
+[ "${#version[@]}" = 2 ] || { echo "invalid source version metadata" >&2; exit 1; }
+export PM3_SOURCE_VERSION=${version[0]} FORCED_DATE=${version[1]}
+# Prevent any other Git lookup from discovering an unrelated parent checkout.
+export GIT_CEILING_DIRECTORIES=$S
+if [ "$client_only" = no ]; then
+	cp -a "$S/client" "$S/firmware"
 fi
 
-# --- client and firmware, at the same time
-
 (
-	export PATH="$T/bin:$R/usr/bin:$PATH"
-	make -C client -j12 client CC=a64gcc CXX=a64g++ LD=a64g++ AR="$A-ar rcs" RANLIB=$A-ranlib cpu_arch=aarch64 \
+	export PATH="$T/prepared/bin:$R/usr/bin:$PATH"
+	make -C "$S/client" -j8 client CC=a64gcc CXX=a64g++ LD=a64g++ AR="$A-ar rcs" RANLIB=$A-ranlib cpu_arch=aarch64 \
 		SKIPREVENGTEST=1 SKIPQT=1 SKIPPYTHON=1 SKIPBT=1 SKIPGD=1 SKIPLUASYSTEM=1 SKIPJANSSONSYSTEM=1 SKIPWHEREAMISYSTEM=1
-) > client.log 2>&1 & c=$!
-(
-	export PATH="$T/armbin:$R/usr/bin:$PATH"
-	make -C firmware -j6 PLATFORM=PM3GENERIC bootrom fullimage
-) > firmware.log 2>&1 & f=$!
-wait $c || { tail -20 client.log; exit 1; }
-wait $f || { tail -20 firmware.log; exit 1; }
+) > "$S/client.log" 2>&1 &
+pids+=("$!")
+if [ "$client_only" = no ]; then
+	(
+		export PATH="$T/prepared/armbin:$R/usr/bin:$PATH"
+		make -C "$S/firmware" -j6 PLATFORM=PM3GENERIC bootrom fullimage
+	) > "$S/firmware.log" 2>&1 &
+	pids+=("$!")
+fi
+for pid in "${pids[@]}"; do
+	wait "$pid" || { tail -30 "$S/client.log"; [ ! -f "$S/firmware.log" ] || tail -30 "$S/firmware.log"; exit 1; }
+done
+pids=()
 
-# --- package: bin/proxmark3 looks for its data in ../share/proxmark3
-
-rm -rf "$W/pkg" && mkdir -p pkg/bin pkg/share/proxmark3
-$A-strip -o pkg/bin/proxmark3 client/client/proxmark3
-cp -r client/client/{cmdscripts,lualibs,luascripts,resources,dictionaries} pkg/share/proxmark3/
-# not for this device: word lists of 29 MB for LF passwords, files for the Proxmark5
-rm -rf pkg/share/proxmark3/dictionaries/extras pkg/share/proxmark3/resources/{proxmark5_ble_wifi_module,fpga_pm5}.bin
-chmod -R u=rwX,go=rX pkg
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git -C src show -s --format=%ct "$COMMIT")" -C pkg -cf - bin share |
-	xz -9e -T1 > "$HERE/proxmark3-arm64.tar.xz"
-cp firmware/armsrc/obj/fullimage.elf firmware/bootrom/obj/bootrom.elf client/LICENSE.txt "$HERE/"
-cd "$HERE" && ls -l && sha256sum proxmark3-arm64.tar.xz fullimage.elf bootrom.elf
+mkdir -p "$S/pkg/bin" "$S/pkg/share/proxmark3"
+"$R/usr/bin/$A-strip" -o "$S/pkg/bin/proxmark3" "$S/client/client/proxmark3"
+cp -r "$S/client/client/"{cmdscripts,lualibs,luascripts,resources,dictionaries} "$S/pkg/share/proxmark3/"
+# Omit the same oversized/non-target resources as the existing client package.
+rm -rf -- "$S/pkg/share/proxmark3/dictionaries/extras"
+rm -f -- "$S/pkg/share/proxmark3/resources/"{proxmark5_ble_wifi_module,fpga_pm5}.bin
+timestamp=$(python3 - "$S" <<'PY'
+import hashlib, json, pathlib, sys
+stage = pathlib.Path(sys.argv[1])
+metadata = json.loads((stage / 'source.json').read_text())
+epoch = metadata['source_date_epoch']
+if type(epoch) is not int or epoch < 0:
+    raise ValueError('invalid verified source timestamp')
+metadata['client_sha256'] = hashlib.sha256((stage / 'pkg/bin/proxmark3').read_bytes()).hexdigest()
+metadata['client_options'] = ['cpu_arch=aarch64', 'SKIPREVENGTEST=1', 'SKIPQT=1', 'SKIPPYTHON=1', 'SKIPBT=1',
+                              'SKIPGD=1', 'SKIPLUASYSTEM=1', 'SKIPJANSSONSYSTEM=1', 'SKIPWHEREAMISYSTEM=1']
+(stage / 'pkg/share/proxmark3/dkit-build.json').write_text(json.dumps(metadata, indent=2) + '\n')
+print(epoch)
+PY
+)
+chmod -R u=rwX,go=rX "$S/pkg"
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$timestamp" -C "$S/pkg" -cf - bin share |
+	xz -9e -T1 > "$S/proxmark3-arm64.tar.xz"
+files=(proxmark3-arm64.tar.xz)
+if [ "$client_only" = no ]; then
+	cp "$S/firmware/armsrc/obj/fullimage.elf" "$S/firmware/bootrom/obj/bootrom.elf" "$S/"
+	files+=(fullimage.elf bootrom.elf)
+fi
+mkdir -p "$output"
+[ ! -L "$output" ] || { echo "linked output directory" >&2; exit 1; }
+for file in "${files[@]}"; do
+	[ ! -L "$output/$file" ] || { echo "linked output artifact" >&2; exit 1; }
+	publish_temp=$(mktemp "$output/.proxmark.XXXXXXXX")
+	cp "$S/$file" "$publish_temp"
+	chmod 644 "$publish_temp"
+	mv -f -- "$publish_temp" "$output/$file"
+	publish_temp=
+done
+sha256sum "${files[@]/#/$output/}"

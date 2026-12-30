@@ -10,6 +10,9 @@
 #
 # A test is <group>/test_<name>.sh or .py. The groups are those of tools/apps, core for what
 # the tools share and their installer, and repository for everything else.
+# Bound simultaneous file copies/parsing, especially on Windows/WSL mounted filesystems.
+# Refill a free slot immediately; the 120-second limit applies only to a started test.
+MAX_JOBS=8
 GROUPS_OF_TESTS="wifi network bluetooth cards phone core repository"
 cd "$(dirname "$0")" || exit 1
 wrong() { echo "ERROR: $*" >&2; exit 2; }
@@ -59,13 +62,29 @@ case "$#:$1" in
 esac
 
 L="$(mktemp -d)" || exit 1
-trap 'rm -rf "${L:?}"' EXIT
+cleanup() {
+	local code=$?
+	trap - EXIT
+	trap '' INT TERM HUP
+	# Children can still be using fake commands and files after wait is interrupted.
+	# Their timeout bounds the drain; never remove a live test's sandbox.
+	wait
+	rm -rf "${L:?}"
+	exit "$code"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 chmod 755 "$L" # some tests start a program as another user
 export PYTHONDONTWRITEBYTECODE=1
 for t in "${CHOSEN[@]}"; do
+	while [ "$(jobs -pr | wc -l)" -ge "$MAX_JOBS" ]; do
+		wait -n || :
+	done
 	mkdir -p "$L/${t%/*}" "$L/tmp/$t" || exit 1
 	case "$t" in *.py) set -- python3;; *) set -- bash;; esac
-	(TMPDIR="$L/tmp/$t" timeout 120 "$@" "$t" > "$L/$t.log" 2>&1; echo $? > "$L/$t.rc") &
+	(TMPDIR="$L/tmp/$t" timeout --kill-after=5 120 "$@" "$t" > "$L/$t.log" 2>&1; echo $? > "$L/$t.rc") &
 done
 wait
 FAILED=0

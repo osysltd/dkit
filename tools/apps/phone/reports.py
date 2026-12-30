@@ -4,7 +4,7 @@
 import argparse, datetime, html, json, os, pathlib, re, shutil, sys, textwrap
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
 from lib import session, store
-from lib.cards import carddump
+from lib.cards import carddump, nfc_capabilities
 from lib.reports import results
 from lib.session import Damaged
 
@@ -28,9 +28,12 @@ NAMES = { # code: what it means on the screen
     'bluetooth.cases': 'Cases sent', 'bluetooth.campaign_end': 'Ended because', 'bluetooth.events': 'Events'}
 NAMES.update({'apdu.exchanges': 'APDU commands sent or attempted', 'apdu.replies': 'APDU replies received',
               'apdu.errors': 'APDU exchanges without a complete reply', 'apdu.execution': 'APDU run'})
+NAMES.update({'application.kind': 'Application kind', 'application.objects_read': 'Application objects read',
+              'application.coverage': 'Application coverage'})
 CLEANUP = {'not_required': 'nothing had to be put back', 'pending': 'NOT YET PUT BACK', 'restored': 'everything was put back',
            'failed': 'NOT EVERYTHING WAS PUT BACK', 'unknown': 'not known if everything was put back'}
-FILES = {'present': 'there', 'changed': 'CHANGED since', 'missing': 'not there any more', 'refused': 'refused: outside of the data folder'}
+FILES = {'present': 'there', 'changed': 'CHANGED since', 'missing': 'not there any more',
+         'refused': 'refused: unsafe path or inaccessible file', 'unverifiable': 'no stable trusted checksum is available'}
 
 words = lambda text: text.replace('_', ' ').replace('.', ' ')
 
@@ -110,8 +113,10 @@ def show_record(name, thorough=False):
         print('It has no results.')
     if m['artifacts']:
         print('\nFiles:')
+    counts = dict.fromkeys(('verified', 'changed', 'missing', 'refused', 'unverifiable'), 0)
     for a in m['artifacts']:
         state = session.file_state(ROOT, a, thorough)
+        counts['verified' if state == 'present' else state] += 1
         text = FILES[state]
         if thorough and state == 'present':
             text = 'unchanged' if a['sha256'] else 'same size, no checksum was recorded'
@@ -122,6 +127,13 @@ def show_record(name, thorough=False):
         for key, (value, source) in known:
             say('  %s: %s (%s)' % (words(key), value, words(source)))
     print()
+    if thorough:
+        say('Verified: {verified}, changed: {changed}, missing: {missing}, refused: {refused}, '
+            'unverifiable: {unverifiable}.'.format(**counts))
+        if counts['changed'] or counts['missing'] or counts['refused']:
+            return 1
+        return 2 if not counts['verified'] or counts['unverifiable'] or problems or m['state'] in ('running', 'abandoned') else 0
+    return 0
 
 # --- saved files
 
@@ -235,7 +247,10 @@ def public(text): # free text from outside
 def model(name):
     m, hardware, observations, problems = session.details(ROOT, name)
     version = m['tool_version'] # normally the short checksum from tools/install.sh, which looks like an address
-    states = [session.file_state(ROOT, a) for a in m['artifacts']]
+    states = []
+    for artifact in m['artifacts']:
+        state = session.file_state(ROOT, artifact)
+        states.append('unverifiable' if state == 'present' and artifact['digest'] != 'known' else state)
     return {'format': 'dkit-report', 'schema_version': 1,
             'run': {'domain': m['domain'], 'tool': m['tool'], 'tool_version': version and (version if re.fullmatch('[0-9a-f]{12}', version) else public(version)), 'start_utc': m['start_utc'],
                     'elapsed_seconds': m['elapsed_seconds'], 'execution': m['state'], 'cleanup': m['cleanup'], 'coverage': m['coverage']},
@@ -324,10 +339,11 @@ def menu():
             say('Not done: %s.' % (getattr(e, 'strerror', None) or e))
 
 def capabilities():
-    for name, known, decoded, verified in results.NFC_TYPES:
+    nfc_capabilities.show(nfc_capabilities.collect())
+    print('\nSoftware format catalog (does not establish hardware support):')
+    for name, known, decoded, _ in results.NFC_TYPES:
         print(name)
-        say('  recognized: %s. Read: %s. Tested on hardware: %s.' % (known, decoded, verified), 4)
-    print('This is only about the chip of the phone, not about Chameleon or Proxmark3.')
+        say('  recognized: %s. Read: %s.' % (known, decoded), 4)
 
 def main(args):
     if not args:
@@ -362,7 +378,7 @@ def main(args):
     elif o.command == 'show' and os.path.exists(o.what):
         show_file(o.what)
     elif o.command in ('show', 'verify'):
-        show_record(full_id(o.what), o.command == 'verify')
+        return show_record(full_id(o.what), o.command == 'verify')
     elif o.command == 'import':
         add(o.what)
     elif o.command == 'compare':
@@ -374,8 +390,9 @@ def main(args):
 
 if __name__ == '__main__':
     try:
-        main(sys.argv[1:])
+        sys.exit(main(sys.argv[1:]))
     except (OSError, Damaged, carddump.Failed) as error:
         sys.exit('Not done: %s.' % (getattr(error, 'strerror', None) or error))
     except (KeyboardInterrupt, EOFError):
         print()
+        sys.exit(130)

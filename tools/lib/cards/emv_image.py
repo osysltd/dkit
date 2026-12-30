@@ -2,9 +2,10 @@
 # EMV_REPLAY configuration (magic 0xDF06 at offset 0). The slot replays the read phase of a
 # contactless bank card: it answers SELECT PPSE, SELECT AID, GET PROCESSING OPTIONS (GPO) and
 # READ RECORD with the bytes captured from the real card (lib/cards/emv.py read_card), for every
-# application. It carries no secret keys and cannot answer GENERATE AC or a DDA/CDA challenge, so a
-# payment terminal declines it; a reader that only reads public data (PAN, track, records) accepts
-# it. parse() mirrors the firmware's load so a built image can be checked offline.
+# application. It carries no secret keys and cannot answer GENERATE AC or a DDA/CDA challenge.
+# It does not implement payment authorization. parse() mirrors the firmware's load so a built
+# image can be checked offline. This serializer does not establish application eligibility;
+# new auto images must first pass profile_eligibility.emv_read_phase().
 #
 # Layout (all multi-byte values little-endian, no padding; the firmware reads it straight from slot
 # memory). A record key is one byte SFI (1..30) and one byte record number (1..255).
@@ -29,7 +30,8 @@
 #
 # emv.read_card keeps only successful read-phase answers, all of which ended in 90 00, and strips
 # that trailing status word (lib/cards/emv.py good()). The firmware therefore appends 90 00 to every
-# replayed field. No other status word can occur in the read phase, so none needs to be stored.
+# replayed field. Refused, incomplete or dynamic captures are evidence, not eligible inputs;
+# the eligibility gate must establish successful status provenance before this serializer.
 import struct
 
 MEMORY_SIZE = 0x2000

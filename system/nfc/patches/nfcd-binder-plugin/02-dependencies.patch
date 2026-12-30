@@ -1,0 +1,9 @@
+--- a/debian/control
++++ b/debian/control
+@@ -8,5 +8,5 @@
+ Package: nfcd-binder-plugin
+ Section: misc
+ Architecture: any
+-Depends: libncicore (>= 1.1.11), libnciplugin (>= 1.0.10~), ${shlibs:Depends}, ${misc:Depends}
++Depends: nfcd (>= 2+z2), libncicore (>= 1.1.32), libnciplugin (>= 1.2.2), libgbinder (>= 1.1.40), ${shlibs:Depends}, ${misc:Depends}
+ Description: NFC daemon

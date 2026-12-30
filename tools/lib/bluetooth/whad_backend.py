@@ -2,37 +2,18 @@
 
 It keeps no bonds and no keys, so with it every test is one without a pairing. Each call to WHAD runs
 in a thread of its own with a time limit, because WHAD waits for its own threads for a long time."""
-import threading
 import time
 
-from lib.bluetooth import gatt, peripheral, port
+from lib.bluetooth import gatt, peripheral
 from lib.bluetooth.problems import Gone, Problem, Unavailable
 from lib.bluetooth.radio import INTERFACE
+from lib.bluetooth.whad_lifetime import Owner, initialize
 
 ANSWERS = {'InvalidHandleValueError': 0x01, 'ReadNotPermittedError': 0x02, 'WriteNotPermittedError': 0x03, 'InvalidPduError': 0x04,
            'InsufficientAuthenticationError': 0x05, 'UnsupportedRequestError': 0x06, 'InvalidOffsetError': 0x07, 'InsufficientAuthorizationError': 0x08,
            'PrepareQueueFullError': 0x09, 'AttributeNotFoundError': 0x0A, 'AttributeNotLongError': 0x0B, 'InsufficientEncryptionKeySize': 0x0C,
            'InvalidAttrValueLength': 0x0D, 'UnlikelyError': 0x0E, 'InsufficientEncryptionError': 0x0F, 'UnsupportedGroupTypesError': 0x10,
            'InsufficientResourcesError': 0x11}
-
-
-def bounded(action, seconds):
-    """The result of action(), or its exception as one of gatt.py"""
-    out = {}
-
-    def work():
-        try:
-            out['value'] = action()
-        except Exception as e: # pylint: disable=broad-except
-            out['error'] = e
-    thread = threading.Thread(target=work, daemon=True)
-    thread.start()
-    thread.join(seconds)
-    if thread.is_alive():
-        raise gatt.NoAnswer
-    if 'error' in out:
-        raise translated(out['error']) from out['error']
-    return out['value']
 
 
 def translated(e):
@@ -60,42 +41,33 @@ def library():
 def open_device():
     library()
     from whad.device import WhadDevice
-    port.hold()
+    owner = Owner()
+    initialize(lambda: owner.create(lambda: WhadDevice.create(INTERFACE), 40), 'device_create')
+    return owner
+
+
+def call(owner, action, seconds):
     try:
-        return bounded(lambda: WhadDevice.create(INTERFACE), 40)
-    except (gatt.Lost, gatt.NoAnswer) as e:
-        raise Unavailable('The dongle does not start. Unplug it, plug it in again and start once more.', 'no_dongle') from e
-
-
-def close_quietly(*actions):
-    """WHAD can wait for its own threads, so this does not wait longer than four seconds"""
-    def work():
-        for action in actions:
-            try:
-                action()
-            except Exception: # pylint: disable=broad-except
-                pass
-    thread = threading.Thread(target=work, daemon=True)
-    thread.start()
-    thread.join(4)
-
-
-def shut(device, *before):
-    """The dongle stops first, then its port closes without a restart of the dongle"""
-    close_quietly(*before, port.release, device.close)
+        return owner.call(action, seconds)
+    except Exception as error:
+        raise translated(error) from error
 
 
 def abilities():
     """What the firmware says it can do, for capabilities.whad()"""
-    Central, device = library().Central, open_device()
+    Central, owner = library().Central, open_device()
+    made = {}
+    def create():
+        made['central'] = Central(owner.device)
+        return made['central']
     try:
-        c = bounded(lambda: Central(device), 20)
+        c = initialize(lambda: owner.call(create, 20), 'central_init')
         tests = {'central': c.can_be_central, 'peripheral': c.can_be_peripheral, 'scan': c.can_scan, 'sniff': c.can_sniff_new_connection}
         return {name for name, test in tests.items() if test()}
     except (gatt.Lost, gatt.NoAnswer, gatt.NotPossible) as e:
         raise Unavailable('The dongle does not tell what it can do.', 'no_dongle') from e
     finally:
-        shut(device)
+        owner.close(lambda: made['central'].stop() if 'central' in made else None)
 
 
 class Client:
@@ -105,12 +77,20 @@ class Client:
     def __init__(self, address, random, patience=15):
         Central = library().Central
         self.to, self.patience, self.generation, self.mtu, self.news, self.peer = (address, random), patience, 0, 23, [], None
-        self.device = open_device()
+        self.owner = open_device()
+        self.device = self.owner.device
+        self.central = None
+        def create():
+            self.central = Central(self.device)
+            return self.central
         try:
-            self.central = bounded(lambda: Central(self.device), 20)
+            initialize(lambda: self.owner.call(create, 20), 'central_init')
             self.open()
-        except BaseException:
-            shut(self.device)
+        except BaseException as primary:
+            try:
+                self.close()
+            except Problem as cleanup:
+                raise Problem('%s; %s' % (type(primary).__name__, cleanup), 'dongle_cleanup_failed') from primary
             raise
 
     def open(self):
@@ -119,30 +99,32 @@ class Client:
             return self.central.connect(self.to[0], random=self.to[1], timeout=self.patience)
         for left in (1, 0): # a connection does not always work at once
             try:
-                self.peer = bounded(connect, self.patience + 5)
+                self.peer = call(self.owner, connect, self.patience + 5)
                 break
             except gatt.Lost:
                 if not left:
                     raise
-                close_quietly(self.central.stop)
-        self.mtu = max(23, bounded(self.peer.get_mtu, 5) or 23)
+                call(self.owner, self.central.stop, 4)
+        self.mtu = max(23, call(self.owner, self.peer.get_mtu, 5) or 23)
 
     def reconnect(self):
-        close_quietly(self.peer.disconnect, self.central.stop)
+        call(self.owner, self.peer.disconnect, 4)
+        call(self.owner, self.central.stop, 4)
         self.generation += 1
         self.open()
 
     def close(self):
-        shut(self.device, *([self.peer.disconnect] if self.peer else []), self.central.stop)
+        self.owner.close(lambda: self.peer.disconnect() if self.peer else None,
+                         lambda: self.central.stop() if self.central else None)
 
     def attributes(self):
-        bounded(self.peer.discover, 60)
+        call(self.owner, self.peer.discover, 60)
         return gatt.numbered([(str(s.uuid), [
             (str(c.uuid), c.value_handle, int(c.properties), [(gatt.full(d.type_uuid), d.handle) for d in c.descriptors()], None)
             for c in s.characteristics()]) for s in self.peer.services()])
 
     def ask(self, action):
-        return bounded(action, self.patience)
+        return call(self.owner, action, self.patience)
 
     def read(self, attribute, offset=0, long=False):
         return bytes(self.ask(lambda: self.peer.read(attribute.handle, offset=offset or None, long=long)) or b'')
@@ -257,11 +239,14 @@ def serve(run, plan, say=print):
             for action in (link.stop, link.enable_scan_mode, link.start, link.stop, lambda: link.enable_peripheral_mode(**shown), link.start):
                 if not action():
                     raise gatt.Lost
-        bounded(work, 20)
-    device = open_device()
-    run.close_with('dongle', lambda: shut(device, *([dongle['link'].stop] if 'link' in dongle else [])))
+        call(owner, work, 20)
+    owner = open_device()
+    run.close_with('dongle', lambda: owner.close(lambda: dongle['link'].stop() if 'link' in dongle else None))
+    def create():
+        dongle['link'] = Peripheral(owner.device, profile=profile, **shown)
+        return dongle['link']
     try:
-        dongle['link'] = bounded(lambda: Peripheral(device, profile=profile, **shown), 20)
+        initialize(lambda: owner.call(create, 20), 'peripheral_init')
         announce()
     except gatt.NotPossible as e:
         raise Unavailable('The firmware of the dongle cannot be a device.', 'not_in_firmware') from e
@@ -274,7 +259,7 @@ def serve(run, plan, say=print):
             time.sleep(0.2)
             if there['peer'] and there['peer'] not in fixture.peers:
                 link = dongle['link']
-                close_quietly(lambda: link.disconnect(link.conn_handle))
+                call(owner, lambda: link.disconnect(link.conn_handle), 4)
                 there['peer'] = None
             if there['gone']: # it does not begin again by itself
                 there['gone'] = False

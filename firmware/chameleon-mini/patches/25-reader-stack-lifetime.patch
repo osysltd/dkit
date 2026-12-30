@@ -1,0 +1,482 @@
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -593,31 +593,30 @@
+ }
+ 
+ /* Complete one known-key write; no retries after authentication or either ACK. */
+ static uint16_t Reader14443A_WriteEnd(bool Written) {
+     Reader14443AAppReset();
+     Reader14443ACodecReset();
+     CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, Written ? "OK" : "WRITEFAILED");
+     return 0;
+ }
+ 
+ /* The answer of the terminal is the blocks as hex, or NO DATA */
+ static uint16_t Reader14443A_ReadEnd(bool Found) {
+-    char Answer[2 * sizeof(ReadDump) + 2] = "NO DATA";
+-    if (Found) {
+-        BufferToHexString(Answer, sizeof(Answer), ReadDump, ReadCount * 16);
+-    }
+-    CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, Answer);
+     Reader14443AAppReset();
+     CodecReaderFieldStop();
++    if (Found)
++        CommandLinePendingTaskFinishedHex(COMMAND_INFO_OK_WITH_TEXT_ID, ReadDump, ReadCount * 16);
++    else
++        CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "NO DATA");
+     return 0;
+ }
+ 
+ /* Sends the command to read one block, encrypted with the running key stream */
+ static uint16_t ReadBlock(uint8_t *Buffer, uint8_t Block) {
+     Buffer[0] = 0x30;
+     Buffer[1] = Block;
+     ISO14443AAppendCRCA(Buffer, 2);
+     addParityBits(Buffer, 4 * BITS_PER_BYTE);
+     Crypto1EncryptWithParity(Buffer, 4 * 9);
+     return 4 * 9;
+ }
+@@ -715,106 +714,131 @@
+     }
+     BitCount = Reader14443A_Select(Buffer, BitCount);
+     if (!Selected) {
+         return BitCount;
+     }
+     Buffer[0] = ReaderSendBuffer[0];
+     Buffer[1] = ReaderSendBuffer[1];
+     ISO14443AAppendCRCA(Buffer, 2);
+     ReadState = READ_NONCE;
+     return addParityBits(Buffer, 4 * BITS_PER_BYTE);
+ }
+ 
++/* Publish decoded data without a second frame-sized stack buffer. */
++static uint16_t Reader14443A_SendEnd(uint8_t *Buffer, uint16_t BitCount, bool WithParity) {
++    Reader14443CurrentCommand = Reader14443_Do_Nothing;
++    if (BitCount > CODEC_BUFFER_SIZE * BITS_PER_BYTE) {
++        CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "Too many data.");
++        return 0;
++    }
++    if (BitCount == 0) {
++        CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "NO DATA");
++        return 0;
++    }
++    bool Parity = true;
++    if (WithParity) {
++        Parity = checkParityBits(Buffer, BitCount);
++        BitCount = removeParityBits(Buffer, BitCount);
++    }
++    uint8_t Count[2] = {BitCount >> 8, BitCount & 0xFF};
++    if (CommandLinePendingTaskFinishedHex(COMMAND_INFO_OK_WITH_TEXT_ID, Buffer, (BitCount + 7) / 8)) {
++        CommandLineAppendData(Count, sizeof(Count));
++        if (WithParity)
++            TerminalSendStringP(Parity ? PSTR("PARITY OK\r\n") : PSTR("PARITY ERROR\r\n"));
++    }
++    return 0;
++}
++
++/* Keep the existing bounded candidate list, but stream its PROGMEM names. */
++static void Reader14443A_IdentifyEnd(void) {
++    uint8_t Candidates = CardCandidatesIdx;
++    CardCandidatesIdx = 0;
++    Reader14443CurrentCommand = Reader14443_Do_Nothing;
++    Selected = false;
++    CodecReaderFieldStop();
++    if (!CommandLinePendingTaskComplete(COMMAND_INFO_OK_WITH_TEXT_ID))
++        return;
++    if (!Candidates) {
++        TerminalSendStringP(PSTR("Unknown card type.\r\n"));
++    } else if (Candidates == 1) {
++        TerminalSendStringP(CardIdentificationList[CardCandidates[0]].Type);
++        TerminalSendStringP(PSTR("\r\n"));
++    } else {
++        uint16_t Size = 0;
++        uint8_t Count = 0;
++        while (Count < Candidates) {
++            const char *Type = CardIdentificationList[CardCandidates[Count]].Type;
++            uint8_t Length = 0;
++            while (Length < sizeof(CardIdentificationList[0].Type) && pgm_read_byte(Type + Length))
++                Length++;
++            if (Size + Length + 4 > TERMINAL_BUFFER_SIZE)
++                break;
++            Size += Length + 4;
++            Count++;
++        }
++        for (uint8_t i = 0; i < Count; i++) {
++            TerminalSendStringP(CardIdentificationList[CardCandidates[i]].Type);
++            TerminalSendStringP(i + 1 == Count ? PSTR(".\r\n") : PSTR(" or "));
++        }
++        if (Count < Candidates)
++            TerminalSendStringP(PSTR("There is at least one more card type candidate, but there was not enough terminal buffer space.\r\n"));
++    }
++    TerminalSendStringP(PSTR("ATQA:\t"));
++    CommandLineAppendData(&CardCharacteristics.ATQA, 2);
++    TerminalSendStringP(PSTR("UID:\t"));
++    CommandLineAppendData(CardCharacteristics.UID, CardCharacteristics.UIDSize);
++    TerminalSendStringP(PSTR("SAK:\t"));
++    CommandLineAppendData(&CardCharacteristics.SAK, 1);
++}
++
+ uint16_t Reader14443AAppProcess(uint8_t *Buffer, uint16_t BitCount) {
+     switch (Reader14443CurrentCommand) {
+         case Reader14443_Check_Keys:
+             return Reader14443A_CheckKeys(Buffer, BitCount);
+         case Reader14443_Read_Mf:
+         case Reader14443_Write_Mf:
+             return Reader14443A_ReadMf(Buffer, BitCount);
+ 
+         case Reader14443_Send: {
+             if (ReaderSendBitCount) {
+                 memcpy(Buffer, ReaderSendBuffer, (ReaderSendBitCount + 7) / 8);
+                 // an ISO 14443-4 card may take 309 ms with FWI 10, the commands before need 4 ms
+                 Reader_FWT = ReaderSendBitCount > 16 ? 320 : ISO14443A_RX_PENDING_TIMEOUT;
+                 uint16_t tmp = addParityBits(Buffer, ReaderSendBitCount);
+                 ReaderSendBitCount = 0;
+                 return tmp;
+             }
+ 
+             Reader_FWT = ISO14443A_RX_PENDING_TIMEOUT;
+-            if (BitCount == 0) {
+-                char tmpBuf[] = "NO DATA";
+-                Reader14443CurrentCommand = Reader14443_Do_Nothing;
+-                CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, tmpBuf);
+-                return 0;
+-            }
+-            char tmpBuf[128];
+-            bool parity = checkParityBits(Buffer, BitCount);
+-            BitCount = removeParityBits(Buffer, BitCount);
+-            if ((2 * (BitCount + 7) / 8 + 2 + 4) > 128) { // 2 = \r\n, 4 = size of bitcount in hex
+-                sprintf(tmpBuf, "Too many data.");
+-                Reader14443CurrentCommand = Reader14443_Do_Nothing;
+-                CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, tmpBuf);
+-                return 0;
+-            }
+-            uint16_t charCnt = BufferToHexString(tmpBuf, 128, Buffer, (BitCount + 7) / 8);
+-            uint8_t count[2] = {(BitCount >> 8) & 0xFF, BitCount & 0xFF};
+-            charCnt += snprintf(tmpBuf + charCnt, 128 - charCnt, "\r\n");
+-            charCnt += BufferToHexString(tmpBuf + charCnt, 128 - charCnt, count, 2);
+-            if (!parity)
+-                snprintf(tmpBuf + charCnt, 128 - charCnt, "\r\nPARITY ERROR");
+-            else
+-                snprintf(tmpBuf + charCnt, 128 - charCnt, "\r\nPARITY OK");
+-            Reader14443CurrentCommand = Reader14443_Do_Nothing;
+-            CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, tmpBuf);
+-            return 0;
+-        }
+-
++            return Reader14443A_SendEnd(Buffer, BitCount, true);
++        }
+ 
+         case Reader14443_Send_Raw: {
+             if (ReaderSendBitCount) {
+                 memcpy(Buffer, ReaderSendBuffer, (ReaderSendBitCount + 7) / 8);
+                 uint16_t tmp = ReaderSendBitCount;
+                 ReaderSendBitCount = 0;
+                 return tmp;
+             }
+ 
+-            if (BitCount == 0) {
+-                char tmpBuf[] = "NO DATA";
+-                Reader14443CurrentCommand = Reader14443_Do_Nothing;
+-                CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, tmpBuf);
+-                return 0;
+-            }
+-
+-            char tmpBuf[128];
+-            uint16_t charCnt = BufferToHexString(tmpBuf, 128, Buffer, (BitCount + 7) / 8);
+-            uint8_t count[2] = {(BitCount >> 8) & 0xFF, BitCount & 0xFF};
+-            charCnt += snprintf(tmpBuf + charCnt, 128 - charCnt, "\r\n");
+-            charCnt += BufferToHexString(tmpBuf + charCnt, 128 - charCnt, count, 2);
+-            Reader14443CurrentCommand = Reader14443_Do_Nothing;
+-            CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, tmpBuf);
+-            return 0;
++            return Reader14443A_SendEnd(Buffer, BitCount, false);
+         }
+ 
+         case Reader14443_Get_UID: {
+             uint16_t rVal = Reader14443A_Select(Buffer, BitCount);
+             if (Selected) { // we are done finding the UID
+-                char tmpBuf[20];
+-                BufferToHexString(tmpBuf, 20, CardCharacteristics.UID, CardCharacteristics.UIDSize);
+-                CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, tmpBuf);
+                 Selected = false;
+                 Reader14443CurrentCommand = Reader14443_Do_Nothing;
+                 CodecReaderFieldStop();
++                CommandLinePendingTaskFinishedHex(COMMAND_INFO_OK_WITH_TEXT_ID, CardCharacteristics.UID, CardCharacteristics.UIDSize);
+                 return 0;
+             }
+             return rVal;
+         }
+ 
+         case Reader14443_Autocalibrate: {
+             static enum {
+                 RT_STATE_IDLE,
+                 RT_STATE_SEARCHING
+             } RTState = RT_STATE_IDLE;
+             static uint8_t TryCount = 0;
+             static uint8_t Thresholds[(CODEC_THRESHOLD_CALIBRATE_MAX - CODEC_THRESHOLD_CALIBRATE_MIN) / CODEC_THRESHOLD_CALIBRATE_STEPS] = {0};
+@@ -968,34 +992,29 @@
+                     if (CardCharacteristics.ATQA != RefATQA || CardCharacteristics.SAK != RefSAK) { // seems to be no MiFare Ultralight card, so retry
+                         ReaderState = STATE_IDLE;
+                         Reader14443ACodecStart();
+                         return 0;
+                     }
+                 }
+                 if (MFURead_CurrentAdress == 16) {
+                     Selected = false;
+                     MFURead_CurrentAdress = 0;
+ 
+                     if (Reader14443CurrentCommand == Reader14443_Read_MF_Ultralight) { // dump
+                         Reader14443CurrentCommand = Reader14443_Do_Nothing;
+-                        char tmpBuf[135]; // 135 = 128 hex digits + 3 * \r\n + \0
+-                        BufferToHexString(tmpBuf, 							135, 							MFUContents, 16);
+-                        snprintf(tmpBuf + 32, 						135 - 32, 						"\r\n");
+-                        BufferToHexString(tmpBuf + 32 + 2, 					135 - 32 - 2, 					MFUContents + 16, 16);
+-                        snprintf(tmpBuf + 32 + 2 + 32, 				135 - 32 - 2 - 32, 				"\r\n");
+-                        BufferToHexString(tmpBuf + 32 + 2 + 32 + 2, 			135 - 32 - 2 - 32 - 2, 			MFUContents + 32, 16);
+-                        snprintf(tmpBuf + 32 + 2 + 32 + 2 + 32, 		135 - 32 - 2 - 32 - 2 - 32, 	"\r\n");
+-                        BufferToHexString(tmpBuf + 32 + 2 + 32 + 2 + 32 + 2, 	135 - 32 - 2 - 32 - 2 - 32 - 2, MFUContents + 48, 16);
+                         CodecReaderFieldStop();
+-                        CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, tmpBuf);
++                        if (CommandLinePendingTaskFinishedHex(COMMAND_INFO_OK_WITH_TEXT_ID, MFUContents, 16)) {
++                            for (uint8_t i = 16; i < sizeof(MFUContents); i += 16)
++                                CommandLineAppendData(MFUContents + i, 16);
++                        }
+                     } else { // clone
+                         Reader14443CurrentCommand = Reader14443_Do_Nothing;
+                         CodecReaderFieldStop();
+                         uint8_t slot;
+                         bool stored = StandaloneCloneSave(CONFIG_MF_ULTRALIGHT, NULL, 0, MFUContents, 64, &slot);
+                         char answer[48];
+                         if (stored) snprintf_P(answer, sizeof(answer), PSTR("Card cloned to slot %u"), slot);
+                         else if (slot) snprintf_P(answer, sizeof(answer), PSTR("Clone storage failed; slot %u needs review"), slot);
+                         else snprintf_P(answer, sizeof(answer), PSTR("No erased non-reader slot available"));
+                         CommandLinePendingTaskFinished(stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID, answer);
+                     }
+                     return 0;
+@@ -1007,68 +1026,25 @@
+                 MFURead_CurrentAdress += 4;
+ 
+                 return addParityBits(Buffer, 4 * BITS_PER_BYTE);
+             }
+             return rVal;
+         }
+ 
+         /************************************
+          * This function identifies a PICC. *
+          ************************************/
+         case Reader14443_Identify: {
+             if (Identify(Buffer, &BitCount)) {
+-                if (CardCandidatesIdx == 0) {
+-                    CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "Unknown card type.");
+-                } else if (CardCandidatesIdx == 1) {
+-                    char tmpType[64];
+-                    memcpy_P(tmpType, &CardIdentificationList[CardCandidates[0]].Type, 64);
+-                    CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, tmpType);
+-                } else {
+-                    char tmpBuf[TERMINAL_BUFFER_SIZE];
+-                    uint16_t size = 0, tmpsize = 0;
+-                    bool enoughspace = true;
+-
+-                    uint8_t i;
+-                    for (i = 0; i < CardCandidatesIdx; i++) {
+-                        if (size <= TERMINAL_BUFFER_SIZE) { // prevents buffer overflow
+-                            char tmpType[64];
+-                            memcpy_P(tmpType, &CardIdentificationList[CardCandidates[i]].Type, 64);
+-                            tmpsize = snprintf(tmpBuf + size, TERMINAL_BUFFER_SIZE - size, "%s or ", tmpType);
+-                            size += tmpsize;
+-                        } else {
+-                            break;
+-                        }
+-                    }
+-                    if (size > TERMINAL_BUFFER_SIZE) {
+-                        size -= tmpsize;
+-                        enoughspace = false;
+-                    }
+-                    tmpBuf[size - 4] = '.';
+-                    tmpBuf[size - 3] = '\0';
+-                    CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, tmpBuf);
+-                    if (!enoughspace)
+-                        TerminalSendStringP(PSTR("There is at least one more card type candidate, but there was not enough terminal buffer space.\r\n"));
+-                }
+-                // print general data
+-                TerminalSendStringP(PSTR("ATQA:\t"));
+-                CommandLineAppendData(&CardCharacteristics.ATQA, 2);
+-                TerminalSendStringP(PSTR("UID:\t"));
+-                CommandLineAppendData(CardCharacteristics.UID, CardCharacteristics.UIDSize);
+-                TerminalSendStringP(PSTR("SAK:\t"));
+-                CommandLineAppendData(&CardCharacteristics.SAK, 1);
+-
+-                Reader14443CurrentCommand = Reader14443_Do_Nothing;
+-                CardCandidatesIdx = 0;
+-                CodecReaderFieldStop();
+-                Selected = false;
++                Reader14443A_IdentifyEnd();
+                 return 0;
+             } else {
+                 return BitCount;
+             }
+         }
+         /****************************************
+          * This function do simple cloning UID. *
+          ****************************************/
+         case Reader14443_Identify_Clone: {
+             if (Identify(Buffer, &BitCount)) {
+                 if (CardCandidatesIdx == 1) {
+                     int cfgid = -1;
+--- a/Firmware/Chameleon-Mini/Codec/Reader14443-2A.c
++++ b/Firmware/Chameleon-Mini/Codec/Reader14443-2A.c
+@@ -333,38 +333,39 @@
+         if (State == STATE_FDT && CODEC_TIMER_LOADMOD.CNT < ISO14443A_PICC_TO_PCD_MIN_FDT) // we are in frame delay time, so we can return later
+             return;
+         if (Flags.Overflow || BitCount > READER_BUFFER_BITS)
+             BitCount = 0;
+         if (Flags.RxDone && BitCount > 0) { // decode the raw received data
+             if (BitCount < ISO14443A_RX_MINIMUM_BITCOUNT * 2) {
+                 if (SYSTICK_DIFF(RxPendingSince) <= Reader_FWT) {
+                     Reader14443A_ListenAgain();
+                     return;
+                 }
+                 BitCount = 0;
+             } else {
+-                uint8_t TmpCodecBuffer[CODEC_BUFFER_SIZE];
+-                memcpy(TmpCodecBuffer, CodecBuffer, (BitCount + 7) / 8);
++                // Reader RX is stopped here. Other modes initialize their own
++                // CodecBuffer2 pointers before enabling interrupts.
++                memcpy(CodecBuffer2, CodecBuffer, (BitCount + 7) / 8);
+ 
+                 CodecBufferPtr = CodecBuffer;
+                 uint16_t BitCountTmp = 2, TotalBitCount = BitCount;
+                 BitCount = 0;
+ 
+                 bool breakflag = false;
+-                TmpCodecBuffer[0] >>= 2; // with this (and BitCountTmp = 2), the SOC is ignored
++                CodecBuffer2[0] >>= 2; // with this (and BitCountTmp = 2), the SOC is ignored
+ 
+                 // Manchester Code ISO14443-2 8.2.5
+                 while (!breakflag && BitCountTmp < TotalBitCount) {
+-                    uint8_t Bit = TmpCodecBuffer[BitCountTmp / 8] & 0x03;
+-                    TmpCodecBuffer[BitCountTmp / 8] >>= 2;
++                    uint8_t Bit = CodecBuffer2[BitCountTmp / 8] & 0x03;
++                    CodecBuffer2[BitCountTmp / 8] >>= 2;
+                     switch (Bit) {
+                         case 0b10:
+                             Insert1();
+                             break;
+ 
+                         case 0b01:
+                             Insert0();
+                             break;
+ 
+                         case 0b00: // EOC
+                             breakflag = true;
+                             break;
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -602,54 +602,54 @@
+ }
+ 
+ void CommandLinePendingTaskBreak(void) {
+     if (!TaskPending) {
+         CommandLinePendingTaskTimeout = NO_FUNCTION;
+         CommandLinePendingTaskTimeoutMessage = NULL;
+         return;
+     }
+ 
+     Timeout();
+ }
+ 
+-void CommandLinePendingTaskFinished(CommandStatusIdType ReturnStatusID, char const *const OutMessage) {
+-    if (!TaskPending) // if no task is pending, no task can be finished
+-        return;
++bool CommandLinePendingTaskComplete(CommandStatusIdType ReturnStatusID) {
++    if (!TaskPending)
++        return false;
++    // Retire this owner before publication, including a reentrant terminal sink.
+     TaskPending = false;
+     CommandLinePendingTaskTimeout = NO_FUNCTION;
+     CommandLinePendingTaskTimeoutMessage = NULL;
+-
+     TerminalSendStringP(GetStatusMessageP(ReturnStatusID));
+     TerminalSendStringP(PSTR(STATUS_MESSAGE_TRAILER));
+-
++    return true;
++}
++
++void CommandLinePendingTaskFinished(CommandStatusIdType ReturnStatusID, char const *const OutMessage) {
++    if (!CommandLinePendingTaskComplete(ReturnStatusID))
++        return;
+     if (OutMessage != NULL) {
+         TerminalSendString(OutMessage);
+         TerminalSendStringP(PSTR(OPTIONAL_ANSWER_TRAILER));
+     }
+ }
+ 
++bool CommandLinePendingTaskFinishedHex(CommandStatusIdType ReturnStatusID, const void *Buffer, uint16_t Bytes) {
++    if (!CommandLinePendingTaskComplete(ReturnStatusID))
++        return false;
++    CommandLineAppendData(Buffer, Bytes);
++    return true;
++}
++
+ void CommandLineAppendData(void const *const Buffer, uint16_t Bytes) {
+-    char *pTerminalBuffer = (char *) TerminalBuffer;
+-
+-    uint16_t tmpBytes = Bytes;
+-    if (Bytes > (TERMINAL_BUFFER_SIZE / 2))
+-        tmpBytes = TERMINAL_BUFFER_SIZE / 2;
+-    Bytes -= tmpBytes;
+-
+-    BufferToHexString(pTerminalBuffer, TERMINAL_BUFFER_SIZE, Buffer, tmpBytes);
+-    TerminalSendString(pTerminalBuffer);
+-
+-    uint8_t i = 1;
+-    while (Bytes > (TERMINAL_BUFFER_SIZE / 2)) {
+-        Bytes -= TERMINAL_BUFFER_SIZE / 2;
+-        BufferToHexString(pTerminalBuffer, TERMINAL_BUFFER_SIZE, Buffer + i * TERMINAL_BUFFER_SIZE / 2, TERMINAL_BUFFER_SIZE);
+-        TerminalSendString(pTerminalBuffer);
+-        i++;
+-    }
+-
+-    if (Bytes > 0) {
+-        BufferToHexString(pTerminalBuffer, TERMINAL_BUFFER_SIZE, Buffer + i * TERMINAL_BUFFER_SIZE / 2, Bytes);
+-        TerminalSendString(pTerminalBuffer);
+-    }
+-
++    const uint8_t *Data = Buffer;
++    // Each chunk reserves the terminator; chunks form one logical answer line.
++    while (Bytes) {
++        uint16_t Chunk = Bytes;
++        if (Chunk > (TERMINAL_BUFFER_SIZE - 1) / 2)
++            Chunk = (TERMINAL_BUFFER_SIZE - 1) / 2;
++        BufferToHexString((char *)TerminalBuffer, TERMINAL_BUFFER_SIZE, Data, Chunk);
++        TerminalSendString((char *)TerminalBuffer);
++        Data += Chunk;
++        Bytes -= Chunk;
++    }
+     TerminalSendStringP(PSTR(OPTIONAL_ANSWER_TRAILER));
+ }
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.h
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.h
+@@ -9,19 +9,21 @@
+ #define COMMANDLINE_H_
+ 
+ #include "Terminal.h"
+ #include "Commands.h"
+ 
+ void CommandLineInit(void);
+ bool CommandLineProcessByte(uint8_t Byte);
+ void CommandLineTick(void);
+ 
+ void CommandExecute(const char *command);
+ void CommandLineAppendData(void const *const Buffer, uint16_t Bytes);
+ 
+-/* Functions for timeout commands */
++/* Functions for timeout commands. Complete retires the owner and prints status. */
++bool CommandLinePendingTaskComplete(CommandStatusIdType ReturnStatusID);
++bool CommandLinePendingTaskFinishedHex(CommandStatusIdType ReturnStatusID, const void *Buffer, uint16_t Bytes);
+ void CommandLinePendingTaskFinished(CommandStatusIdType ReturnStatusID, char const *const OutMessage);  // must be called, when the intended task is finished
+ extern void (*CommandLinePendingTaskTimeout)(void);  // gets called on timeout to end the pending task
+ extern const char *CommandLinePendingTaskTimeoutMessage; // optional fixed PROGMEM timeout reply
+ void CommandLinePendingTaskBreak(void); // this manually triggers a timeout
+ 
+ #endif /* COMMANDLINE_H_ */

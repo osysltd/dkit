@@ -22,7 +22,7 @@ ports = types.ModuleType('serial.tools.list_ports')
 ports.comports = lambda: []
 serial_tools = types.ModuleType('serial.tools')
 serial_tools.list_ports = ports
-source = SRC.read_text(encoding='utf-8').split('if len(sys.argv) > 1:')[0]
+source = SRC.read_text(encoding='utf-8').split('def cli():')[0]
 ns = {'__name__': 'chameleon_sniff_test', '__file__': str(SRC)}
 with mock.patch.dict(sys.modules, {'serial': serial, 'serial.tools': serial_tools, 'serial.tools.list_ports': ports}):
     exec(compile(source, str(SRC), 'exec'), ns)
@@ -36,23 +36,33 @@ def ok(what, good):
         bad += 1
         print('FAILED ' + what)
 
-def run(failure=None, after=False, stop=KeyboardInterrupt, restore_failure=False, stream_failure=0):
+def run(failure=None, after=False, stop=KeyboardInterrupt, restore_failure=False, stream_failure=0, records=None):
     state = {'CONFIG': 'NONE', 'LOGMODE': 'MEMORY'}
+    active = [4]
+    config = {1: 'ISO14443A_READER', 4: 'NONE'}
+    logmode = {1: 'MEMORY', 4: 'MEMORY'}
     calls, opened, kept = [], [], []
     failed = False
-    frames = iter((bytes.fromhex('440200012601'),))
+    frames = iter(records if records is not None else (bytes.fromhex('440200012601'),))
 
     def command(text):
         nonlocal failed
         calls.append(text)
+        if text == 'SETTING?':
+            return str(active[0])
+        if text.startswith('SETTING='):
+            active[0] = int(text.split('=')[1])
+            return
+        if text.startswith('FIELD='):
+            return
         if text.endswith('?'):
-            return state[text[:-1]]
+            return (config if text == 'CONFIG?' else logmode)[active[0]]
         key, value = text.split('=', 1)
         fail = text == failure and not failed
         if fail:
             failed = True
         if not fail or after:
-            state[key] = value
+            (config if key == 'CONFIG' else logmode)[active[0]] = value
         if fail:
             raise ns['Failed']('injected command failure')
         if restore_failure and text == 'LOGMODE=MEMORY':
@@ -62,7 +72,12 @@ def run(failure=None, after=False, stop=KeyboardInterrupt, restore_failure=False
     def stream(path):
         if len(opened) + 1 == stream_failure:
             raise OSError(28, 'injected output failure')
-        result = io.BytesIO()
+        class Recorded(io.BytesIO):
+            def close(self):
+                if not self.closed:
+                    self.saved = self.getvalue()
+                super().close()
+        result = Recorded()
         opened.append(result)
         return result, path
 
@@ -72,7 +87,9 @@ def run(failure=None, after=False, stop=KeyboardInterrupt, restore_failure=False
         except StopIteration:
             raise stop()
 
-    session = types.SimpleNamespace(cleanup='pending', observe=lambda *a, **k: None, keep=kept.append)
+    observations = []
+    session = types.SimpleNamespace(cleanup='pending', observe=lambda *a, **k: observations.append((a, k)),
+                                    keep=kept.append, observations=observations)
     error, output = None, io.StringIO()
     with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(output), \
             mock.patch.dict(ns, {'command': command, 'port': types.SimpleNamespace(read=read),
@@ -83,6 +100,8 @@ def run(failure=None, after=False, stop=KeyboardInterrupt, restore_failure=False
             ns['live_sniff'](session)
         except BaseException as e:
             error = e
+    state.update(CONFIG=config[4], LOGMODE=logmode[4])
+    assert active[0] == 4 and config[1] == 'ISO14443A_READER'
     return state, calls, opened, session, error, output.getvalue(), kept
 
 for failure in ('CONFIG=ISO14443A_SNIFF', 'LOGMODE=LIVE'):
@@ -91,7 +110,7 @@ for failure in ('CONFIG=ISO14443A_SNIFF', 'LOGMODE=LIVE'):
         label = '%s, applied=%s' % (failure, after)
         ok(label + ': original error propagates', isinstance(error, ns['Failed']))
         ok(label + ': settings restored', state == {'CONFIG': 'NONE', 'LOGMODE': 'MEMORY'})
-        ok(label + ': both restorations attempted', calls[-2:] == ['LOGMODE=MEMORY', 'CONFIG=NONE'])
+        ok(label + ': both restorations attempted', 'LOGMODE=MEMORY' in calls and 'CONFIG=ISO14443A_READER' in calls)
         ok(label + ': cleanup recorded', session.cleanup == 'restored')
         ok(label + ': no output opened', not opened)
 
@@ -112,7 +131,7 @@ for stream_failure in (1, 2):
 
 state, calls, opened, session, error, output, _ = run('LOGMODE=LIVE', after=True, restore_failure=True)
 ok('cleanup failure does not hide startup error', isinstance(error, ns['Failed']))
-ok('cleanup failure still restores CONFIG', calls[-1] == 'CONFIG=NONE' and state['CONFIG'] == 'NONE')
+ok('cleanup failure still restores CONFIG', 'CONFIG=ISO14443A_READER' in calls and state['CONFIG'] == 'NONE')
 ok('cleanup failure recorded and reported', session.cleanup == 'failed' and 'Not set back' in output)
 
 class TerminalFailure(Exception):
@@ -120,8 +139,44 @@ class TerminalFailure(Exception):
 
 state, calls, opened, session, error, output, _ = run('LOGMODE=LIVE', after=True, restore_failure=TerminalFailure)
 ok('low-level cleanup failure preserves startup error', isinstance(error, ns['Failed']))
-ok('low-level cleanup failure attempts remaining settings', calls[-1] == 'CONFIG=NONE' and state['CONFIG'] == 'NONE')
+ok('low-level cleanup failure attempts remaining settings', 'CONFIG=ISO14443A_READER' in calls and state['CONFIG'] == 'NONE')
 ok('low-level cleanup failure is recorded', session.cleanup == 'failed' and 'Not set back' in output)
+
+def record(code, body, tick=1):
+    return bytes([code, len(body), tick >> 8, tick & 255]) + body
+
+parser = ns['parse_sniff_stream']
+payload = bytes.fromhex('44010001AA46010002BB')
+generic = record(0x10, payload)
+tail, parsed = parser(generic)
+ok('generic payload cannot fabricate RF frames', not tail and parsed == [(0x10, 1, payload)])
+for split in range(1, len(generic)):
+    pending, first = parser(generic[:split])
+    tail, second = parser(pending + generic[split:])
+    ok('generic fragmented record %d' % split, not first and not tail and second == [(0x10, 1, payload)])
+diagnostic = record(0x10, b'SNIFF C PARTIAL bits=2048 reason=overflow')
+prefix = record(0x10, b'SNIFF C PREFIX offset=0 4446')
+unsafe = record(0x10, b'\x1b[2J\n\xff')
+wire = record(0x44, b'\x26') + diagnostic + prefix + unsafe
+state, calls, opened, session, error, output, kept = run(records=(wire[:9], wire[9:]))
+ok('diagnostic stream retains raw bytes exactly', opened[0].saved == wire)
+ok('frames and diagnostics have separate counters', '1 frames. 3 diagnostics.' in output)
+ok('controlled diagnostics are readable without terminal controls',
+   'SNIFF C PARTIAL' in output and 'SNIFF C PREFIX' in output and '\x1b' not in output and '\xff' not in output)
+frame_obs = next((kwargs for args, kwargs in session.observations if args[0] == 'sniffer.frames'), {})
+diag_obs = next((args for args, _ in session.observations if args[0] == 'sniffer.diagnostics'), ())
+ok('loss is recorded as partial coverage', frame_obs.get('coverage') == 'partial' and frame_obs.get('reason') == 'sniff_loss')
+ok('diagnostic observation is separate from frames', len(diag_obs) > 1 and diag_obs[1] == 3)
+state, calls, opened, session, error, output, kept = run(records=(generic[:5],))
+ok('unfinished diagnostic record raw bytes survive stop', opened[0].saved == generic[:5])
+frame_obs = next((kwargs for args, kwargs in session.observations if args[0] == 'sniffer.frames'), {})
+ok('unfinished record is not a complete capture', frame_obs.get('coverage') == 'partial')
+
+state, calls, opened, session, error, output, kept = run(stop=Disconnected, records=(record(0x44, b'\x26'), diagnostic[:7]))
+ok('disconnect preserves primary and links both partial outputs', isinstance(error, Disconnected) and len(kept) == 2)
+frame_obs = next((kwargs for args, kwargs in session.observations if args[0] == 'sniffer.frames'), {})
+frame_count = next((args[1] for args, _ in session.observations if args[0] == 'sniffer.frames'), None)
+ok('disconnect records only completed frames with partial coverage', frame_count == 1 and frame_obs.get('coverage') == 'partial')
 
 print('%d checks, %d failed' % (checks, bad))
 sys.exit(bool(bad))

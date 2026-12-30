@@ -10,6 +10,29 @@ WORK=""    # new, old and saved: everything of one installation, next to DEST
 SAVED=()   # the files outside of DEST, their copies are saved/<number>
 CHANGED="" # yes: there is something to put back
 
+effects() { OWNER="$OWNER" OWNER_ID="$OWNER_ID" python3 "$HELPERS/inventory.py" "$@"; }
+setting_owned() { effects allowed "$WORK/effects" setting "$1"; }
+
+capture_desktop() {
+	local schema=org.gnome.desktop.app-folders key
+	{
+		printf 'setting %s|folder-children\n' "$schema"
+		for key in apps name translate categories excluded-apps; do
+			printf 'setting %s.folder:/org/gnome/desktop/app-folders/folders/dkit/|%s\n' "$schema" "$key"
+		done
+	} | effects remember-many "$WORK/effects" desktop || die "cannot save the app folder settings"
+}
+
+capture_effects() { # declared resources of one app, before any hook can change them
+	local t="$1" kind value resources
+	resources="$(app_load "$SRC" "$t" || exit 1
+		for value in $MANAGED; do printf 'path %s\n' "$value"; done
+		for value in $EXTERNAL; do printf 'external %s\n' "$value"; done
+		for value in $SETTINGS; do printf 'setting %s\n' "$value"; done
+		for value in $SERVICES; do printf 'service %s\n' "$value"; done)" || die "cannot read the resources of $t"
+	effects remember-many "$WORK/effects" "$t" <<< "$resources" || die "cannot save the resources of $t"
+}
+
 hook() { # tool, function: runs this function of the tool in the repository if it has one
 	(
 		app_load "$SRC" "$1" || exit 1
@@ -21,12 +44,15 @@ hook() { # tool, function: runs this function of the tool in the repository if i
 among() { case " $(echo $2) " in *" $1 "*) ;; *) return 1;; esac; } # word, list of words
 
 check_place() { # before anything is changed: is all this ours?
-	local n old
+	local n old pending
 	for n in dkit mon; do
 		[ -e "$BIN/$n" ] || [ -L "$BIN/$n" ] || continue
 		[ "$(readlink "$BIN/$n")" = "$DEST/dkit.sh" ] || die "$BIN/$n belongs to something else, nothing was changed"
 	done
 	[ ! -L "$DEST" ] && { [ ! -e "$DEST" ] || [ -d "$DEST" ]; } || die "$DEST is not a folder, nothing was changed"
+	for pending in "$DEST".??????/pending; do
+		[ ! -f "$pending" ] || die "an installation needs recovery; run: sudo bash $SRC/install.sh --recover ${pending%/pending}"
+	done
 	for old in "$DEST".??????/old; do
 		[ -d "$old" ] || continue
 		[ -e "$DEST" ] || die "an installation was cut off. Bring back the former one, then start again: sudo mv $old $DEST"
@@ -41,7 +67,8 @@ stage() { # new folder, tools: only what belongs on the phone
 		! -type d -printf '%y %p\0') > "$WORK/files" || die "cannot read $SRC"
 	while IFS=' ' read -r -d '' kind path; do
 		case "$kind:$path" in
-		f:dkit.sh|f:devices/*.sh|f:lib/*.sh|f:lib/*.py) files+=("$path");;
+		f:dkit.sh|f:devices/*.sh|f:lib/*.sh|f:lib/*.py|f:lib/cards/*.so) files+=("$path");;
+		f:lib/cards/*.c) [ -f "$SRC/${path%.c}.so" ] && [ ! -L "$SRC/${path%.c}.so" ] || die "$path needs its built native library";;
 		f:*) ;;
 		*) die "$SRC/$path is a link or no normal file";;
 		esac
@@ -75,6 +102,8 @@ save() { # files outside of DEST, before they are changed
 		[ -L "$f" ] || [ ! -d "$f" ] || die "$f is a folder"
 		if [ -L "$f" ] || [ -e "$f" ]; then cp -a -- "$f" "$WORK/saved/${#SAVED[@]}" || die "cannot save $f"; fi
 		SAVED+=("$f")
+		printf '%s\n' "$f" >> "$WORK/saved-paths" || die "cannot record the saved path"
+		effects remember "$WORK/effects" "${SAVED_OWNER:-launcher}" path "$f" || die "cannot record the interface ownership"
 	done
 }
 
@@ -91,28 +120,61 @@ put_back() { # false if one of the files is not as before
 	return $failed
 }
 
+restore_deployment() { # idempotent after a failed restore or interrupted tree move
+	local t failed=0 current before new discarded
+	current="$(effects tree "$DEST")" && before="$(cat "$WORK/tree-before")" && new="$(cat "$WORK/tree-new")" || return 1
+	if [ "$current" != "$before" ] || [ -d "$WORK/old" ]; then
+		[ "$current" = absent ] || [ "$current" = "$new" ] || { echo "ERROR: installed files changed after the interrupted operation; review $WORK" >&2; return 1; }
+		if [ "$before" != absent ]; then
+			[ -d "$WORK/old" ] && [ "$(effects tree "$WORK/old")" = "$before" ] || { echo "ERROR: the original tree cannot be verified in $WORK" >&2; return 1; }
+		fi
+		if [ -e "$DEST" ]; then
+			discarded="$(mktemp -d "$WORK/failed.XXXXXX")" && mv -T "$DEST" "$discarded/tree" || return 1
+		fi
+		[ "$before" = absent ] || mv -T "$WORK/old" "$DEST" || { echo "ERROR: the former version is retained in $WORK/old" >&2; return 1; }
+	fi
+		put_back || failed=1
+		[ ! -d "$WORK/effects" ] || effects rollback "$WORK/effects" || failed=1
+		[ ! -f "$WORK/modules-changed" ] || depmod -a || failed=1
+		if [ -f "$WORK/activated" ]; then
+			for t in $DEPLOYED; do hook "$t" reload || { echo "ERROR: the system did not read the files of $t again" >&2; failed=1; }; done
+		fi
+		if [ $failed != 0 ]; then
+			echo "ERROR: not everything is as before, look above. The copies are in $WORK" >&2
+			return 1
+		fi
+		say "The commands and icons are as before"
+	rm -rf "${WORK:?}"
+	return 0
+}
+
 undeploy() { # at every end of deploy() before it is complete
-	local code=$? t failed=0
+	local code=$?
 	trap - EXIT
 	trap '' HUP INT TERM
 	[ "$code" != 0 ] || code=1
-	if [ -n "$CHANGED" ]; then
-		if [ ! -e "$WORK/new" ] && [ -e "$DEST" ]; then mv -T "$DEST" "$WORK/failed" || failed=1; fi
-		if [ -e "$WORK/old" ]; then mv -T "$WORK/old" "$DEST" || { echo "ERROR: the former version is in $WORK/old and not in $DEST" >&2; failed=1; }; fi
-		put_back || failed=1
-		for t in $DEPLOYED; do hook "$t" reload || { echo "ERROR: the system did not read the files of $t again" >&2; failed=1; }; done
-		if [ $failed != 0 ]; then
-			echo "ERROR: not everything is as before, look above. The copies are in $WORK" >&2
-			exit "$code"
-		fi
-		say "The commands and icons are as before"
+	if [ -n "$CHANGED" ]; then restore_deployment || true
+	else rm -rf "${WORK:?}"
 	fi
-	rm -rf "${WORK:?}"
 	exit "$code"
 }
 
-deploy() { # requested tools, tools that stay, tools that are gone from the repository
-	local requested="$1" gone="$3" t f stale=""
+recover_deployment() {
+	local path="$1" f
+	case "$path" in "$DEST".??????) ;; *) die "not an installation recovery directory";; esac
+	[ ! -L "$path" ] && [ -d "$path" ] && [ "$(stat -c %u "$path")" = "$(id -u)" ] || die "not an owned installation recovery directory"
+	for f in pending tree-before tree-new deployed saved-paths; do
+		[ -f "$path/$f" ] && [ ! -L "$path/$f" ] || die "incomplete recovery record: $f"
+	done
+	WORK="$path"
+	mapfile -t SAVED < "$WORK/saved-paths"
+	DEPLOYED="$(cat "$WORK/deployed")"
+	restore_deployment
+}
+
+prepare_deploy() { # capture original state before the package manager can start services
+	local t stale=""
+	REQUESTED="$1"; GONE_TOOLS="$3"
 	DEPLOYED="$1 $2"
 	mkdir -p "${DEST%/*}" "$BIN" && WORK="$(mktemp -d "$DEST.XXXXXX")" || die "cannot write to ${DEST%/*}"
 	SAVED=() CHANGED=""
@@ -120,29 +182,65 @@ deploy() { # requested tools, tools that stay, tools that are gone from the repo
 	trap 'exit 1' HUP INT TERM
 	mkdir "$WORK/saved" || die "cannot write to $WORK"
 	stage "$WORK/new" $DEPLOYED
+	effects tree "$DEST" > "$WORK/tree-before" && effects tree "$WORK/new" > "$WORK/tree-new" || die "cannot identify installation trees"
+	effects begin "$WORK/effects" "$DEST" || die "cannot read the installation ownership"
+	capture_desktop
 	for t in $(icon_names); do among "$t" "$DEPLOYED" || stale="$stale $t"; done
 	save "$BIN/dkit" "$BIN/mon"
-	for t in $DEPLOYED $stale; do save "$APPS/dkit-$t.desktop" "$ICONS/$t.svg"; done
-	for t in $DEPLOYED; do
-		f="$(app_load "$SRC" "$t" && echo "$MANAGED")" || die "$t cannot be read"
-		save $f
-	done
-
+	for t in $DEPLOYED $stale; do SAVED_OWNER="$t" save "$APPS/dkit-$t.desktop" "$ICONS/$t.svg"; done
+	for t in $DEPLOYED; do capture_effects "$t"; done
 	CHANGED=yes
+	printf '%s\n' "$DEPLOYED" > "$WORK/deployed" && touch "$WORK/pending" || die "cannot record the pending installation"
+	STALE="$stale"
+}
+
+activate_deploy() {
+	local t
 	[ ! -e "$DEST" ] || mv -T "$DEST" "$WORK/old" || die "cannot replace $DEST"
 	mv -T "$WORK/new" "$DEST" || die "cannot write to $DEST"
+	touch "$WORK/activated" || die "cannot record activated installation"
 	ln -sfn "$DEST/dkit.sh" "$BIN/dkit" && ln -sfn "$DEST/dkit.sh" "$BIN/mon" || die "cannot write to $BIN"
 	for t in $DEPLOYED; do hook "$t" integrate || die "the system does not use the new files of $t"; done
-	for t in $requested; do
+	for t in $REQUESTED; do
 		(app_load "$SRC" "$t" && icon "$t" "$NAME" "$COMMENT" "$COLOR" "$ICON" "$BIN/dkit $t") || die "cannot write the icon of $t"
 	done
-	for t in $stale; do remove_icon "$t"; done
-	CHANGED=""
+	for t in $STALE; do remove_icon "$t"; done
+	[ -z "$GONE_TOOLS" ] || effects retire "$WORK/effects" $GONE_TOOLS || die "the retired tools could not be restored"
+}
 
-	STALE="$stale" # for the folder Tools
-	for t in $gone; do
-		(app_load "$WORK/old" "$t" && { [ "$(type -t remove)" != function ] || remove; }) || say "$t was not set back"
-	done
+deploy() { # direct file-only deployment, used by focused cutover checks
+	prepare_deploy "$@"
+	activate_deploy
+	[ "${DEPLOY_DEFER:-no}" = yes ] || commit_deploy
+}
+
+commit_deploy() {
+	effects commit "$WORK/effects" "$DEST" || die "cannot commit the installation ownership"
+	CHANGED=""
 	rm -rf "${WORK:?}"
+	trap - EXIT HUP INT TERM
+}
+
+remove_deployment() { # the same recovery record covers removal, including icons and settings
+	local t
+	DEPLOYED="$1"
+	WORK="$(mktemp -d "$DEST.XXXXXX")" || die "cannot create the removal recovery record"
+	SAVED=() CHANGED=""
+	trap undeploy EXIT
+	trap 'exit 1' HUP INT TERM
+	mkdir "$WORK/saved" || die "cannot save removal state"
+	effects tree "$DEST" > "$WORK/tree-before" && echo absent > "$WORK/tree-new" || die "cannot identify the installed tree"
+	effects begin "$WORK/effects" "$DEST" || die "cannot read the installation ownership"
+	save "$BIN/dkit" "$BIN/mon"
+	for t in $DEPLOYED; do SAVED_OWNER="$t" save "$APPS/dkit-$t.desktop" "$ICONS/$t.svg"; done
+	for t in $DEPLOYED; do SRC="$DEST" capture_effects "$t"; done
+	printf '%s\n' "$DEPLOYED" > "$WORK/deployed" && touch "$WORK/pending" || die "cannot record the pending removal"
+	CHANGED=yes
+	effects remove "$WORK/effects" || die "the installed resources could not be restored; the tools were kept"
+	app_folder remove $DEPLOYED || die "the app folder could not be restored"
+	mv -T "$DEST" "$WORK/old" || die "the installed tree could not be retained"
+	for t in $DEPLOYED; do SRC="$WORK/old" hook "$t" remove_runtime || die "the owned runtime of $t could not be stopped"; done
+	CHANGED=""
+	rm -rf "${WORK:?}" || die "removal completed, but its private recovery copy could not be removed: $WORK"
 	trap - EXIT HUP INT TERM
 }

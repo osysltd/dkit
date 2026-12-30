@@ -19,7 +19,7 @@ number() { :; }
 give() { :; }
 session_begin() { :; }
 session_end() { echo "end $*" >> "$T/sessions"; }
-. tools/lib/wifi.sh
+. "${DKIT_TEST_WIFI_SOURCE:-tools/lib/wifi.sh}"
 RUN="$T/run" NET="$T/net"
 readlink() { if [ "$1" = -f ] && [ -L "$2" ]; then command readlink "$2"; else command readlink "$@"; fi; }
 sleep() { :; }
@@ -31,7 +31,11 @@ systemctl() {
 	esac
 }
 nmcli() {
-	if [ "$1" = -g ]; then cat "$T/net/$5/managed"; else calls "managed $3 $5" && echo "$5" > "$T/net/$3/managed"; fi
+	if [ "$1:$2" = -g:GENERAL.CON-UUID ]; then cat "$T/net/$5/connection" 2>/dev/null || echo --
+	elif [ "$1:$2" = -g:UUID ]; then cat "$T/connections" 2>/dev/null
+	elif [ "$1" = -g ]; then cat "$T/net/$5/managed"
+	elif [ "$1:$2" = connection:up ]; then calls "connection $6 $4" && echo "$4" > "$T/net/$6/connection"
+	else calls "managed $3 $5" && echo "$5" > "$T/net/$3/managed" && { [ "$5" != no ] || echo -- > "$T/net/$3/connection"; }; fi
 }
 ip() { calls "ip $3 $4" && if [ "$4" = up ]; then echo 0x1003; else echo 0x1002; fi > "$T/net/$3/flags"; }
 iw() {
@@ -167,6 +171,23 @@ is "only one of six gets it at a time" "$(cat "$T"/c? | grep -cE 'got|is using')
 # --- from before the last start, or damaged
 fresh usb; sh_ 'mon_command on 6' > /dev/null; sed -i 's/^boot.*/boot\tother/' "$T/run/wifi"; : > "$T/log"; during="$(state)"
 has "a record from before the restart" "$(sh_ wifi_state)" old; has "is not used" "$(sh_ 'mon_command off')" "no record"; is "nothing is changed for it" "$(cat "$T/log")$(state)" "$during"
-fresh usb; mkdir -p "$T/run"; echo rubbish > "$T/run/wifi"; before="$(state)"; sh_ "$TOOL mon_on wlx1" > /dev/null; is "a damaged record" "$(state) $(ls "$T/run")" "$before lock"
+fresh usb; mkdir -p "$T/run"; echo rubbish > "$T/run/wifi"; before="$(state)"; out="$(sh_ "$TOOL mon_on wlx1")"
+has "a damaged record blocks changes" "$out" "damaged or incomplete"
+is "a damaged record is preserved" "$(state) $(cat "$T/run/wifi")" "$before rubbish"
 fresh usb; before="$(state)"; sh_ "$TOOL mon_on wlx1; wifi_back; wifi_back; : > $T/log; wifi_back" > /dev/null; is "taking back twice" "$(state)$(cat "$T/log")" "$before"
+
+# The prior connection is private journal data and is restored only if still eligible.
+UUID=11111111-2222-3333-4444-555555555555
+fresh usb; echo "$UUID" > "$T/net/wlx1/connection"; echo "$UUID" > "$T/connections"
+sh_ "$TOOL mon_on wlx1" > /dev/null
+is "previous connection restored" "$(cat "$T/net/wlx1/connection")" "$UUID"
+fresh usb; echo "$UUID" > "$T/net/wlx1/connection"; : > "$T/connections"
+out="$(sh_ "$TOOL mon_on wlx1")"
+has "deleted profile remains pending" "$out" "previous connection is unavailable"
+is "missing profile not replaced with another" "$(cat "$T/net/wlx1/connection")" --
+fresh usb; echo "$UUID" > "$T/net/wlx1/connection"; echo "$UUID" > "$T/connections"
+OTHER=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+out="$(sh_ "$TOOL mon_on wlx1; echo $OTHER > $T/net/wlx1/connection")"
+has "user-selected connection is respected" "$out" "different connection"
+is "user-selected connection unchanged" "$(cat "$T/net/wlx1/connection")" "$OTHER"
 exit $FAILED

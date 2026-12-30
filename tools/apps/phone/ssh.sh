@@ -8,6 +8,7 @@ ICON='<path d="M34 46l20 18-20 18M64 84h30"/>'
 ORDER=180
 PACKAGES=""
 ROOT=yes
+EXTERNAL=/usr/local/bin/ssh-switch
 
 setup() { rm -f /usr/local/bin/ssh-switch; } # from ssh-icon.sh, which this tool replaces
 

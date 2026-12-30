@@ -1,0 +1,13 @@
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,10 @@
++libnciplugin (1.2.2+x23.1) unstable; urgency=medium
++
++  * Local build of https://github.com/FuriLabs/libnciplugin
++    commit fcb325b3ca2ef62a2e8d5ccf21b622f328a041b3
++
++ -- X23 build <root@localhost>  Tue, 29 Dec 2026 12:00:00 +0000
++
+ libnciplugin (1.2.2) unstable; urgency=low
+ 
+   * Support for LI_A_HB adapter parameter

@@ -14,6 +14,8 @@ if __name__ == '__main__': # started as a program, not imported
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from lib.bluetooth import ble, ble_record, port # pylint: disable=wrong-import-position
 from lib.bluetooth.ble_record import address # pylint: disable=wrong-import-position
+from lib.bluetooth.whad_lifetime import Owner, initialize # pylint: disable=wrong-import-position
+from lib.bluetooth.problems import Problem # pylint: disable=wrong-import-position
 
 INTERFACE, PYTHON, FINDER = 'uart0', '/opt/whad/bin/python', '/opt/whad/bin/whadup'
 ADV_IND, DIRECT, NONCONN, SCAN_RSP, SCAN_IND, CONNECT = 0, 1, 2, 4, 6, 5
@@ -228,10 +230,12 @@ def listen(interface, table, state):
         from scapy.layers.bluetooth4LE import BTLE_ADV
         from whad.ble import Scanner
         from whad.device import WhadDevice
-        port.hold()
-        state['device'] = WhadDevice.create(interface)
-        state['scanner'] = Scanner(state['device'])
-        state['scanner'].start()
+        owner = state['owner']
+        state['device'] = initialize(lambda: owner.create(lambda: WhadDevice.create(interface), 40), 'device_create')
+        def create():
+            state['scanner'] = Scanner(state['device'])
+        initialize(lambda: owner.call(create, 20), 'scanner_init')
+        initialize(lambda: owner.call(state['scanner'].start, 10), 'scanner_init')
         table.start = time.monotonic()
         state['ready'] = True
         for packet in state['scanner'].sniff():
@@ -239,34 +243,41 @@ def listen(interface, table, state):
             if packet.haslayer(BTLE_ADV) and getattr(meta, 'is_crc_valid', True) is not False:
                 table.add(bytes(packet[BTLE_ADV]), meta.rssi)
     except Exception as e: # pylint: disable=broad-except
-        state['error'] = '%s %s' % (type(e).__name__, e)
+        if getattr(e, 'stage', None) in ('device_create', 'scanner_init'):
+            state['error_reason'], state['error_stage'] = e.reason, e.stage
+            state['error'] = str(e)
+        else:
+            state['error'] = '%s %s' % (type(e).__name__, e)
 
 
 def close(state):
-    for action in (lambda: state['scanner'].stop(), port.release, lambda: state['device'].close()):
-        try:
-            action()
-        except Exception: # pylint: disable=broad-except
-            pass
+    def stop():
+        if 'scanner' in state:
+            return state['scanner'].stop()
+        return None
+    def join():
+        if 'worker' in state:
+            state['worker'].join()
+    state['owner'].close(stop, join)
 
 
 def finish(state, code):
-    """Leaves without waiting: WHAD can wait for its own threads for a long time."""
+    """Bounded cleanup; an unresolved worker is never reported as success."""
     sys.stdout.flush()
-    end = threading.Thread(target=close, args=(state,), daemon=True)
-    end.start()
     try:
-        end.join(4)
-    except KeyboardInterrupt:
-        pass
+        close(state)
+    except (Problem, KeyboardInterrupt) as error:
+        print('Dongle cleanup incomplete: %s' % error, file=sys.stderr, flush=True)
+        code = code or 1
     os._exit(code)
 
 
 def tell_links(interface, seconds):
     """Listens for CONNECT_IND for a few seconds and prints the host<-client links as JSON, for start_links()"""
     table = Table()
-    state = {}
+    state = {'owner': Owner()}
     worker = threading.Thread(target=listen, args=(interface, table, state), daemon=True)
+    state['worker'] = worker
     worker.start()
     end = time.monotonic() + seconds
     while worker.is_alive() and time.monotonic() < end:
@@ -276,7 +287,8 @@ def tell_links(interface, seconds):
         links = {host: [{'client': c, 'random': v['random'], 'count': v['count']}
                         for c, v in clients.items()] for host, clients in table.links.items()}
     near = [[key[0] for key in group] for group in table.proximity(now)]
-    json.dump({'links': links, 'near': near, 'error': state.get('error')}, sys.stdout)
+    json.dump({'links': links, 'near': near, 'error': state.get('error'),
+               'error_reason': state.get('error_reason'), 'error_stage': state.get('error_stage')}, sys.stdout)
     sys.stdout.flush()
     finish(state, 0)
 

@@ -1,5 +1,6 @@
 """Exercise the Windows upload script with a disposable checkout and no network."""
 import hashlib
+import os
 from pathlib import Path
 import re
 import shutil
@@ -24,8 +25,13 @@ def write_zip(path, entries):
             archive.writestr(name, data)
 
 
-def run(expected=''):
+def run(expected='', space=None):
     # The function shadows curl.exe in this process only. Count every download.
+    original = (repo / 'Prepare-Upload.ps1').read_text(encoding='utf-8')
+    if space is not None:
+        mocked = re.sub(r'(?ms)^function Get-AvailableBytes\([^\n]*\) \{.*?^\}',
+                        'function Get-AvailableBytes([string]$Path) { return ' + str(space) + ' }', original)
+        (repo / 'Prepare-Upload.ps1').write_text(mocked, encoding='utf-8')
     script = """
     $ErrorActionPreference = 'Stop'
     if ($PSVersionTable.PSEdition -eq 'Desktop' -and $PSVersionTable.PSVersion.ToString(2) -ne '5.1') {
@@ -43,8 +49,11 @@ def run(expected=''):
     }
     & './repo space/Prepare-Upload.ps1'
     """
-    result = subprocess.run([PS, '-NoProfile', '-NonInteractive', '-Command', script],
-                            cwd=temp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        result = subprocess.run([PS, '-NoProfile', '-NonInteractive', '-Command', script],
+                                cwd=temp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    finally:
+        (repo / 'Prepare-Upload.ps1').write_text(original, encoding='utf-8')
     log = result.stdout.decode(errors='replace')
     assert (result.returncode != 0) == bool(expected) and expected in log, log
     assert not list(repo.glob('.upload-work-*'))
@@ -59,6 +68,8 @@ with tempfile.TemporaryDirectory(prefix='.upload-test-', dir=ROOT) as folder:
     assert 'Prepare-Upload.ps1' in {p.name for p in ROOT.iterdir()}
     for name in ('.gitignore', 'Prepare-Upload.ps1'):
         shutil.copyfile(ROOT / name, repo / name)
+    if os.environ.get('DKIT_TEST_UPLOAD_SOURCE'):
+        shutil.copyfile(os.environ['DKIT_TEST_UPLOAD_SOURCE'], repo / 'Prepare-Upload.ps1')
     shutil.copyfile(ROOT / '.gitattributes', repo / '.gitattributes')
     (repo / '.gitmodules').touch()
     installer = repo / 'install-droidian-x23.sh'
@@ -101,6 +112,10 @@ with tempfile.TemporaryDirectory(prefix='.upload-test-', dir=ROOT) as folder:
         (repo / 'README.md').write_text(text, encoding='utf-8')
 
     guide()
+    run('Insufficient destination space', space=0)
+    assert not (temp / 'calls').exists(), 'low space must stop before any download'
+    run('Cannot determine destination free space', space='$null')
+    assert not (temp / 'calls').exists(), 'unknown space must stop before any download'
     run()
     output = repo / 'droidian'
     assert not (repo / 'upload').exists()

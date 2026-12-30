@@ -98,12 +98,25 @@ def _file_struct(f, data_block, blocks):
     if t in (FILE_STANDARD, FILE_BACKUP):
         tail = struct.pack('<H', f.get('size', len(f.get('data', b''))))
     elif t == FILE_VALUE:
-        v = f.get('value', {})
-        tail = struct.pack('<iiB', v.get('value', 0), v.get('limit', 0), v.get('limited', 0))
+        v = value_fields(f)
+        tail = struct.pack('<iiB', v['lower'], v['upper'], v['limited'])
     else:
         r = f.get('record', {})
         tail = struct.pack('<HHHH', r.get('size', 1), r.get('max', 1), r.get('count', 0), r.get('first', 0))
     return head + (tail + bytes(9))[:9]  # the union is nine bytes
+
+
+def value_fields(file):
+    """The descriptor bounds and mutable ValueType data are distinct."""
+    value = file.get('value')
+    if not isinstance(value, dict) or set(value) != {'lower', 'upper', 'current', 'credit', 'limited'}:
+        raise ValueError('incomplete value-file fields')
+    if any(type(value[key]) is not int or not -(1 << 31) <= value[key] < (1 << 31)
+           for key in ('lower', 'upper', 'current', 'credit')):
+        raise ValueError('invalid signed value-file field')
+    if not value['lower'] <= value['current'] <= value['upper'] or type(value['limited']) is not int or not 0 <= value['limited'] <= 3:
+        raise ValueError('invalid value-file bounds or flags')
+    return value
 
 
 def _file_blocks(f): # data blocks a file needs (not counting its descriptor block)
@@ -126,6 +139,7 @@ def build(card):
       length byte first; 'generation': 0/1/2; 'capacity': blocks (optional, else from the size byte);
       'picc': {'settings','keys','keytype','keyvalues'}; 'apps': [ {'aid','settings','keys','keytype',
       'iso_ids','isoid','name','keyvalues','files':[ {'no','type','mode','access','isoid','data'|'value'|'record'} ]} ] }
+    Value fields are explicit: lower/upper descriptor bounds, current/credit data and limited flags.
     """
     img = Image()
 
@@ -137,7 +151,7 @@ def build(card):
         img.write_keys(key_block, keys, spec.get('keyvalues', []))
         first_file = 0
         files = spec.get('files', [])
-        descs = [img.take(1, charge) for _ in files]  # one descriptor block per file
+        descs = [img.take(1, False) for _ in files]  # firmware descriptors use uncharged heap
         for i, f in enumerate(files):
             nblocks = _file_blocks(f)
             data_block = img.take(nblocks, charge)
@@ -145,9 +159,8 @@ def build(card):
             img.put(img.block_addr(descs[i]), _file_struct(f, data_block, nblocks))
             payload = f.get('data', b'')
             if f['type'] == FILE_VALUE:
-                v = f.get('value', {})
-                payload = struct.pack('<iiiii', v.get('value', 0), v.get('limit', 0),
-                                      v.get('value', 0), v.get('limit', 0), 0)
+                v = value_fields(f)
+                payload = struct.pack('<iiiii', v['current'], v['credit'], v['current'], v['credit'], 0)
             img.put(img.block_addr(data_block), payload[:nblocks * BLOCK_SIZE])
         if descs:
             first_file = descs[0]
@@ -167,6 +180,8 @@ def build(card):
     version = (bytes(card.get('version', b'')) + bytes(28))[:28]
     size_byte = version[5] if len(card.get('version', b'')) >= 6 else 0x18
     capacity = card.get('capacity') or (71 if size_byte == 0x16 else 152)
+    if img.charged > capacity:
+        raise ValueError('application data exceeds the declared card capacity')
     ats = bytes(card.get('ats') or DEFAULT_ATS)
     if not ats or not 1 <= ats[0] <= 20:
         ats = DEFAULT_ATS
@@ -240,7 +255,8 @@ def parse(image):
                 f['size'] = size_std
                 f['data'] = bytes(image[block_addr(data_block):block_addr(data_block) + size_std])
             elif ftype == FILE_VALUE:
-                f['value'] = dict(zip(('value', 'limit'), struct.unpack_from('<ii', image, fo + 11)))
+                f['value'] = dict(zip(('lower', 'upper', 'limited'), struct.unpack_from('<iiB', image, fo + 11)))
+                f['value'].update(zip(('current', 'credit'), struct.unpack_from('<ii', image, block_addr(data_block))))
             else:
                 f['record'] = rec
             files.append(f)

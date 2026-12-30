@@ -11,6 +11,7 @@ ROOT=yes
 COMMIT=5b4af67616b41c345954516f93bd3756cb35d5fe # github.com/kimocoder/OneShot
 ONESHOT_SHA=b71c5e3086efab358ac903d9ba6a85f3bc55ae2c48f03ac3eb9c452f1df5c69c
 VULN_SHA=19422de14658a97d7825e4a71251be41b312a2e524f854235cd8fbc02c319028
+EXTERNAL="/opt/oneshot"
 
 setup() {
 	local url="https://raw.githubusercontent.com/kimocoder/OneShot/$COMMIT"

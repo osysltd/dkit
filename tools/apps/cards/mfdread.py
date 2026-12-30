@@ -7,7 +7,7 @@
 # Made from mfdread by Pavel Zhovner, https://github.com/zhovner/mfdread (public domain)
 import os, pathlib, shutil, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
-from lib.cards import carddump, origins
+from lib.cards import carddump, origins, capture
 from lib.cards.carddump import CLASSIC, Failed, show, split_ultralight
 
 OUT = os.environ.get('OUT') or os.path.expanduser('~/dkit-data')
@@ -35,6 +35,25 @@ def saved_cards(): # the newest first
                 continue
             if len(data) in CLASSIC or split_ultralight(data):
                 found.append((os.path.getmtime(full), os.path.join(folder, name), len(data)))
+    for base in ('captures', 'auto/captures'):
+        root = os.path.join(OUT, base)
+        for identifier in os.listdir(root) if os.path.isdir(root) else []:
+            if not capture.HEX_ID.fullmatch(identifier):
+                continue
+            manifest = os.path.join(root, identifier, 'capture.json')
+            try:
+                record = capture.load(manifest)
+                if record['application']['kind'] not in ('type2', 'ntag215', 'mifare_classic'):
+                    continue
+                for artifact in record['artifacts']:
+                    if artifact['role'] != 'native_image':
+                        continue
+                    full = os.path.join(os.path.dirname(manifest), artifact['path'])
+                    data = read(full)
+                    if len(data) in CLASSIC or split_ultralight(data):
+                        found.append((os.path.getmtime(full), os.path.relpath(full, OUT), len(data)))
+            except (OSError, ValueError, Failed):
+                continue
     return sorted(found, reverse=True)
 
 def show_file(name, only_1k):

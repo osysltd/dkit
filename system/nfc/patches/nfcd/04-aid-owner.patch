@@ -1,0 +1,103 @@
+--- a/core/src/nfc_manager.c
++++ b/core/src/nfc_manager.c
+@@ -693,6 +693,14 @@
+         GObject* obj = G_OBJECT(app);
+ 
+         if (!gutil_objv_contains(objv, obj)) {
++            NfcHostApp** existing = priv->host_apps;
++
++            /* One exact AID has one owner, independent of object identity. */
++            for (; existing && *existing; existing++) {
++                if (gutil_data_equal(&(*existing)->aid, &app->aid)) {
++                    return FALSE;
++                }
++            }
+             priv->host_apps = (NfcHostApp**) gutil_objv_add(objv, obj);
+  #if GUTIL_LOG_DEBUG
+             if (GLOG_ENABLED(GLOG_LEVEL_DEBUG)) {
+--- a/unit/core_manager/test_core_manager.c
++++ b/unit/core_manager/test_core_manager.c
+@@ -726,10 +726,13 @@
+     static const guchar aid2_bytes[] = { 0x05, 0x06, 0x07, 0x08 };
+     static const GUtilData aid1 = { TEST_ARRAY_AND_SIZE(aid1_bytes) };
+     static const GUtilData aid2 = { TEST_ARRAY_AND_SIZE(aid2_bytes) };
++    static const GUtilData aid3 = { aid1_bytes, sizeof(aid1_bytes) - 1 };
+     NfcPluginsInfo pi;
+     NfcManager* manager;
+     NfcHostApp* app1 = NFC_HOST_APP(test_host_app_new(&aid1, NULL, 0));
+     NfcHostApp* app2 = NFC_HOST_APP(test_host_app_new(&aid2, NULL, 0));
++    NfcHostApp* duplicate = NFC_HOST_APP(test_host_app_new(&aid1, NULL, 0));
++    NfcHostApp* prefix = NFC_HOST_APP(test_host_app_new(&aid3, NULL, 0));
+     TestAdapter* test_adapter = test_adapter_new();
+     NfcAdapter* adapter = NFC_ADAPTER(test_adapter);
+     const char* adapter_name;
+@@ -755,6 +758,16 @@
+     g_assert(!nfc_manager_register_host_app(manager, app1));
+     g_assert(!nfc_manager_register_host_app(manager, app2));
+ 
++    /* A different object cannot claim the exact AID; a prefix is distinct. */
++    g_assert(!nfc_manager_register_host_app(manager, duplicate));
++    g_assert(nfc_manager_register_host_app(manager, prefix));
++
++    /* The AID becomes available only after its owner unregisters. */
++    nfc_manager_unregister_host_app(manager, app1);
++    g_assert(nfc_manager_register_host_app(manager, duplicate));
++    nfc_manager_unregister_host_app(manager, duplicate);
++    nfc_manager_unregister_host_app(manager, prefix);
++
+     /* Then unregister all apps */
+     nfc_manager_unregister_host_app(manager, app1);
+     g_assert(test_adapter->mode_requested & NFC_MODE_CARD_EMULATION);
+@@ -769,6 +782,8 @@
+ 
+     nfc_host_app_unref(app1);
+     nfc_host_app_unref(app2);
++    nfc_host_app_unref(duplicate);
++    nfc_host_app_unref(prefix);
+     nfc_adapter_unref(adapter);
+     nfc_manager_unref(manager);
+ }
+--- a/unit/plugins_dbus_service_plugin/test_plugins_dbus_service_plugin.c
++++ b/unit/plugins_dbus_service_plugin/test_plugins_dbus_service_plugin.c
+@@ -1686,6 +1686,27 @@
+ 
+ static
+ void
++test_register_host_app_aid_fail(
++    GObject* object,
++    GAsyncResult* result,
++    gpointer user_data)
++{
++    TestData* test = user_data;
++    GError* error = NULL;
++
++    g_assert(!g_dbus_connection_call_finish(G_DBUS_CONNECTION(object),
++       result, &error));
++    g_assert(g_error_matches(error, DBUS_SERVICE_ERROR,
++        DBUS_SERVICE_ERROR_FAILED));
++    g_error_free(error);
++
++    /* The original registration remains intact. */
++    test_call_unregister_local_host_app(test, test_host_app_path,
++        test_register_host_app_unregister_done);
++}
++
++static
++void
+ test_register_host_app_fail(
+     GObject* object,
+     GAsyncResult* result,
+@@ -1700,9 +1721,10 @@
+         DBUS_SERVICE_ERROR_ALREADY_EXISTS));
+     g_error_free(error);
+ 
+-    /* Unregister it */
+-    test_call_unregister_local_host_app(test, test_host_app_path,
+-        test_register_host_app_unregister_done);
++    /* A different path must not silently claim the same AID. */
++    test_call_register_local_host_app(test, "/other_app",
++        test_host_app_name, &test_host_app_aid, NFC_HOST_APP_FLAGS_NONE,
++        test_register_host_app_aid_fail);
+ }
+ 
+ static

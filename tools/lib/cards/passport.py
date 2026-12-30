@@ -21,6 +21,43 @@ DETAILS = {0x5F0E: 'Full name', 0x5F10: 'Personal number', 0x5F11: 'Place of bir
 class Refused(Exception):
     pass
 
+class AccessUnavailable(Refused):
+    code = 'access_method_unavailable'
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        if code is not None:
+            self.code = code
+
+class IncompleteFile(Refused):
+    def __init__(self, message, partial, lost=False):
+        super().__init__(message)
+        self.partial = partial
+        self.lost = lost
+
+def access_info(access):
+    """Describe advertised variants without broadening the existing implementation."""
+    result = []
+    try:
+        objects = list(emv.tlv(access, strict=True))
+        for tag, value in objects:
+            if tag != 0x30:
+                continue
+            parts = list(emv.tlv(value, strict=True))
+            if not parts or parts[0][0] != 6 or not parts[0][1].startswith(PACE):
+                continue
+            oid = parts[0][1]
+            numbers = [int.from_bytes(v, 'big') for t, v in parts[1:] if t == 2]
+            mapping = {2: 'ECDH-GM', 6: 'ECDH-CAM'}.get(oid[8] if len(oid) == 10 else None)
+            cipher = {1: '3DES', 2: 'AES-128', 3: 'AES-192', 4: 'AES-256'}.get(oid[9] if len(oid) == 10 else None)
+            parameter = numbers[1] if len(numbers) == 2 else None
+            ready = mapping and cipher and parameter in CURVES and numbers[0] == 2
+            result.append({'oid': oid.hex(), 'mapping': mapping, 'cipher': cipher, 'parameter_id': parameter,
+                           'curve': CURVES.get(parameter), 'status': 'implemented' if ready else 'unavailable',
+                           **({} if ready else {'reason': 'unsupported_pace_variant'})})
+    except ValueError as e:
+        raise AccessUnavailable('malformed EF.CardAccess; no access-method fallback was attempted') from e
+    return result
+
 def length(n):
     return bytes([n]) if n < 128 else bytes([0x81, n]) if n < 256 else bytes([0x82]) + n.to_bytes(2, 'big')
 
@@ -146,21 +183,44 @@ def pace(send, offer, secret, kind, random=None): # kind 1: printed data, 2: CAN
         raise Refused('PACE failed: %s' % e)
     return Secure(send, enc, mac, bytes(16 if aes else 8))
 
-def read_file(send, number, progress=None): # None if the card does not give it
+def read_file(send, number, progress=None, lost=()): # None if the card does not give it
     if emv.good(send(bytes.fromhex('00A4020C02') + number.to_bytes(2, 'big'))) is None:
         return None
-    data = emv.good(send(bytes.fromhex('00B0000008')))
+    answer = send(bytes.fromhex('00B0000008'))
+    data = emv.good(answer)
+    if data is None and isinstance(answer, bytes) and len(answer) > 2:
+        raise IncompleteFile('the initial read response was not accepted', answer[:-2])
     if not data:
         return None
-    _, i = emv.tag_at(data, 0)
+    try:
+        _, i = emv.tag_at(data, 0)
+    except ValueError as e:
+        raise IncompleteFile('a file header is damaged', data) from e
+    if i >= len(data):
+        raise IncompleteFile('a file header is incomplete', data)
     n = data[i] & 0x7F if data[i] & 0x80 else 0
+    if data[i] == 0x80 or n > 3 or i + 1 + n > len(data):
+        raise IncompleteFile('a file length is invalid or incomplete', data)
     total = i + 1 + n + (int.from_bytes(data[i + 1:i + 1 + n], 'big') if n else data[i])
+    if total > 0x8000 or total < len(data):
+        raise IncompleteFile('a file length exceeds the supported range', data)
     while len(data) < total:
         if len(data) > 0x7FFF: # the short command cannot point further
             raise Refused('a file of the card is longer than 32 KB')
-        part = emv.good(send(bytes([0, 0xB0, len(data) >> 8, len(data) & 255, min(223, total - len(data))])))
+        requested = min(223, total - len(data))
+        try:
+            answer = send(bytes([0, 0xB0, len(data) >> 8, len(data) & 255, requested]))
+            part = emv.good(answer)
+        except (KeyboardInterrupt, SystemExit) as e:
+            e.document_partial = data
+            raise
+        except lost as e:
+            raise IncompleteFile('the connection broke off in the middle of a file', data, lost=True) from e
         if not part:
-            raise Refused('the card stopped in the middle of a file')
+            extra = answer[:-2] if part is None and isinstance(answer, bytes) and len(answer) > 2 else b''
+            raise IncompleteFile('the card stopped in the middle of a file', data + extra)
+        if len(part) > requested:
+            raise IncompleteFile('the card returned more data than requested', data + part)
         data += part
         if progress:
             progress(len(data), total)
@@ -168,8 +228,14 @@ def read_file(send, number, progress=None): # None if the card does not give it
 
 def open_card(send, secret, can=None): # (the protected function, how it was opened)
     if emv.good(send(bytes.fromhex('00A4000C023F00'))) is None:
-        send(bytes.fromhex('00A4000C'))
-    offers = pace_offers(read_file(send, CARD_ACCESS) or b'')
+        if emv.good(send(bytes.fromhex('00A4000C'))) is None:
+            raise AccessUnavailable('master file context is unavailable', 'master_context_unavailable')
+    access = read_file(send, CARD_ACCESS) or b''
+    advertised = access_info(access)
+    implemented = {(item['oid'], item['parameter_id']) for item in advertised if item['status'] == 'implemented'}
+    offers = [offer for offer in pace_offers(access) if (offer[0].hex(), offer[1]) in implemented]
+    if advertised and not offers:
+        raise AccessUnavailable('advertised PACE variants are unavailable; BAC fallback was not attempted')
     if offers:
         safe = pace(send, offers[0], can.encode() if can else hashlib.sha1(secret).digest(), 2 if can else 1)
         how = 'PACE'
@@ -179,6 +245,11 @@ def open_card(send, secret, can=None): # (the protected function, how it was ope
         raise Refused('there is no passport application')
     if not offers:
         safe, how = bac(send, secret), 'BAC'
+    safe.access_info = {'method': how, 'credential_source': 'CAN' if can else 'MRZ', 'implementation': 'project',
+                        'qualification': 'standard_vectors_and_simulation', 'offered': advertised,
+                        'selected': next((item for item in advertised if offers and item['oid'] == offers[0][0].hex()
+                                          and item['parameter_id'] == offers[0][1]), None),
+                        'active_authentication': 'not_performed', 'chip_authentication': 'not_performed'}
     return safe, how
 
 def names_of(com): # the numbers of the data groups that EF.COM lists
@@ -189,9 +260,10 @@ def names_of(com): # the numbers of the data groups that EF.COM lists
 USEFUL = (1, 2, 11, 12) # fingers and iris need the key of a state, the others are of no use here
 
 class Document: # what was asked for and what came. files: number of the data group: its bytes, 0 is the signed list of checksums
-    def __init__(self, listed, assumed=False):
+    def __init__(self, listed, assumed=False, requested=None):
         self.listed, self.assumed = listed, assumed
-        self.requested = [n for n in listed if n in USEFUL]
+        self.listing_complete, self.listing_error = not assumed, None
+        self.requested = [n for n in listed if n in USEFUL] if requested is None else list(requested)
         self.files, self.errors = {}, {}
 
 class Result(NamedTuple): # the requested data groups by the outcome of their checksum
@@ -200,27 +272,44 @@ class Result(NamedTuple): # the requested data groups by the outcome of their ch
     no_reference: list
     unread: list
 
-def read_all(safe, progress=None, lost=()): # lost: the errors after which nothing more can be read
+def read_all(safe, progress=None, lost=(), *, requested=None, observed=None): # lost: errors after which nothing more can be read
+    if requested is not None and (not isinstance(requested, (list, tuple)) or not requested
+            or any(type(n) is not int or n not in USEFUL for n in requested) or len(requested) != len(set(requested))):
+        raise ValueError('invalid requested document groups')
     gone = None
     def get(number, report=None): # (bytes, why not)
         nonlocal gone
         if gone:
             return None, 'the connection broke off'
         try:
-            data = read_file(safe, number, report)
-            return data, None if data else 'the card does not give it'
+            data = read_file(safe, number, report, lost)
+            return data, None if data is not None else 'the card does not give it'
         except Refused as e:
-            return None, str(e)
+            if getattr(e, 'lost', False):
+                gone = True
+            return getattr(e, 'partial', None), str(e)
         except lost:
             gone = True
             return None, 'the connection broke off'
-    listed = names_of(get(COM)[0])
-    doc = Document(listed or [1, 2], not listed)
+    com, com_error = get(COM)
+    listed = names_of(com)
+    doc = observed if observed is not None else Document(listed or [1, 2], not listed, requested)
+    doc.listed, doc.assumed = listed or [1, 2], not listed
+    duplicate = len(listed) != len(set(listed))
+    doc.listing_complete = bool(listed) and com_error is None and not duplicate
+    doc.listing_error = 'com_read_incomplete' if com_error else 'duplicate_com_groups' if duplicate else None
+    doc.requested = list(requested) if requested is not None else list(dict.fromkeys(n for n in doc.listed if n in USEFUL))
     for n, number in [(n, 0x0100 + n) for n in doc.requested] + [(0, SOD)]:
-        data, why = get(number, progress and n and (lambda a, b, n=n: progress(n, a, b)) or None)
-        if data:
+        try:
+            data, why = get(number, progress and n and (lambda a, b, n=n: progress(n, a, b)) or None)
+        except (KeyboardInterrupt, SystemExit) as error:
+            if getattr(error, 'document_partial', None) is not None:
+                doc.files[n] = error.document_partial
+            doc.errors[n] = 'read_interrupted'
+            raise
+        if data is not None:
             doc.files[n] = data
-        else:
+        if why:
             doc.errors[n] = why
     return doc
 
@@ -238,7 +327,7 @@ def compare(doc): # each requested data group with its checksum in the signed li
     name, hashes = signed_hashes(doc.files.get(0, b''))
     out = Result([], [], [], [])
     for n in doc.requested:
-        if n not in doc.files:
+        if n not in doc.files or n in doc.errors:
             out.unread.append(n)
         elif n not in hashes:
             out.no_reference.append(n)
@@ -246,7 +335,7 @@ def compare(doc): # each requested data group with its checksum in the signed li
             (out.match if hashlib.new(name, doc.files[n]).digest() == hashes[n] else out.mismatch).append(n)
     return out
 
-def explain(doc, result): # lines for the screen: how much was checked, and what that does not say
+def explain(doc, result, authentication=None): # lines for the screen: checks and their limits
     row = lambda numbers: ', '.join(map(str, numbers))
     checked = result.match + result.mismatch
     out = ['Data groups on the chip: %s%s.' % (row(doc.listed), ' (assumed, the list of the chip could not be read)' if doc.assumed else '')]
@@ -264,7 +353,10 @@ def explain(doc, result): # lines for the screen: how much was checked, and what
         why = doc.errors.get(0)
         out.append('Data group %s has no usable checksum on the chip%s, so it is not known if it fits.' % (row(result.no_reference), ' (the list: %s)' % why if why else ''))
     out += ['Data group %d was not read: %s.' % (n, doc.errors.get(n, 'no reason')) for n in result.unread]
-    out.append('The signature of the issuer was not checked: this is no proof that the document is genuine.')
+    if authentication is None:
+        out.append('The signature of the issuer was not checked: this is no proof that the document is genuine.')
+    else:
+        out.append('Hash comparisons alone do not establish issuer authenticity.')
     return out
 
 def mrz(dg1): # the printed lines as (name, value)

@@ -1,0 +1,97 @@
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -161,11 +161,6 @@
+ ## : Option to save space with the "Application/Crypto1.c" code by storing large tables
+ ## : in PROGMEM. Note that this will slow down the read times when accessing these tables:
+ #SETTINGS  += -DDESFIRE_CRYPTO1_SAVE_SPACE
+-
+-## : Fix some issues with standard Makefile targets on MacOS
+-## : where non-GNU versions of coreutils (and Unix commands like
+-## : grep, sed, awk) lead to unexpected behavior:
+-CHECK_SIZE_GREP_ARGS=$(if $(filter "$(shell uname -s)", "Darwin"), -Eo "[[:digit:]]+", -oP "\d+")
+ 
+ ## Support 'fancy' ANSI terminal colors and unicode emojis
+ ## (idea from the PM3 command line utilities):
+@@ -313,7 +308,7 @@
+ AVRDUDE_WRITE_APP_LATEST = -U application:w:Latest/$(TARGET).hex
+ AVRDUDE_WRITE_EEPROM_LATEST = -U eeprom:w:Latest/$(TARGET).eep
+ 
+-.PHONY: clean program program-latest dfu-flip dfu-prog check_size style
++.PHONY: clean program program-latest dfu-flip dfu-prog check_size check_latest_size style
+ 
+ ## : Default target
+ .DEFAULT all:
+@@ -355,40 +350,56 @@
+ ## : Program the device using avrdude
+ program: $(TARGET).hex $(TARGET).eep check_size
+ 	avrdude $(AVRDUDE_FLAGS) $(AVRDUDE_WRITE_APP) $(AVRDUDE_WRITE_EEPROM)
+ 
+ ## : Program the device using avrdude with the latest official firmware
+-program-latest: check_size
++program-latest: check_latest_size
+ 	avrdude $(AVRDUDE_FLAGS) $(AVRDUDE_WRITE_APP_LATEST) $(AVRDUDE_WRITE_EEPROM_LATEST)
+ 
+ ## : Program the device using batchisp and the DFU bootloader
+ ## : Note that the device has to be in bootloader mode already-ffunction-sections -fdata-sections
+ dfu-flip: $(TARGET).hex $(TARGET).eep check_size
+ 	cp $(TARGET).eep EEPROM.hex
+ 	batchisp -hardware usb -device $(MCU) -operation erase f memory FLASH loadbuffer $(TARGET).hex \
+ 		program verify memory EEPROM loadbuffer EEPROM.hex \
+ 		program verify start reset 0
+ 	rm EEPROM.hex
+ 
+ ## : Program the device using dfu-programmer
+ dfu-prog: $(TARGET).hex $(TARGET).eep check_size
+ 	dfu-programmer $(MCU) erase
+ 	dfu-programmer $(MCU) flash-eeprom $(TARGET).eep
+ 	dfu-programmer $(MCU) flash $(TARGET).hex
+ 	dfu-programmer $(MCU) reset
+ 
+-check_size: BASH:=$(if $(shell which bash), $(shell which bash), /bin/bash)
+-check_size: BASH_SCRIPT_EXEC_LINES:='                                                                        \
+-	set -e;                                                                                                    \
+-	if [[ ! -f $(TARGET).elf ]]; then                                                                          \
+-		exit 0;                                                                                                  \
+-	fi;                                                                                                        \
+-	PROGMEM_SIZE=$$(avr-size $(TARGET).elf | grep $(CHECK_SIZE_GREP_ARGS) | sed -n 4p);                        \
+-	MAX_PRGMEM_SIZE=$$(printf "%d\n" $(FLASH_DATA_ADDR));                                                      \
+-	if [[ $$PROGMEM_SIZE -gt $$MAX_PRGMEM_SIZE ]]; then                                                        \
+-	  $(ECHO) \"make: *** $(TARGET).elf Application Section size $$PROGMEM_SIZE \"                             \
+-		$(ECHO) \"excedes maximum allowed $$MAX_PRGMEM_SIZE. Please disable some features in Makefile\"          \
+-		exit 1;                                                                                                  \
+-	fi;                                                                                                        \
+-	'
+-check_size:
+-	@$(BASH) -c $(BASH_SCRIPT_EXEC_LINES) || $(SHELL) -c $(BASH_SCRIPT_EXEC_LINES)
++# Both targets use the same POSIX guard, but each validates its own ELF.
++# .data occupies SRAM at run time and also needs its initial image in flash.
++define CHECK_PROGRAM_SIZE
++	@set -eu; \
++	LC_ALL=C; export LC_ALL; \
++	image='$(1)'; limit='$(FLASH_DATA_ADDR)'; \
++	[ -f "$$image" ] || { printf 'Missing application ELF: %s\n' "$$image" >&2; exit 1; }; \
++	case "$$limit" in \
++	  0x*|0X*) digits=$${limit#??}; case "$$digits" in ''|*[!0-9a-fA-F]*) printf 'Invalid flash limit\n' >&2; exit 1;; esac;; \
++	  *) case "$$limit" in ''|*[!0-9]*) printf 'Invalid flash limit\n' >&2; exit 1;; esac; \
++	     while [ "$${limit#0}" != "$$limit" ]; do limit=$${limit#0}; done; limit=$${limit:-0};; \
++	esac; \
++	max=$$(printf '%d' "$$limit") || { printf 'Invalid flash limit\n' >&2; exit 1; }; \
++	[ "$$max" -gt 0 ] || { printf 'Invalid flash limit\n' >&2; exit 1; }; \
++	sizes=$$($(CROSS)-size -A -d "$$image") || { printf 'Cannot measure application ELF\n' >&2; exit 1; }; \
++	printf '%s\n' "$$sizes" | awk -v limit="$$max" ' \
++	  $$1 == ".text" || $$1 == ".data" { \
++	    if (NF != 3 || $$2 !~ /^[0-9]+$$/ || length($$2) > 10 || $$3 !~ /^[0-9]+$$/ || seen[$$1]++) bad = 1; \
++	    program += $$2; \
++	  } \
++	  END { \
++	    if (bad || seen[".text"] != 1 || seen[".data"] != 1) { print "Invalid .text/.data size output"; exit 1; } \
++	    if (program > limit) { printf "Application program %.0f bytes exceeds limit %.0f bytes\n", program, limit; exit 1; } \
++	    printf "Application program %.0f bytes fits limit %.0f bytes\n", program, limit; \
++	  }' >&2
++endef
++
++check_size: $(TARGET).elf
++	$(call CHECK_PROGRAM_SIZE,$(TARGET).elf)
++
++check_latest_size:
++	$(call CHECK_PROGRAM_SIZE,Latest/$(TARGET).elf)

@@ -4,6 +4,1363 @@
     "commit": "ddb90fe0ec55df48ca4304fcc2337de12593b80b",
     "tree": "188c832bc85e81e9675f88b489f64af01d9945e7"
   },
-  "toolchain": "Debian 13, GCC 14 aarch64-linux-gnu and gcc-arm-none-eabi",
-  "patches": []
+  "toolchain": "Debian 13 amd64 host, GCC 14.2 cross compilers; exact inputs below",
+  "patches": [
+    {
+      "path": "patches/01-getversion-bounds.patch",
+      "bytes": 3359,
+      "sha256": "31134d7c535a7ffbbdef4b56e7d876fff3d6d84072c3616de2e1f91ea533b00a",
+      "files": [
+        {
+          "path": "client/src/mifare/mifare4.c",
+          "beforeSha256": "5d73f58cc0d5fa4afa860e401dfaef8d48314ad088f45cf18e985d839389591c",
+          "afterSha256": "4dec62e389a5fd207a8f9084affb59eff123c506abac9bfb012854d8d00c7604"
+        },
+        {
+          "path": "client/src/cmdhfmfp.c",
+          "beforeSha256": "5a7ab78c2989ac323849c4fa4b6873549f96d255124bb1d2f815838586e80051",
+          "afterSha256": "2cc279ad2a09dbe1d7369a9a33fb4fbe496b95068785bb2c990dbde9cdfe6125"
+        }
+      ]
+    },
+    {
+      "path": "patches/02-read-only-info.patch",
+      "bytes": 1229,
+      "sha256": "9769252af9d449a73b678ca72730917767d83317aa1b20abeb73cfc5670f55d2",
+      "files": [
+        {
+          "path": "client/src/cmdhfmfp.c",
+          "beforeSha256": "2cc279ad2a09dbe1d7369a9a33fb4fbe496b95068785bb2c990dbde9cdfe6125",
+          "afterSha256": "749e063347718550d3fed8565ebe3c5622b2c529bcc471e8a17eef58b8bb2e2c"
+        }
+      ]
+    },
+    {
+      "path": "patches/03-raw-response-validation.patch",
+      "bytes": 5838,
+      "sha256": "a31b16b917324fd9a1d0006241926766e3efbea100d69b0650cf483333b2979b",
+      "files": [
+        {
+          "path": "client/src/cmdhf14a.c",
+          "beforeSha256": "d35278013afb5836b6873a50593efb7cc56347571140ae65711722ee8838d77f",
+          "afterSha256": "9590fabc11895c5cb17bb9e8de1727d30ba1dc34dee378ceb082fcf971240cd8"
+        }
+      ]
+    },
+    {
+      "path": "patches/04-export-version.patch",
+      "bytes": 1209,
+      "sha256": "1f24961bc9fc7fb839752ae63cba4554399923440c9e449b2d4fc2f4f7b9fced",
+      "files": [
+        {
+          "path": "tools/mkversion.sh",
+          "beforeSha256": "62a13bcec99926abbc7534b0ef122bce139e2b3aacd67230257e1e585c0b18cc",
+          "afterSha256": "429fd33acdcf311eb621cb6a8f7af5814454855061777e7d6628a4a8b8b7626c"
+        }
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "path": "binutils-arm-none-eabi_2.44-3+23+b1_amd64.deb",
+      "name": "binutils-arm-none-eabi",
+      "version": "2.44-3+23+b1",
+      "architecture": "amd64",
+      "url": "https://deb.debian.org/debian/pool/main/b/binutils-arm-none-eabi/binutils-arm-none-eabi_2.44-3+23+b1_amd64.deb",
+      "bytes": 2924248,
+      "sha256": "c9c4944e54de852536b4f6a238a682c38a6243cdc2843dd1c4f587e046c0615b"
+    },
+    {
+      "path": "g++-14-aarch64-linux-gnu_14.2.0-19cross1_amd64.deb",
+      "name": "g++-14-aarch64-linux-gnu",
+      "version": "14.2.0-19cross1",
+      "architecture": "amd64",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14-cross/g++-14-aarch64-linux-gnu_14.2.0-19cross1_amd64.deb",
+      "bytes": 12177992,
+      "sha256": "edbb7ab8e432a4a5b2ca2b7cce97bb643bd6fb1ae75e65bb0e889bae1c6d40eb"
+    },
+    {
+      "path": "gcc-arm-none-eabi_15_14.2.rel1-1_amd64.deb",
+      "name": "gcc-arm-none-eabi",
+      "version": "15:14.2.rel1-1",
+      "architecture": "amd64",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-arm-none-eabi/gcc-arm-none-eabi_14.2.rel1-1_amd64.deb",
+      "bytes": 58042936,
+      "sha256": "99252fdda02ad134e8c3c344d3c843f7aa5c0d006e92a5b3d53daf4bd935b5d3"
+    },
+    {
+      "path": "libatomic1_14.2.0-19_arm64.deb",
+      "name": "libatomic1",
+      "version": "14.2.0-19",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/libatomic1_14.2.0-19_arm64.deb",
+      "bytes": 10128,
+      "sha256": "7ccff90234484bf21ae5ecb79d25b6a84b2f4038f65dd139085b2e3a937cd8dc"
+    },
+    {
+      "path": "libbz2-1.0_1.0.8-6_arm64.deb",
+      "name": "libbz2-1.0",
+      "version": "1.0.8-6",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/b/bzip2/libbz2-1.0_1.0.8-6_arm64.deb",
+      "bytes": 37772,
+      "sha256": "3537fe4fc577a60c8a9568873cd577db7ebc135eb8bb1825f18caf8972d9d2f2"
+    },
+    {
+      "path": "libbz2-dev_1.0.8-6_arm64.deb",
+      "name": "libbz2-dev",
+      "version": "1.0.8-6",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/b/bzip2/libbz2-dev_1.0.8-6_arm64.deb",
+      "bytes": 31880,
+      "sha256": "580ca6907c86073e275241fc25448bd7867938d0c326cc3975a9ea84f8a7ba0f"
+    },
+    {
+      "path": "libc6-dev_2.41-12+deb13u5_arm64.deb",
+      "name": "libc6-dev",
+      "version": "2.41-12+deb13u5",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/g/glibc/libc6-dev_2.41-12+deb13u5_arm64.deb",
+      "bytes": 1626676,
+      "sha256": "ff13ef61799ef4a9526a9e9568a8b91311f25f4211ea2ab1dd63028c000b0451"
+    },
+    {
+      "path": "libc6_2.41-12+deb13u5_arm64.deb",
+      "name": "libc6",
+      "version": "2.41-12+deb13u5",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.41-12+deb13u5_arm64.deb",
+      "bytes": 2488872,
+      "sha256": "0966fc3da1a26cc57647c68b5736f791b6e7eb498173a7993f63b6c89b4ed4f5"
+    },
+    {
+      "path": "libcrypt-dev_1_4.4.38-1_arm64.deb",
+      "name": "libcrypt-dev",
+      "version": "1:4.4.38-1",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxcrypt/libcrypt-dev_4.4.38-1_arm64.deb",
+      "bytes": 123160,
+      "sha256": "eec6d4658495cdb8ce505cad91e0918edb8086677f280f3851c07ccd70543054"
+    },
+    {
+      "path": "libgcc-14-dev_14.2.0-19_arm64.deb",
+      "name": "libgcc-14-dev",
+      "version": "14.2.0-19",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/libgcc-14-dev_14.2.0-19_arm64.deb",
+      "bytes": 2358568,
+      "sha256": "64b8ebc7182a69aa9525df6eab5e7eb849b947e350d821549f8a8a3e9b19e5ba"
+    },
+    {
+      "path": "libgcc-s1_14.2.0-19_arm64.deb",
+      "name": "libgcc-s1",
+      "version": "14.2.0-19",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_arm64.deb",
+      "bytes": 54104,
+      "sha256": "1108bc87879833d6d9a145f22a4a15cddb34e065b4b5f4b97bee586adbac2851"
+    },
+    {
+      "path": "liblz4-1_1.10.0-4_arm64.deb",
+      "name": "liblz4-1",
+      "version": "1.10.0-4",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/l/lz4/liblz4-1_1.10.0-4_arm64.deb",
+      "bytes": 59988,
+      "sha256": "f86fa7f8112d56b74f99c4a8baade57a9962d187d7c8e319428e171b2a34d223"
+    },
+    {
+      "path": "liblz4-dev_1.10.0-4_arm64.deb",
+      "name": "liblz4-dev",
+      "version": "1.10.0-4",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/l/lz4/liblz4-dev_1.10.0-4_arm64.deb",
+      "bytes": 85116,
+      "sha256": "9506a573fa9d6297d39c99f657e47e40ab60ad7b6d4fdff92aae624e3caa9e47"
+    },
+    {
+      "path": "libncurses-dev_6.5+20250216-2_arm64.deb",
+      "name": "libncurses-dev",
+      "version": "6.5+20250216-2",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/n/ncurses/libncurses-dev_6.5+20250216-2_arm64.deb",
+      "bytes": 340208,
+      "sha256": "3fec94323267a79e04073a62deb7f022fd9b1106330537849639aabd20efc396"
+    },
+    {
+      "path": "libnewlib-arm-none-eabi_4.5.0.20241231-1_all.deb",
+      "name": "libnewlib-arm-none-eabi",
+      "version": "4.5.0.20241231-1",
+      "architecture": "all",
+      "url": "https://deb.debian.org/debian/pool/main/n/newlib/libnewlib-arm-none-eabi_4.5.0.20241231-1_all.deb",
+      "bytes": 48339684,
+      "sha256": "b444760d62896f03db89d6db94936929f300b72445763557fa94da32b7732f51"
+    },
+    {
+      "path": "libnewlib-dev_4.5.0.20241231-1_all.deb",
+      "name": "libnewlib-dev",
+      "version": "4.5.0.20241231-1",
+      "architecture": "all",
+      "url": "https://deb.debian.org/debian/pool/main/n/newlib/libnewlib-dev_4.5.0.20241231-1_all.deb",
+      "bytes": 263176,
+      "sha256": "feb2ed49a464b0346e42c3506088a41025273bff5f8e6bc5777afeac3704b3c1"
+    },
+    {
+      "path": "libreadline-dev_8.2-6_arm64.deb",
+      "name": "libreadline-dev",
+      "version": "8.2-6",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/r/readline/libreadline-dev_8.2-6_arm64.deb",
+      "bytes": 155160,
+      "sha256": "4981a54c017fc9e15e1871c0e9d5f8594f2c8e7f03762261f29f1ca48dd46e2f"
+    },
+    {
+      "path": "libreadline8t64_8.2-6_arm64.deb",
+      "name": "libreadline8t64",
+      "version": "8.2-6",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/r/readline/libreadline8t64_8.2-6_arm64.deb",
+      "bytes": 159264,
+      "sha256": "f78ff432b2a627bc04f7eef0e6e2696501c9e06feca748a5b741d5e594429033"
+    },
+    {
+      "path": "libstdc++-14-dev-arm64-cross_14.2.0-19cross1_all.deb",
+      "name": "libstdc++-14-dev-arm64-cross",
+      "version": "14.2.0-19cross1",
+      "architecture": "all",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14-cross/libstdc++-14-dev-arm64-cross_14.2.0-19cross1_all.deb",
+      "bytes": 2551912,
+      "sha256": "dc2d2e1e59f2687a6cb30f3f5ed25e795f2769482ee8f7c5835f00481bf5ad65"
+    },
+    {
+      "path": "libstdc++-14-dev_14.2.0-19_arm64.deb",
+      "name": "libstdc++-14-dev",
+      "version": "14.2.0-19",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/libstdc++-14-dev_14.2.0-19_arm64.deb",
+      "bytes": 2294728,
+      "sha256": "8760122d044cd8eb8c69426311d6b5ce7bb8f0f76e9cda1944d153ae878138f8"
+    },
+    {
+      "path": "libstdc++6_14.2.0-19_arm64.deb",
+      "name": "libstdc++6",
+      "version": "14.2.0-19",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/libstdc++6_14.2.0-19_arm64.deb",
+      "bytes": 637536,
+      "sha256": "6669b0c52a2e7c6af9adfdabce3ff6e286065cdfbc7b85280862b5f799daebee"
+    },
+    {
+      "path": "libtinfo6_6.5+20250216-2_arm64.deb",
+      "name": "libtinfo6",
+      "version": "6.5+20250216-2",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/n/ncurses/libtinfo6_6.5+20250216-2_arm64.deb",
+      "bytes": 341360,
+      "sha256": "2a747f7fff3c2347c357387a7133df997410f07ba1b1df1a1461a97bd7fbc2fc"
+    },
+    {
+      "path": "libxxhash0_0.8.3-2_arm64.deb",
+      "name": "libxxhash0",
+      "version": "0.8.3-2",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/x/xxhash/libxxhash0_0.8.3-2_arm64.deb",
+      "bytes": 22276,
+      "sha256": "66665776740ced6c5ddcb48a89a92b056d0dcb13851e1ff573d2b99b766e5c6c"
+    },
+    {
+      "path": "linux-libc-dev_6.12.117-1_all.deb",
+      "name": "linux-libc-dev",
+      "version": "6.12.117-1",
+      "architecture": "all",
+      "url": "https://deb.debian.org/debian/pool/main/l/linux/linux-libc-dev_6.12.117-1_all.deb",
+      "bytes": 3085840,
+      "sha256": "8b4848725a2705e5b1612f2135c44300716690ba762368ab87df127e9a5ed416"
+    },
+    {
+      "path": "zlib1g-dev_1_1.3.dfsg+really1.3.1-1+deb13u1_arm64.deb",
+      "name": "zlib1g-dev",
+      "version": "1:1.3.dfsg+really1.3.1-1+deb13u1",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/z/zlib/zlib1g-dev_1.3.dfsg+really1.3.1-1+deb13u1_arm64.deb",
+      "bytes": 916416,
+      "sha256": "b8f6740af90accda9a571ae7f3e5b0a40a83c2e9d095f4cab56b92b8ae744757"
+    },
+    {
+      "path": "zlib1g_1_1.3.dfsg+really1.3.1-1+deb13u1_arm64.deb",
+      "name": "zlib1g",
+      "version": "1:1.3.dfsg+really1.3.1-1+deb13u1",
+      "architecture": "arm64",
+      "url": "https://deb.debian.org/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_arm64.deb",
+      "bytes": 85028,
+      "sha256": "0e41b3d7ad8ad7fcd36dd4d61ca91a70018478fc4af652e044f4be770784ddff"
+    },
+    {
+      "path": "gcc-14-aarch64-linux-gnu_14.2.0-19cross1_amd64.deb",
+      "name": "gcc-14-aarch64-linux-gnu",
+      "version": "14.2.0-19cross1",
+      "architecture": "amd64",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14-cross/gcc-14-aarch64-linux-gnu_14.2.0-19cross1_amd64.deb",
+      "bytes": 21571468,
+      "sha256": "489acd3a7479d7e55c01e7f3af10176b70a99ec8c2230ba63cacdbcf2e6e0692"
+    },
+    {
+      "path": "cpp-14-aarch64-linux-gnu_14.2.0-19cross1_amd64.deb",
+      "name": "cpp-14-aarch64-linux-gnu",
+      "version": "14.2.0-19cross1",
+      "architecture": "amd64",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14-cross/cpp-14-aarch64-linux-gnu_14.2.0-19cross1_amd64.deb",
+      "bytes": 11203104,
+      "sha256": "6610dda7938376fefcbc3b49c81cd23c82e86411a488e4c9a69c082f2acd714e"
+    },
+    {
+      "path": "binutils-aarch64-linux-gnu_2.44-3_amd64.deb",
+      "name": "binutils-aarch64-linux-gnu",
+      "version": "2.44-3",
+      "architecture": "amd64",
+      "url": "https://deb.debian.org/debian/pool/main/b/binutils/binutils-aarch64-linux-gnu_2.44-3_amd64.deb",
+      "bytes": 1686720,
+      "sha256": "6e5a9be38121213dda42189a525db01aad4dc52194b577d7d73d659a5843ce6c"
+    },
+    {
+      "path": "libgcc-14-dev-arm64-cross_14.2.0-19cross1_all.deb",
+      "name": "libgcc-14-dev-arm64-cross",
+      "version": "14.2.0-19cross1",
+      "architecture": "all",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14-cross/libgcc-14-dev-arm64-cross_14.2.0-19cross1_all.deb",
+      "bytes": 2451584,
+      "sha256": "44d31567993f2f138638e3088cc75240d13c7d8a2ebe69032aafd37bc35c7a6f"
+    },
+    {
+      "path": "libgcc-s1-arm64-cross_14.2.0-19cross1_all.deb",
+      "name": "libgcc-s1-arm64-cross",
+      "version": "14.2.0-19cross1",
+      "architecture": "all",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14-cross/libgcc-s1-arm64-cross_14.2.0-19cross1_all.deb",
+      "bytes": 54056,
+      "sha256": "272751f04dc1669c6368005ccea3496b28626c720c64c98980f705350f4c6b6b"
+    },
+    {
+      "path": "libstdc++6-arm64-cross_14.2.0-19cross1_all.deb",
+      "name": "libstdc++6-arm64-cross",
+      "version": "14.2.0-19cross1",
+      "architecture": "all",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14-cross/libstdc++6-arm64-cross_14.2.0-19cross1_all.deb",
+      "bytes": 545968,
+      "sha256": "81e667b7dad2d378defcc502e9772fe4f435a27e62b7a33a20576885b02e9693"
+    },
+    {
+      "path": "libc6-arm64-cross_2.41-11cross1_all.deb",
+      "name": "libc6-arm64-cross",
+      "version": "2.41-11cross1",
+      "architecture": "all",
+      "url": "https://deb.debian.org/debian/pool/main/c/cross-toolchain-base/libc6-arm64-cross_2.41-11cross1_all.deb",
+      "bytes": 1168128,
+      "sha256": "82cd3a0c6754d36cb5a7acbd9fa64c38080a681608c41165736dc88438acfc71"
+    },
+    {
+      "path": "libc6-dev-arm64-cross_2.41-11cross1_all.deb",
+      "name": "libc6-dev-arm64-cross",
+      "version": "2.41-11cross1",
+      "architecture": "all",
+      "url": "https://deb.debian.org/debian/pool/main/c/cross-toolchain-base/libc6-dev-arm64-cross_2.41-11cross1_all.deb",
+      "bytes": 1616752,
+      "sha256": "61e0b87dec4929abc9fb345ef324139498bf23ddbf0b10ca3a743b59c8ddf8bb"
+    },
+    {
+      "path": "linux-libc-dev-arm64-cross_6.12.38-1cross1_all.deb",
+      "name": "linux-libc-dev-arm64-cross",
+      "version": "6.12.38-1cross1",
+      "architecture": "all",
+      "url": "https://deb.debian.org/debian/pool/main/c/cross-toolchain-base/linux-libc-dev-arm64-cross_6.12.38-1cross1_all.deb",
+      "bytes": 2445712,
+      "sha256": "fd77c13fedf057038732ef1c4fc06edd753d08092fd5f92c4629551f1f69870f"
+    }
+  ],
+  "package_provenance": {
+    "method": "sqv with the installed Debian archive keyring; uncompressed Packages SHA-256 verified against authenticated Release text",
+    "releases": [
+      {
+        "url": "https://deb.debian.org/debian/dists/trixie/InRelease",
+        "bytes": 140420,
+        "sha256": "bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870",
+        "indexes": [
+          {
+            "path": "main/binary-amd64/Packages",
+            "bytes": 56634892,
+            "sha256": "2efd6103f013081f8118f4c9f228739bc97bff2e4e1de496f80458c7e72a24ac"
+          },
+          {
+            "path": "main/binary-arm64/Packages",
+            "bytes": 56177790,
+            "sha256": "0acef0390edcc88ec243516960a8530d5938a1fe63ce9859653ff8b68b55ec0b"
+          }
+        ]
+      },
+      {
+        "url": "https://security.debian.org/debian-security/dists/trixie-security/InRelease",
+        "bytes": 43409,
+        "sha256": "5bbc438af8be20713efa039a2a2b12bd256ef19a073b6f2978355cf546213b6a",
+        "indexes": [
+          {
+            "path": "main/binary-amd64/Packages",
+            "bytes": 2314362,
+            "sha256": "c8b32e125c3099c3a80486a74c9f35b24f7ce0acb081b5c4ff6e86ef2e7695ba"
+          }
+        ]
+      },
+      {
+        "url": "https://snapshot.debian.org/archive/debian/20260512T120000Z/dists/trixie-proposed-updates/InRelease",
+        "bytes": 60593,
+        "sha256": "d7b5ff8b91d4700a0a86c2e95c1f6080ae69668d25da00ce705eb8fb13782f15",
+        "indexes": [
+          {
+            "path": "main/binary-amd64/Packages.xz",
+            "bytes": 211372,
+            "sha256": "6265be6752edd020ed8bfab626969701ed8bf440868c2ab49a60c23266a31154"
+          }
+        ]
+      },
+      {
+        "url": "https://snapshot.debian.org/archive/debian/20250719T120000Z/dists/sid/InRelease",
+        "bytes": 213267,
+        "sha256": "8ac95dcb7ec19cc93823a4e2c4e28dda01f705844b5e7a4cf175eabd855dd964",
+        "indexes": [
+          {
+            "path": "main/binary-amd64/Packages.xz",
+            "bytes": 10122980,
+            "sha256": "f0483af192b6e7b5536de5ccba65858487206452c36cd0aac44804427276f434"
+          }
+        ]
+      },
+      {
+        "url": "https://snapshot.debian.org/archive/debian/20250831T120000Z/dists/trixie-proposed-updates/InRelease",
+        "bytes": 55844,
+        "sha256": "49108139cf1ff8a85df7e9895ce8c6ec29925589a834564820f5f987a81c2cbf",
+        "indexes": [
+          {
+            "path": "main/binary-amd64/Packages.xz",
+            "bytes": 131944,
+            "sha256": "7da67e106c0b476ab11befb1182b4c75f82637937ad9a9e4495daa378f947c39"
+          }
+        ]
+      },
+      {
+        "url": "https://snapshot.debian.org/archive/debian/20250512T120000Z/dists/sid/InRelease",
+        "bytes": 205189,
+        "sha256": "956a120d670d9df548fcce9711a736488151f9d021353f9cfa00922ba83e5099",
+        "indexes": [
+          {
+            "path": "main/binary-amd64/Packages.xz",
+            "bytes": 10117392,
+            "sha256": "e8fef32b73ac33cf29f16dab2842640a9c38ab8fd07be2178b869a0bcc752366"
+          }
+        ]
+      }
+    ]
+  },
+  "host": {
+    "architecture": "amd64",
+    "packages": [
+      {
+        "name": "bash",
+        "version": "5.2.37-2+b9",
+        "architecture": "amd64",
+        "archive": {
+          "name": "bash",
+          "version": "5.2.37-2+b9",
+          "architecture": "amd64",
+          "bytes": 1501148,
+          "sha256": "03571d298ed24c615641d54dec4eb023ef5710a2b8cb9304acb66e372cab9c46",
+          "path": "bash_5.2.37-2+b9_amd64.deb",
+          "url": "https://snapshot.debian.org/file/90635a5ba6bb88221f8cb706aa07e4b23bd9a933/bash_5.2.37-2%2Bb9_amd64.deb"
+        }
+      },
+      {
+        "name": "coreutils",
+        "version": "9.7-3",
+        "architecture": "amd64",
+        "archive": {
+          "path": "coreutils_9.7-3_amd64.deb",
+          "name": "coreutils",
+          "version": "9.7-3",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/c/coreutils/coreutils_9.7-3_amd64.deb",
+          "bytes": 3023556,
+          "sha256": "1299ab6f9389a288eb2f5f3dd222c26cc777b9a2d5ecb6ee4cbd340cebcdada2"
+        }
+      },
+      {
+        "name": "dash",
+        "version": "0.5.12-12",
+        "architecture": "amd64",
+        "archive": {
+          "path": "dash_0.5.12-12_amd64.deb",
+          "name": "dash",
+          "version": "0.5.12-12",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/d/dash/dash_0.5.12-12_amd64.deb",
+          "bytes": 98504,
+          "sha256": "a8902cb6d8650134764a25fb80aec8589d858ef71ece1680a62e84816c37bb04"
+        }
+      },
+      {
+        "name": "dpkg",
+        "version": "1.22.22",
+        "architecture": "amd64",
+        "archive": {
+          "path": "dpkg_1.22.22_amd64.deb",
+          "name": "dpkg",
+          "version": "1.22.22",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/d/dpkg/dpkg_1.22.22_amd64.deb",
+          "bytes": 1537216,
+          "sha256": "3e800c6d75e8e709007ed1c356e5fa8509a75c1694fb0a1183709abc9cfdc1f3"
+        }
+      },
+      {
+        "name": "findutils",
+        "version": "4.10.0-3",
+        "architecture": "amd64",
+        "archive": {
+          "path": "findutils_4.10.0-3_amd64.deb",
+          "name": "findutils",
+          "version": "4.10.0-3",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/f/findutils/findutils_4.10.0-3_amd64.deb",
+          "bytes": 700008,
+          "sha256": "3edf02b016456b6a98cefdbab99c5ce6f829b786f63affe970badea221aecfc7"
+        }
+      },
+      {
+        "name": "git",
+        "version": "1:2.47.3-0+deb13u1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "git_2.47.3-0+deb13u1_amd64.deb",
+          "name": "git",
+          "version": "1:2.47.3-0+deb13u1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/g/git/git_2.47.3-0+deb13u1_amd64.deb",
+          "bytes": 8861572,
+          "sha256": "3e35662fd5c46add561703e54031a1d8ad9df45811927689f0a51122b13be722"
+        }
+      },
+      {
+        "name": "grep",
+        "version": "3.11-4",
+        "architecture": "amd64",
+        "archive": {
+          "path": "grep_3.11-4_amd64.deb",
+          "name": "grep",
+          "version": "3.11-4",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/g/grep/grep_3.11-4_amd64.deb",
+          "bytes": 431488,
+          "sha256": "2d78ed07d86a530ebf538f05cb2415f37c8daf908596bc32fc2563cc7e88c55a"
+        }
+      },
+      {
+        "name": "libacl1:amd64",
+        "version": "2.3.2-2+b1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libacl1_2.3.2-2+b1_amd64.deb",
+          "name": "libacl1",
+          "version": "2.3.2-2+b1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/a/acl/libacl1_2.3.2-2+b1_amd64.deb",
+          "bytes": 32860,
+          "sha256": "08074f01e384bc07c0c2d79a58cf4a6523f71cf75d1808101c79617656c9a39d"
+        }
+      },
+      {
+        "name": "libattr1:amd64",
+        "version": "1:2.5.2-3",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libattr1_2.5.2-3_amd64.deb",
+          "name": "libattr1",
+          "version": "1:2.5.2-3",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/a/attr/libattr1_2.5.2-3_amd64.deb",
+          "bytes": 22876,
+          "sha256": "606b5ee12ea2786be607a17f40c1fb5e65c76ceaff66665bdf8f8c6c1b71d1fb"
+        }
+      },
+      {
+        "name": "libbz2-1.0:amd64",
+        "version": "1.0.8-6",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libbz2-1.0_1.0.8-6_amd64.deb",
+          "name": "libbz2-1.0",
+          "version": "1.0.8-6",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/b/bzip2/libbz2-1.0_1.0.8-6_amd64.deb",
+          "bytes": 37912,
+          "sha256": "cba4cda04244b5e481bb15524bc3c983a7d1b6f330013b9b381706a2fcb65310"
+        }
+      },
+      {
+        "name": "libc6:amd64",
+        "version": "2.41-12+deb13u6",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libc6_2.41-12+deb13u6_amd64.deb",
+          "name": "libc6",
+          "version": "2.41-12+deb13u6",
+          "architecture": "amd64",
+          "url": "https://security.debian.org/debian-security/pool/updates/main/g/glibc/libc6_2.41-12+deb13u6_amd64.deb",
+          "bytes": 2852508,
+          "sha256": "e9bb3497fa0def62266ef6300d07ce830ef52d52922352723417d3719ef87f0e"
+        }
+      },
+      {
+        "name": "libcrypt1:amd64",
+        "version": "1:4.4.38-1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libcrypt1_4.4.38-1_amd64.deb",
+          "name": "libcrypt1",
+          "version": "1:4.4.38-1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/libx/libxcrypt/libcrypt1_4.4.38-1_amd64.deb",
+          "bytes": 90072,
+          "sha256": "0ebc144d662e3197982d1bf3a7b8b35ca845e54c68811de0328b1f0d7c67585c"
+        }
+      },
+      {
+        "name": "libexpat1:amd64",
+        "version": "2.7.1-2",
+        "architecture": "amd64",
+        "archive": {
+          "name": "libexpat1",
+          "version": "2.7.1-2",
+          "architecture": "amd64",
+          "bytes": 108204,
+          "sha256": "f875f56675be5b074da877f9a93b09d47dc2eb4e679951d36e2943b8d4843344",
+          "path": "libexpat1_2.7.1-2_amd64.deb",
+          "url": "https://snapshot.debian.org/file/2df60d569f5ba6703427c701e3707c04cd958a03/libexpat1_2.7.1-2_amd64.deb"
+        }
+      },
+      {
+        "name": "libgmp10:amd64",
+        "version": "2:6.3.0+dfsg-3",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libgmp10_6.3.0+dfsg-3_amd64.deb",
+          "name": "libgmp10",
+          "version": "2:6.3.0+dfsg-3",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/g/gmp/libgmp10_6.3.0+dfsg-3_amd64.deb",
+          "bytes": 560220,
+          "sha256": "d0d0265eb01770f17afd0f7c8c0622f80479dcfbbe13653a0debeec61464e622"
+        }
+      },
+      {
+        "name": "libisl23:amd64",
+        "version": "0.27-1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libisl23_0.27-1_amd64.deb",
+          "name": "libisl23",
+          "version": "0.27-1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/i/isl/libisl23_0.27-1_amd64.deb",
+          "bytes": 659152,
+          "sha256": "ac8518042e81c00de1effb72bba7e88ac4ecd488f7ea8b9e3ebc63159cb53b35"
+        }
+      },
+      {
+        "name": "liblzma5:amd64",
+        "version": "5.8.1-1+deb13u2",
+        "architecture": "amd64",
+        "archive": {
+          "path": "liblzma5_5.8.1-1+deb13u2_amd64.deb",
+          "name": "liblzma5",
+          "version": "5.8.1-1+deb13u2",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u2_amd64.deb",
+          "bytes": 309696,
+          "sha256": "b38acab30f295bf1066a6632e31cbd0a1980f2924b38040cda131d5dea5384ec"
+        }
+      },
+      {
+        "name": "libmd0:amd64",
+        "version": "1.1.0-2+b1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libmd0_1.1.0-2+b1_amd64.deb",
+          "name": "libmd0",
+          "version": "1.1.0-2+b1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/libm/libmd/libmd0_1.1.0-2+b1_amd64.deb",
+          "bytes": 36272,
+          "sha256": "7244ec3839b61fac0c1884fe08aaa040f26e8f1f35f1f5d3482eacefd30d1b44"
+        }
+      },
+      {
+        "name": "libmpc3:amd64",
+        "version": "1.3.1-1+b3",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libmpc3_1.3.1-1+b3_amd64.deb",
+          "name": "libmpc3",
+          "version": "1.3.1-1+b3",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/m/mpclib3/libmpc3_1.3.1-1+b3_amd64.deb",
+          "bytes": 52244,
+          "sha256": "2af0a5c128e03694a41c0b011bd8a958b7297436cdb3a15ddad7866dae8c300b"
+        }
+      },
+      {
+        "name": "libmpfr6:amd64",
+        "version": "4.2.2-1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libmpfr6_4.2.2-1_amd64.deb",
+          "name": "libmpfr6",
+          "version": "4.2.2-1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/m/mpfr4/libmpfr6_4.2.2-1_amd64.deb",
+          "bytes": 729320,
+          "sha256": "75dddce11dabc7fc543712c33dc27b7f2ee66a111763eb5eac654d010b42cd92"
+        }
+      },
+      {
+        "name": "libpcre2-8-0:amd64",
+        "version": "10.46-1~deb13u1",
+        "architecture": "amd64",
+        "archive": {
+          "name": "libpcre2-8-0",
+          "version": "10.46-1~deb13u1",
+          "architecture": "amd64",
+          "bytes": 298536,
+          "sha256": "6aa452af6a07e34498bf8e734e8789c9dd602fb34f12572e62dc1bba4889a60e",
+          "path": "libpcre2-8-0_10.46-1_deb13u1_amd64.deb",
+          "url": "https://snapshot.debian.org/file/1594986c3db12e53c6d738df0926766b852e8e9d/libpcre2-8-0_10.46-1~deb13u1_amd64.deb"
+        }
+      },
+      {
+        "name": "libselinux1:amd64",
+        "version": "3.8.1-1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libselinux1_3.8.1-1_amd64.deb",
+          "name": "libselinux1",
+          "version": "3.8.1-1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/libs/libselinux/libselinux1_3.8.1-1_amd64.deb",
+          "bytes": 84680,
+          "sha256": "68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5"
+        }
+      },
+      {
+        "name": "libtinfo6:amd64",
+        "version": "6.5+20250216-2",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libtinfo6_6.5+20250216-2_amd64.deb",
+          "name": "libtinfo6",
+          "version": "6.5+20250216-2",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/n/ncurses/libtinfo6_6.5+20250216-2_amd64.deb",
+          "bytes": 348380,
+          "sha256": "8b9f6a7983e9418564e48a627518de4c03917b56efe68d7f3e93bd8fffa1cc10"
+        }
+      },
+      {
+        "name": "libzstd1:amd64",
+        "version": "1.5.7+dfsg-1+deb13u1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libzstd1_1.5.7+dfsg-1+deb13u1_amd64.deb",
+          "name": "libzstd1",
+          "version": "1.5.7+dfsg-1+deb13u1",
+          "architecture": "amd64",
+          "url": "https://security.debian.org/debian-security/pool/updates/main/libz/libzstd/libzstd1_1.5.7+dfsg-1+deb13u1_amd64.deb",
+          "bytes": 304140,
+          "sha256": "23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75"
+        }
+      },
+      {
+        "name": "make",
+        "version": "4.4.1-2",
+        "architecture": "amd64",
+        "archive": {
+          "path": "make_4.4.1-2_amd64.deb",
+          "name": "make",
+          "version": "4.4.1-2",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/m/make-dfsg/make_4.4.1-2_amd64.deb",
+          "bytes": 463104,
+          "sha256": "70a9709e665383b06068ccd423d62ea191b65355f318a25565dbf324b254cec6"
+        }
+      },
+      {
+        "name": "mawk",
+        "version": "1.3.4.20250131-1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "mawk_1.3.4.20250131-1_amd64.deb",
+          "name": "mawk",
+          "version": "1.3.4.20250131-1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/m/mawk/mawk_1.3.4.20250131-1_amd64.deb",
+          "bytes": 140808,
+          "sha256": "ade14470c4dff8921bca6ca8b1ea20eadc0f2178b48caff3c74534b17a633292"
+        }
+      },
+      {
+        "name": "perl-base",
+        "version": "5.40.1-6+deb13u1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "perl-base_5.40.1-6+deb13u1_amd64.deb",
+          "name": "perl-base",
+          "version": "5.40.1-6+deb13u1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/p/perl/perl-base_5.40.1-6+deb13u1_amd64.deb",
+          "bytes": 1666320,
+          "sha256": "b795464137a0f4d443fc9284f4b93e883fb83883cb533adf300ac660807a352a"
+        }
+      },
+      {
+        "name": "python3.13-minimal",
+        "version": "3.13.5-2+deb13u5",
+        "architecture": "amd64",
+        "archive": {
+          "path": "python3.13-minimal_3.13.5-2+deb13u5_amd64.deb",
+          "name": "python3.13-minimal",
+          "version": "3.13.5-2+deb13u5",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/p/python3.13/python3.13-minimal_3.13.5-2+deb13u5_amd64.deb",
+          "bytes": 2224552,
+          "sha256": "c1fda9e7b1bf15b2fa75a238d8a8710e142fe14c722fc650c5fc614f078c9073"
+        }
+      },
+      {
+        "name": "sed",
+        "version": "4.9-2+deb13u1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "sed_4.9-2+deb13u1_amd64.deb",
+          "name": "sed",
+          "version": "4.9-2+deb13u1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/s/sed/sed_4.9-2+deb13u1_amd64.deb",
+          "bytes": 330696,
+          "sha256": "7071270ed4f6adda55bc4f926347fb847bacaffbdee3dff917bc6006ed7e3775"
+        }
+      },
+      {
+        "name": "tar",
+        "version": "1.35+dfsg-3.1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "tar_1.35+dfsg-3.1_amd64.deb",
+          "name": "tar",
+          "version": "1.35+dfsg-3.1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/t/tar/tar_1.35+dfsg-3.1_amd64.deb",
+          "bytes": 814968,
+          "sha256": "214c02e1aa291076a3147b8a4c4cae02fadf4c67df629186e3e313726faef1de"
+        }
+      },
+      {
+        "name": "util-linux",
+        "version": "2.41-5",
+        "architecture": "amd64",
+        "archive": {
+          "name": "util-linux",
+          "version": "2.41-5",
+          "architecture": "amd64",
+          "bytes": 1234568,
+          "sha256": "47fc393fed410642889c86164928219c039e5b43d823aa32e1dbb341eef1d9c5",
+          "path": "util-linux_2.41-5_amd64.deb",
+          "url": "https://snapshot.debian.org/file/e5f9f61a9715391d797852bb431d7400c3a04629/util-linux_2.41-5_amd64.deb"
+        }
+      },
+      {
+        "name": "xz-utils",
+        "version": "5.8.1-1+deb13u2",
+        "architecture": "amd64",
+        "archive": {
+          "path": "xz-utils_5.8.1-1+deb13u2_amd64.deb",
+          "name": "xz-utils",
+          "version": "5.8.1-1+deb13u2",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/x/xz-utils/xz-utils_5.8.1-1+deb13u2_amd64.deb",
+          "bytes": 659760,
+          "sha256": "66b060ef2f09722c947ba019da5e9a63f6bac9d7bf90b32339a72c0390acc53f"
+        }
+      },
+      {
+        "name": "zlib1g:amd64",
+        "version": "1:1.3.dfsg+really1.3.1-1+deb13u1",
+        "architecture": "amd64",
+        "archive": {
+          "path": "zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+          "name": "zlib1g",
+          "version": "1:1.3.dfsg+really1.3.1-1+deb13u1",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+          "bytes": 88720,
+          "sha256": "8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb"
+        }
+      },
+      {
+        "name": "binutils-aarch64-linux-gnu",
+        "version": "2.44-3",
+        "architecture": "amd64",
+        "archive": {
+          "path": "binutils-aarch64-linux-gnu_2.44-3_amd64.deb",
+          "name": "binutils-aarch64-linux-gnu",
+          "version": "2.44-3",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/b/binutils/binutils-aarch64-linux-gnu_2.44-3_amd64.deb",
+          "bytes": 1686720,
+          "sha256": "6e5a9be38121213dda42189a525db01aad4dc52194b577d7d73d659a5843ce6c"
+        }
+      },
+      {
+        "name": "libjansson4:amd64",
+        "version": "2.14-2+b3",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libjansson4_2.14-2+b3_amd64.deb",
+          "name": "libjansson4",
+          "version": "2.14-2+b3",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/j/jansson/libjansson4_2.14-2+b3_amd64.deb",
+          "bytes": 39792,
+          "sha256": "60707a62fe6c1228c3389b12a13ca4efd76defc5532473e547a29e99cf7d2a6e"
+        }
+      },
+      {
+        "name": "libsframe1:amd64",
+        "version": "2.44-3",
+        "architecture": "amd64",
+        "archive": {
+          "path": "libsframe1_2.44-3_amd64.deb",
+          "name": "libsframe1",
+          "version": "2.44-3",
+          "architecture": "amd64",
+          "url": "https://deb.debian.org/debian/pool/main/b/binutils/libsframe1_2.44-3_amd64.deb",
+          "bytes": 78360,
+          "sha256": "38f625dfdc582717029ac3a3e97c51d994ec2e7a0e9b230c6b44e40d1276311f"
+        }
+      }
+    ],
+    "commands": [
+      {
+        "name": "bash",
+        "target": "/usr/bin/bash"
+      },
+      {
+        "name": "sh",
+        "target": "/usr/bin/dash"
+      },
+      {
+        "name": "make",
+        "target": "/usr/bin/make"
+      },
+      {
+        "name": "git",
+        "target": "/usr/bin/git"
+      },
+      {
+        "name": "python3",
+        "target": "/usr/bin/python3.13"
+      },
+      {
+        "name": "tar",
+        "target": "/usr/bin/tar"
+      },
+      {
+        "name": "xz",
+        "target": "/usr/bin/xz"
+      },
+      {
+        "name": "dpkg-deb",
+        "target": "/usr/bin/dpkg-deb"
+      },
+      {
+        "name": "cp",
+        "target": "/usr/bin/cp"
+      },
+      {
+        "name": "mv",
+        "target": "/usr/bin/mv"
+      },
+      {
+        "name": "rm",
+        "target": "/usr/bin/rm"
+      },
+      {
+        "name": "mkdir",
+        "target": "/usr/bin/mkdir"
+      },
+      {
+        "name": "ln",
+        "target": "/usr/bin/ln"
+      },
+      {
+        "name": "chmod",
+        "target": "/usr/bin/chmod"
+      },
+      {
+        "name": "find",
+        "target": "/usr/bin/find"
+      },
+      {
+        "name": "sort",
+        "target": "/usr/bin/sort"
+      },
+      {
+        "name": "cut",
+        "target": "/usr/bin/cut"
+      },
+      {
+        "name": "head",
+        "target": "/usr/bin/head"
+      },
+      {
+        "name": "tail",
+        "target": "/usr/bin/tail"
+      },
+      {
+        "name": "grep",
+        "target": "/usr/bin/grep"
+      },
+      {
+        "name": "sed",
+        "target": "/usr/bin/sed"
+      },
+      {
+        "name": "awk",
+        "target": "/usr/bin/mawk"
+      },
+      {
+        "name": "perl",
+        "target": "/usr/bin/perl"
+      },
+      {
+        "name": "date",
+        "target": "/usr/bin/date"
+      },
+      {
+        "name": "uname",
+        "target": "/usr/bin/uname"
+      },
+      {
+        "name": "flock",
+        "target": "/usr/bin/flock"
+      }
+    ],
+    "files": [
+      {
+        "path": "/usr/bin/bash",
+        "bytes": 1298416,
+        "sha256": "223fe8564b60636bc738b6178d3ba9a50ef7d791266b0efae6363bb716e4c47f",
+        "package": "bash"
+      },
+      {
+        "path": "/usr/bin/chmod",
+        "bytes": 72136,
+        "sha256": "7e37f672db75ae783260e7565d26218d25cebbc5a6d61118284c9719d246a90e",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/cp",
+        "bytes": 149960,
+        "sha256": "5a3a8808bab81a67c6ac578670f5608595f1569948d4dc7d7d604c1d08d596d9",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/cut",
+        "bytes": 55752,
+        "sha256": "f7f5511ede2187fbb7646581470c84647d087fb87cb74836c0237b0943d3dbc2",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/dash",
+        "bytes": 129736,
+        "sha256": "a6f559e00b69a4aa4d8cb607be18d9386c5aee55c509e2c075549dcf00e00fc7",
+        "package": "dash"
+      },
+      {
+        "path": "/usr/bin/date",
+        "bytes": 100808,
+        "sha256": "c45e250696f9acab00814e8a0b21ce6666fe212a9e78a14f9917552546d7b389",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/dpkg-deb",
+        "bytes": 182816,
+        "sha256": "5346e5fdfdc81d58bbc9d2a3de20ff3738dc479cdb04cc52b91503cbb13440eb",
+        "package": "dpkg"
+      },
+      {
+        "path": "/usr/bin/find",
+        "bytes": 233040,
+        "sha256": "91b75e72c495e68dd6aab198c2fd6c458fd51a2dc361045ee31f8e657417de26",
+        "package": "findutils"
+      },
+      {
+        "path": "/usr/bin/flock",
+        "bytes": 35288,
+        "sha256": "a28b1bd04e455ee7efe5ee6f270fb14a035aafc99f567b5308ca12efb6c7d51e",
+        "package": "util-linux"
+      },
+      {
+        "path": "/usr/bin/git",
+        "bytes": 4082768,
+        "sha256": "356db14e102d68a1a37d8a1ac577dfd678d45d46e92f468bef8b7154e7bfdc60",
+        "package": "git"
+      },
+      {
+        "path": "/usr/bin/grep",
+        "bytes": 203152,
+        "sha256": "bd6686bf7a650a9717fd7e73fdb07dc63b70547a1da41bce093c56df937a66eb",
+        "package": "grep"
+      },
+      {
+        "path": "/usr/bin/head",
+        "bytes": 51656,
+        "sha256": "d75b123e441ed3bd503eb3dc45b716c861fcbf5c2228ac302a50bc45f6346f6b",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/ln",
+        "bytes": 76240,
+        "sha256": "75bef899117adf42c64c2f15fee640755d18d4632ae0794578d268a74cc7af8b",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/make",
+        "bytes": 278448,
+        "sha256": "8a229baf64671988cfb5af43ba3070c6ce7214cf32bcf96155115559d1466fa7",
+        "package": "make"
+      },
+      {
+        "path": "/usr/bin/mawk",
+        "bytes": 170664,
+        "sha256": "eff9f2b711eb5bee1b58d4d33b891e8da8f6534655d3854a45bd10217dbb28e6",
+        "package": "mawk"
+      },
+      {
+        "path": "/usr/bin/mkdir",
+        "bytes": 88488,
+        "sha256": "bd3d9b36a1cc1c63b8dca7967003f4e5b0bb8556c87cbb7c1916aa358bf3f053",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/mv",
+        "bytes": 149960,
+        "sha256": "7db4661c6397fe5fd5ba6837692aa5adb7dce1efc656369d7b08dfd6ece525a0",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/perl",
+        "bytes": 3935376,
+        "sha256": "b85210f03baeb859ee20b1324e59497f27f319eda9e2d3d1ecd163a79d884a7d",
+        "package": "perl-base"
+      },
+      {
+        "path": "/usr/bin/python3.13",
+        "bytes": 6832784,
+        "sha256": "889c603f0d17cb54060951bcf4c4f9b8c9ebd9e52b392c70209bbb9755d797d9",
+        "package": "python3.13-minimal"
+      },
+      {
+        "path": "/usr/bin/rm",
+        "bytes": 76232,
+        "sha256": "c959a237e7b95d229eea44764b2246fcb61a95dc679a10ad0cc97ad84c2316c1",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/sed",
+        "bytes": 130520,
+        "sha256": "69ff7292c0d081bdf5866bc84dde96d5a14f4a7deafeb9483739be68c48ac2b3",
+        "package": "sed"
+      },
+      {
+        "path": "/usr/bin/sort",
+        "bytes": 121552,
+        "sha256": "4bf4f14424fa481b1f40d28534b0c5c7a7d07affcb82c805b07255cc4c2034be",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/tail",
+        "bytes": 80360,
+        "sha256": "ca27a636110b4c30a7c5444d9334ee5d7cc434ef0cadd837404fbf01eb7a9191",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/tar",
+        "bytes": 458280,
+        "sha256": "38adf50825f773d353d6bda1a7cd70c22f8877823e44821c1d2bd0a52ddc3871",
+        "package": "tar"
+      },
+      {
+        "path": "/usr/bin/uname",
+        "bytes": 43464,
+        "sha256": "458ea035850a5802a46ceb931e2864f9649a9030f43342156c54768f7ffddb3e",
+        "package": "coreutils"
+      },
+      {
+        "path": "/usr/bin/xz",
+        "bytes": 105160,
+        "sha256": "133d08171b67ba0216b26bfd523b91442a91a1a9a253ba016849b85b6f70d088",
+        "package": "xz-utils"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+        "bytes": 225672,
+        "sha256": "b2df024c2ba0a5885e975534a53531a4af5294a1427deb5518ceea2280e8fdd5",
+        "package": "libc6:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libacl.so.1.1.2302",
+        "bytes": 38832,
+        "sha256": "3c03774961231d8485a4dba36ec359a95939a84719799c58cd26173e44bbde90",
+        "package": "libacl1:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libattr.so.1.1.2502",
+        "bytes": 26544,
+        "sha256": "126e29f16f4a6da5cad9a0d9cf1cc817089ee41645a8581d19691a1b9a581172",
+        "package": "libattr1:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libbfd-2.44-arm64.so",
+        "bytes": 1492472,
+        "sha256": "10d63b821532b8cd6237b7d0b61ebe58ac3f58021a31329841492831f7567b74",
+        "package": "binutils-aarch64-linux-gnu"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libbz2.so.1.0.4",
+        "bytes": 74688,
+        "sha256": "c630f057efedc12f848710d71f40283895591e5b4608539f387895c64e0553da",
+        "package": "libbz2-1.0:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+        "bytes": 1995216,
+        "sha256": "c66a84daaeb6dc9e981282f22685037ba36914860f749c45dff6ab4273f4ffde",
+        "package": "libc6:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libcrypt.so.1.1.0",
+        "bytes": 206776,
+        "sha256": "436788729ab71d794a66954d62e930c723e624587f39beb2f4f86ff1000b1d29",
+        "package": "libcrypt1:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libctf-arm64.so.0.0.0",
+        "bytes": 195888,
+        "sha256": "e7ad4465110859c3817f911f50f600b46fb7a6e797f096ca18d9b2a266341ca6",
+        "package": "binutils-aarch64-linux-gnu"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libexpat.so.1.10.2",
+        "bytes": 178272,
+        "sha256": "513592239716cabe425eb39e62a6219195089467b808b42e68da66ecb817e75d",
+        "package": "libexpat1:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libgmp.so.10.5.0",
+        "bytes": 566080,
+        "sha256": "d15e1585c6c267296459570c8ac217ca9123044bcd4e896d2f686b32333445d2",
+        "package": "libgmp10:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libisl.so.23.4.0",
+        "bytes": 2086872,
+        "sha256": "2c3414e22aef73d2955be7acc1e6213c3e12953d9b6b5f748381bb1e326a8147",
+        "package": "libisl23:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libjansson.so.4.14.0",
+        "bytes": 59752,
+        "sha256": "424135d01f0f2f957bd61d6a56f5f0cf7afa146a677a216173f1a20e8cd1ad8e",
+        "package": "libjansson4:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/liblzma.so.5.8.1",
+        "bytes": 198832,
+        "sha256": "7ca392e92ebb94b6f8ee094cbd5243185e4452377b94acc657f7ba8c8f9dda2c",
+        "package": "liblzma5:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libm.so.6",
+        "bytes": 977112,
+        "sha256": "6d567d53e895273ca14a1f9dc164fc6c8d39aed2f60aa46a733c2784228915f3",
+        "package": "libc6:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libmd.so.0.1.0",
+        "bytes": 59472,
+        "sha256": "1c8c51474c0eb67dabd9f1605097eb58195cdabef64427ae17cfcd2053c37479",
+        "package": "libmd0:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libmpc.so.3.3.1",
+        "bytes": 139160,
+        "sha256": "0b478209dd7a8bc37b4f4627795f9214f02572393bacbac04b8fe610ea22e5d0",
+        "package": "libmpc3:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libmpfr.so.6.2.2",
+        "bytes": 794992,
+        "sha256": "4e3ccf5b442fc91054b0153140fe62939009f98ca1367f45de62376d5b18d28c",
+        "package": "libmpfr6:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libopcodes-2.44-arm64.so",
+        "bytes": 1414224,
+        "sha256": "13f97afd100836b1bac1502d5b8fe2e00f2e6f5843a81d711d628271c36531a7",
+        "package": "binutils-aarch64-linux-gnu"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0",
+        "bytes": 711216,
+        "sha256": "8ee551e7f9645d6212c017df0938062ba046608a5378aab7d7c01c47b81a9f50",
+        "package": "libpcre2-8-0:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libselinux.so.1",
+        "bytes": 202984,
+        "sha256": "5cb5293b4e7590463b94f7b23152d54807a6a2ccaf8cac9e343908c6692c086c",
+        "package": "libselinux1:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libsframe.so.1.0.0",
+        "bytes": 30976,
+        "sha256": "adb0b9a33909e7264ad724e138eb97995832e535b22b192c1a898c349c918a9f",
+        "package": "libsframe1:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libtinfo.so.6.5",
+        "bytes": 220464,
+        "sha256": "4013e7651ac68f547d8333517def25b2366c97eec7de7f06e105dbf3444ffebf",
+        "package": "libtinfo6:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
+        "bytes": 125376,
+        "sha256": "6c13931760210e8b391b63a337dfe4071346c4ad6e3827694edb7b6989bb16dd",
+        "package": "zlib1g:amd64"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libzstd.so.1.5.7",
+        "bytes": 825336,
+        "sha256": "2b6086dc619ad12d716a5a6a6cec162b7ff9a71bd772b1d07b51751c503afefd",
+        "package": "libzstd1:amd64"
+      }
+    ],
+    "unverified": []
+  }
 }

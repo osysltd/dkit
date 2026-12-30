@@ -7,11 +7,11 @@ is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAILED $1: '$2' inste
 has() { case "$2" in *"$3"*) echo "ok   $1";; *) echo "FAILED $1: '$3' is not in '$2'"; FAILED=1;; esac; }
 R="$T/copy/tests"
 made() { case "$1" in */*) mkdir -p "$R/${1%/*}";; esac; printf '%s\n' "${2:-echo ran >> \"\$T/ran\"; echo \"last line of \$0\"}" > "$R/$1"; }
-fresh() { rm -rf "${T:?}/copy"; mkdir -p "$R"; sed 's/timeout 120 /timeout 1 /' tests/run.sh > "$R/run.sh"; made cards/test_a.sh; made cards/test_ab.py 'import sys; print("python", sys.dont_write_bytecode)'; made phone/test_b.sh; made core/test_b_2.sh; }
+fresh() { rm -rf "${T:?}/copy"; mkdir -p "$R"; sed 's/--kill-after=5 120 /--kill-after=1 1 /' tests/run.sh > "$R/run.sh"; made cards/test_a.sh; made cards/test_ab.py 'import sys; print("python", sys.dont_write_bytecode)'; made phone/test_b.sh; made core/test_b_2.sh; }
 run() { : > "$T/ran"; (cd / && bash "$R/run.sh" "$@") > "$T/out" 2>&1; RC=$?; OUT="$(cat "$T/out")"; NAMES="$(sed -n 's/^\(ok     \|FAILED \) \([^ :,]*\).*/\2/p' "$T/out" | paste -sd ' ')"; }
 chosen() { local what="$1" want="$2"; shift 2; run "$@"; is "$what" "$RC $NAMES" "0 $want"; }
 refused() { local what="$1" want="$2"; shift 2; run "$@"; is "$what" "$RC $NAMES$(cat "$T/ran")" "2 "; has "$what: message" "$OUT" "$want"; }
-grep -q 'timeout 120 ' tests/run.sh || is "120 seconds" no yes
+grep -q 'timeout --kill-after=5 120 ' tests/run.sh || is "120 seconds and bounded termination" no yes
 
 fresh; chosen "all, each once" "cards/test_a.sh cards/test_ab.py core/test_b_2.sh phone/test_b.sh"; is "each once" "$(wc -l < "$T/ran")" 3
 has "the last line" "$OUT" "ok      cards/test_a.sh: last line of cards/test_a.sh"; has "Python without a cache" "$OUT" "cards/test_ab.py: python True"

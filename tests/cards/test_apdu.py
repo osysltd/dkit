@@ -16,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.dont_write_bytecode = True
 from lib import session, store
-from lib.cards import apdu, iso_dep
+from lib.cards import apdu, iso_dep, nfc_lifecycle
 from lib.reports import results
 
 checks = bad = 0
@@ -60,22 +60,23 @@ for locked, fail_body in ((False, False), (False, True), (True, False)):
     class Desktop:
         def call_sync(self, *args):
             calls.append(args[3])
-            answer = (locked,) if args[3] == 'GetActive' else (0,) if args[3] == 'Inhibit' else ()
+            answer = (':1.23',) if args[3] == 'GetNameOwner' else (locked,) if args[3] == 'GetActive' else (0,) if args[3] == 'Inhibit' else ()
             return types.SimpleNamespace(unpack=lambda: answer)
         def close_sync(self, _):
             calls.append('close')
     gio = types.SimpleNamespace(DBusConnectionFlags=types.SimpleNamespace(AUTHENTICATION_CLIENT=1, MESSAGE_BUS_CONNECTION=2),
+                                DBusCallFlags=types.SimpleNamespace(NO_AUTO_START=4),
                                 DBusConnection=types.SimpleNamespace(new_for_address_sync=lambda *a: Desktop()))
     glib = types.SimpleNamespace(Variant=lambda signature, value: value)
     error = None
     try:
-        with hardware['keep_awake'](gio, glib):
-            ok('inhibitor held during the test', calls == ['GetActive', 'Inhibit'])
+        with nfc_lifecycle.ScreenInhibitor(gio, glib):
+            ok('inhibitor held during the test', calls == ['GetNameOwner', 'GetNameOwner', 'GetActive', 'Inhibit', 'GetActive'])
             if fail_body:
                 raise ValueError('test failed')
     except (RuntimeError, ValueError) as e:
         error = e
-    ok('awake guard releases on every path', calls == (['GetActive', 'close'] if locked else ['GetActive', 'Inhibit', 'Uninhibit', 'close']))
+    ok('awake guard releases on every path', calls == (['GetNameOwner', 'GetNameOwner', 'GetActive', 'close'] if locked else ['GetNameOwner', 'GetNameOwner', 'GetActive', 'Inhibit', 'GetActive', 'Uninhibit', 'close']))
     ok('awake guard preserves failure', isinstance(error, RuntimeError) if locked else isinstance(error, ValueError) if fail_body else error is None)
 
 with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
@@ -220,9 +221,9 @@ with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.Stri
         nfc_ns['transmit'](tag, 0, 0xA4, 4, 0)
         return []
     nfc_ns['describe'] = describe
-    nfc_ns['talk'] = lambda tag, names, desfire, s: nfc_ns['transmit'](tag, 0, 0xB0, 0, 0)
+    nfc_ns['talk'] = lambda tag, names, desfire, s, trust_store=None: nfc_ns['transmit'](tag, 0, 0xB0, 0, 0)
     before = set(pathlib.Path(folder).glob('nfc-apdu-*.result.json'))
-    nfc_ns['main']()
+    nfc_ns['main'](full=True)
     made = set(pathlib.Path(folder).glob('nfc-apdu-*.result.json')) - before
     main_value = json.loads(made.pop().read_text())
     ok('nfcd main includes discovery and manual exchange', len(main_value['steps']) == 3 and main_value['execution'] == 'completed')

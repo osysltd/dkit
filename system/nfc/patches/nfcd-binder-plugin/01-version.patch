@@ -1,0 +1,11 @@
+--- /dev/null
++++ b/debian/changelog
+@@ -0,0 +1,8 @@
++nfcd-binder-plugin (1.2.1+x23.1) unstable; urgency=medium
++
++  * Local build of https://github.com/FuriLabs/nfcd-binder-plugin
++    commit e0e9565d3e055f17a043a67054224f0c9c9dadc2
++
++ -- X23 build <root@localhost>  Tue, 29 Dec 2026 12:00:00 +0000
++
++

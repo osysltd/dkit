@@ -4,28 +4,47 @@ cd "$(dirname "$0")/../.." || exit 1
 . tests/core/installer_fixture.sh || exit 1
 
 # --- the copy of all tools of the repository
+# Compare an immutable input copy: other developers may edit the checkout during this test.
+ALL_SRC="$T/all-tools"; cp -r tools "$ALL_SRC" || exit 1
 stage_from() { # folder tools, tools: with the functions of the installer. $T/work/new is the result
 	rm -rf "${T:?}/work"; mkdir "$T/work"
 	(say() { :; }; die() { echo "DIE $*"; exit 1; }; SRC="$1"; shift
 		. "$SRC/lib/apps.sh"; . "$SRC/lib/installer/deploy.sh"; WORK="$T/work"; umask 077; stage "$T/work/new" "$@") 2>&1
 }
-all="$(find tools/apps -name '*.sh' | sed 's/.*\///; s/\.sh$//')"
-is "all tools" "$(stage_from "$PWD/tools" $all)" ""
-expected="$( (cd tools && ls -1 dkit.sh devices/*.sh lib/*.sh lib/*.py lib/bluetooth/*.py lib/cards/*.py lib/reports/*.py; echo version
+all="$(find "$ALL_SRC/apps" -name '*.sh' | sed 's/.*\///; s/\.sh$//')"
+is "all tools" "$(stage_from "$ALL_SRC" $all)" ""
+expected="$( (cd "$ALL_SRC" && ls -1 dkit.sh devices/*.sh lib/*.sh lib/*.py lib/bluetooth/*.py lib/cards/*.py lib/reports/*.py; find lib/cards -maxdepth 1 -name '*.so' -type f; echo version
 	find apps -name __pycache__ -prune -o -type f -print) | LC_ALL=C sort)"
 is "exactly the files for the phone" "$(cd "$T/work/new" && find . -type f | sed 's/^\.\///' | LC_ALL=C sort)" "$expected"
-for f in $expected; do [ "$f" = version ] || cmp "tools/$f" "$T/work/new/$f" || is "$f is the same" no yes; done
+for f in $expected; do [ "$f" = version ] || cmp "$ALL_SRC/$f" "$T/work/new/$f" || is "$f is the same" no yes; done
 is "rights" "$(cd "$T/work/new" && find . \( -type d ! -perm 755 \) -o \( -type f ! -path ./dkit.sh ! -perm 644 \) | wc -l) $(stat -c %a "$T/work/new/dkit.sh")" "0 755"
 v="$(cat "$T/work/new/version")"; is "a version" "$(grep -cE '^[0-9a-f]{12}$' <<< "$v")" 1
 is "as documented" "$(cd "$T/work/new" && find . -type f ! -name version | LC_ALL=C sort | xargs -d '\n' sha256sum | sha256sum | cut -c 1-12)" "$v"
-stage_from "$PWD/tools" $all; is "the same files have the same version" "$(cat "$T/work/new/version")" "$v"
+stage_from "$ALL_SRC" $all; is "the same files have the same version" "$(cat "$T/work/new/version")" "$v"
 
 source_copy "$T/src"; cp -r "$T/src" "$T/clean"
 again() { rm -rf "${T:?}/src"; cp -r "$T/clean" "$T/src"; }
 refused() { local out; out="$(stage_from "$T/src" reports crash smart-card nmap)"; is "$1" "$(grep -c "$2" <<< "$out") $(grep -c '^DIE' <<< "$out")" "1 1"; again; }
 stage_from "$T/src" reports; v="$(cat "$T/work/new/version")"
-mkdir "$T/src/lib/reports/deep"; mv "$T/src/lib/bluetooth/ble_record.py" "$T/src/lib/reports/deep/"; stage_from "$T/src" reports
-is "only another path is another version" "$([ "$(cat "$T/work/new/version")" != "$v" ] && echo yes)" yes; again
+printf 'native fixture\n' > "$T/src/lib/cards/fixture.so"
+printf 'build-only source\n' > "$T/src/lib/cards/fixture.c"
+stage_from "$T/src" reports
+is "native card library is staged unchanged" "$(cat "$T/work/new/lib/cards/fixture.so" 2>/dev/null)" "native fixture"
+is "native card build source stays on the host" "$([ ! -e "$T/work/new/lib/cards/fixture.c" ] && echo yes)" yes
+rm "$T/src/lib/cards/fixture.so"
+is "missing native build prevents staging" "$(stage_from "$T/src" reports)" "DIE lib/cards/fixture.c needs its built native library"
+again
+mkdir "$T/src/lib/reports/deep"; mv "$T/src/lib/bluetooth/ble_record.py" "$T/src/lib/reports/deep/"
+: > "$T/src/lib/reports/deep/__init__.py"
+sed -i 's/from lib.bluetooth import ble_record, lifecycle, privileged/from lib.reports.deep import ble_record\nfrom lib.bluetooth import lifecycle, privileged/' "$T/src/lib/bluetooth/capture.py"
+sed -i 's/from lib.bluetooth import ble, ble_record, port/from lib.reports.deep import ble_record\nfrom lib.bluetooth import ble, port/; s/from lib.bluetooth.ble_record import address/from lib.reports.deep.ble_record import address/' "$T/src/lib/bluetooth/radio.py"
+sed -i 's/parents\[2\]/parents[3]/' "$T/src/lib/reports/deep/ble_record.py"
+stage_from "$T/src" reports
+status=$?; is "the moved module stages successfully" "$status" 0
+[ "$status" -eq 0 ] || exit 1
+is "the moved module has a version" "$([ -s "$T/work/new/version" ] && echo yes)" yes
+[ -s "$T/work/new/version" ] || exit 1
+is "a valid library move changes the version" "$([ "$(cat "$T/work/new/version")" != "$v" ] && echo yes)" yes; again
 mkdir "$T/src/apps/phone/__pycache__" "$T/src/lib/cards/__pycache__"; touch "$T/src/apps/phone/__pycache__/reports.pyc" "$T/src/lib/cards/__pycache__/x.py" "$T/src/apps/phone/reports.py~" \
 	"$T/src/apps/phone/reports.txt" "$T/src/apps/phone/reports-2.py" "$T/src/lib/.hidden.py" "$T/src/lib/notes.txt" "$T/src/apps/phone/.reports.py"
 stage_from "$T/src" reports; is "caches, backups, notes and hidden files stay here" "$(cat "$T/work/new/version") $(cd "$T/work/new" && find apps -type f | wc -l)" "$v 2"; again
@@ -57,7 +76,7 @@ installer --remove; is "removed" "$? $(find "$T/sys" ! -type d | wc -l)" "0 0"; 
 installer reports crash smart-card; echo "# new" >> "$T/src/apps/cards/smart-card.sh"; echo "# new" >> "$T/src/lib/store.py"; echo old > "$SHIM"; echo old > "$UNIT"
 installer nmap; is "the others are updated" "$? $(there) $(tail -qn 1 "$DEST/apps/cards/smart-card.sh" "$DEST/lib/store.py" | paste -sd ' ')" "0 cards/smart-card network/nmap phone/crash phone/reports # new # new"
 has "with their paths" "/apps/cards/smart-card.so\$" "$SHIM"; has "and services" "/apps/phone/crash.py save" "$UNIT"
-is "but not their settings or packages" "$(grep -cE 'enable|udevadm|pcsc-tools' "$T/log")" 0
+is "but not their settings or packages" "$(grep -cE 'systemctl (--user )?(enable|disable|mask|unmask|start|stop) |udevadm|pcsc-tools' "$T/log")" 0
 mkdir -p "$T/src/apps/wifi"; mv "$T"/src/apps/phone/crash.* "$T/src/apps/wifi/"; installer nmap
 is "a tool in another category is there once" "$? $(there)" "0 cards/smart-card network/nmap phone/reports wifi/crash"; has "its service knows" "/apps/wifi/crash.py save" "$UNIT"
 rm "$T"/src/apps/wifi/crash.*; rmdir "$T/src/apps/wifi"; echo "[Desktop Entry]" > "$ICONS_AT/applications/dkit-mine.desktop"; installer nmap
@@ -104,5 +123,5 @@ is "the folder is closed" "$(close_data)" "Closed $D for other users"; is "only 
 is "already closed" "$(close_data)" ""
 chmod 750 "$D"; chmod() { return 1; }; is "it does not work" "$(close_data)" "$D could not be closed for other users"; unset -f chmod
 mv "$D" "$T/other"; chmod 755 "$T/other"; ln -s "$T/other" "$D"; is "not through a link" "$(close_data; stat -c %a "$T/other")" 755
-grep -qx close_data tools/install.sh || is "the installer does it" no yes
+grep -qE '^close_data \|\| die ' tools/install.sh || is "the installer propagates privacy failure" no yes
 exit $FAILED

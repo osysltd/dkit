@@ -164,7 +164,10 @@ def tell_capabilities(tool, wanted):
             from lib.bluetooth import whad_backend
             runtime = lifecycle.Runtime()
             runtime.lock((scenarios.DONGLE, 'control'))
-            found = whad_backend.abilities()
+            try:
+                found = whad_backend.abilities()
+            finally:
+                runtime.unlock()
         return capabilities.whad(found)
     bus = bluez_backend.Bus()
     rows = []

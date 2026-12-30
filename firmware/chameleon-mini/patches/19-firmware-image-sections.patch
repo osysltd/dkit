@@ -1,0 +1,60 @@
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -172,25 +172,24 @@
+ ECHO = echo $(ECHOFLAGS)
+ ifeq ("$(shell uname -s)", "Darwin")
+      ECHOFLAGS=
+ else
+      ECHOFLAGS=-e
+ endif
+ 
+-## : Memory definitions and objcopy flags to include sections in binaries
++## : Memory definitions and optional boot-helper extraction flags
+ ## ++ Start of data section in flash
+ FLASH_DATA_ADDR         = 0x10000
+ ## ++ Size of data section in flash
+ ## ++ Each setting is 8192 bytes ... This gives eight total settings to store tag config data
+ ## ++ Conservative settings of FLASH_DATA_SIZE:=0x0E000 yield seven total settings
+ ## ++ Unused area in the .flashdata section can be commandered to store secret data on the
+ ##    Chameleon that can be accessed via the flash memory functions for firmware mods
+ FLASH_DATA_SIZE         = 0x10000
+ FLASH_DATA_SECTION_NAME = .flashdata
+-FLASH_DATA_OBJCOPY      = --set-section-flags=$(FLASH_DATA_SECTION_NAME)="alloc,load"
+ ## ++ Start of SPM helper section.
+ ## ++ Should be last 32 bytes in bootloader section
+ SPM_HELPER_ADDR         = 0x21FE0
+ SPM_HELPER_OBJCOPY      = --set-section-flags=.spmhelper="alloc,load"
+ 
+ ## : Build configuration
+ COMMIT_ID    = $(shell git rev-parse --short HEAD)
+@@ -324,27 +323,27 @@
+ include $(LUFA_PATH)/Build/lufa_sources.mk
+ include $(LUFA_PATH)/Build/lufa_cppcheck.mk
+ 
+ ## : Define custom targets and standard build variants
+ include $(BUILD_SCR)/lufa_build_extra.mk
+ include $(BUILD_SCR)/custom_build_targets.mk
+ 
+-## : Overwrite the LUFA versions of hex/bin file generation to include spmhelper and flashdata sections
++## : Application images exclude card storage and the separate boot helper.
+ %.hex: %.elf
+ 	@$(ECHO) $(MSG_TIDY_PRE_FORMATTING)
+ 	@$(ECHO) $(MSG_OBJCPY_CMD) Extracting $(FMT_ANSIC_LIGHTRED)HEX$(FMT_ANSIC_END) file data from $(FMT_FILENAME_BEGIN)\"$<\"$(MSG_NEWLINE)
+ 	@$(ECHO) $(MSG_TIDY_INTERMED_FORMATTING)
+-	$(CROSS)-objcopy -O ihex -R .eeprom -R .fuse -R .lock -R .signature $(FLASH_DATA_OBJCOPY) $< $@
++	$(CROSS)-objcopy -O ihex -R .eeprom -R .fuse -R .lock -R .signature -R $(FLASH_DATA_SECTION_NAME) -R .spmhelper $< $@
+ 	@$(ECHO) $(MSG_TIDY_POST_FORMATTING)
+ 
+ %.bin: %.elf
+ 	@$(ECHO) $(MSG_TIDY_PRE_FORMATTING)
+ 	@$(ECHO) $(MSG_OBJCPY_CMD) Extracting $(FMT_ANSIC_LIGHTRED)BIN$(FMT_ANSIC_END) file data from $(FMT_FILENAME_BEGIN)\"$<\"$(MSG_NEWLINE)
+ 	@$(ECHO) $(MSG_TIDY_INTERMED_FORMATTING)
+-	$(CROSS)-objcopy -O binary -R .eeprom -R .fuse -R .lock -R .signature $(FLASH_DATA_OBJCOPY) $< $@
++	$(CROSS)-objcopy -O binary -R .eeprom -R .fuse -R .lock -R .signature -R $(FLASH_DATA_SECTION_NAME) -R .spmhelper $< $@
+ 	@$(ECHO) $(MSG_TIDY_POST_FORMATTING)
+ 
+ ## : Extract SPMHelper in the last 32 Byte of the bootloader section to externally combine it with any bootloader
+ spmhelper: $(TARGET).elf
+ 	@$(ECHO) $(MSG_TIDY_PRE_FORMATTING)
+ 	@$(ECHO) $(MSG_OBJCPY_CMD) Extracting $(FMT_ANSIC_LIGHTRED)SPM$(FMT_ANSIC_END) helper \
+ 		$(FMT_ANSIC_LIGHTRED)HEX$(FMT_ANSIC_END) file \

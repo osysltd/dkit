@@ -11,24 +11,73 @@ ROOT=no
 
 RULE=/etc/udev/rules.d/70-dkit-proxmark3.rules
 PM3=/opt/proxmark3
+MANAGED="$RULE"
+EXTERNAL="$PM3"
 
-setup() { # ModemManager would send modem commands to it
-	local files id
-	files="$(folder firmware/proxmark3)" || { say "the folder firmware/proxmark3 is missing"; return 1; }
-	rm -rf "${PM3:?}.new" && mkdir -p "$PM3.new" &&
-		tar -xJf "$files/proxmark3-arm64.tar.xz" --no-same-owner -C "$PM3.new" &&
-		cp "$files"/*.elf "$files"/*.md "$files"/*.txt "$PM3.new/" && chmod -R u=rwX,go=rX "$PM3.new" &&
-		"$PM3.new/bin/proxmark3" --help > /dev/null &&
-		rm -rf "${PM3:?}" && mv "$PM3.new" "$PM3" || return 1
+setup() ( # Stage the whole package; keep the former client until integration succeeds.
+	local files id work changed=no rule_changed=no had_rule=no
+	files="$(folder firmware/proxmark3)" || { say "the folder firmware/proxmark3 is missing"; exit 1; }
+	[ ! -L "$PM3" ] && [ ! -L "$RULE" ] || { say "the Proxmark installation target is linked"; exit 1; }
+	mkdir -p "${PM3%/*}" "${RULE%/*}" || exit 1
+	work="$(mktemp -d "$PM3.XXXXXX")" || exit 1
+	finish_pm3() {
+		local code=$? failed=0
+		trap - EXIT
+		if [ "$code" != 0 ]; then
+			[ "$changed" = no ] || rm -rf "${PM3:?}" || failed=1
+			[ ! -d "$work/old" ] || mv -T "$work/old" "$PM3" || failed=1
+			if [ "$rule_changed" = yes ]; then
+				if [ "$had_rule" = yes ]; then cp -a "$work/rule-old" "$RULE" || failed=1
+				else rm -f "$RULE" || failed=1; fi
+				udevadm control --reload || failed=1
+			fi
+		fi
+		if [ "$failed" = 0 ]; then rm -rf "${work:?}" || code=1
+		else say "Proxmark recovery is incomplete; the former files are retained in $work"; code=1; fi
+		exit "$code"
+	}
+	trap finish_pm3 EXIT
+	trap 'exit 1' HUP INT TERM
+	mkdir "$work/new" || exit 1
+	python3 - "$files/proxmark3-arm64.tar.xz" "$work/new" <<'PY' || exit 1
+import pathlib, shutil, sys, tarfile
+root = pathlib.Path(sys.argv[2])
+with tarfile.open(sys.argv[1], 'r:xz') as archive:
+    entries = archive.getmembers()
+    if len(entries) > 10000 or sum(item.size for item in entries) > 512 * 1024 * 1024:
+        raise ValueError('Proxmark package exceeds its limits')
+    for item in entries:
+        path = pathlib.PurePosixPath(item.name)
+        if path.is_absolute() or '..' in path.parts or not (item.isdir() or item.isfile()):
+            raise ValueError('unsafe Proxmark archive member')
+    for item in entries:
+        target = root.joinpath(*pathlib.PurePosixPath(item.name).parts)
+        if item.isdir():
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.extractfile(item) as source, target.open('xb') as output:
+                shutil.copyfileobj(source, output)
+            target.chmod(item.mode & 0o755)
+PY
+	cp "$files"/*.elf "$files"/*.md "$files"/*.txt "$work/new/" && chmod -R u=rwX,go=rX "$work/new" &&
+		[ -f "$work/new/fullimage.elf" ] && [ -f "$work/new/bootrom.elf" ] &&
+		"$work/new/bin/proxmark3" --help > /dev/null || exit 1
 	local ids="9ac4:4b8f 502d:502d 2d2d:504d"
 	for id in $ids; do
 		echo "ATTRS{idVendor}==\"${id%:*}\", ATTRS{idProduct}==\"${id#*:}\", ENV{ID_MM_DEVICE_IGNORE}=\"1\""
-	done > "$RULE" && udevadm control --reload || return 1
-	for id in $ids; do # apply the rule to a Proxmark3 that is already connected
+	done > "$work/rule-new" || exit 1
+	if [ -f "$RULE" ]; then cp -a "$RULE" "$work/rule-old" || exit 1; had_rule=yes; fi
+	[ ! -e "$PM3" ] || mv -T "$PM3" "$work/old" || exit 1
+	mv -T "$work/new" "$PM3" || exit 1
+	changed=yes
+	rule_changed=yes
+	cp "$work/rule-new" "$RULE" && chmod 644 "$RULE" && udevadm control --reload || exit 1
+	for id in $ids; do
 		udevadm trigger --subsystem-match=tty --action=add \
-			--property-match=ID_VENDOR_ID="${id%:*}" --property-match=ID_MODEL_ID="${id#*:}"
+			--property-match=ID_VENDOR_ID="${id%:*}" --property-match=ID_MODEL_ID="${id#*:}" || exit 1
 	done
-}
+)
 
 remove() { rm -f "${RULE:?}" && udevadm control --reload; }
 
@@ -61,6 +110,11 @@ pm3_flash() {
 
 run() {
 	local port m f before=""
+	if [ "${1:-}" = plus ]; then
+		shift
+		OUT="$OUT" DKIT_PM3_CLIENT="$PM3/bin/proxmark3" python3 "$APP_DIR/proxmark.py" "$@"
+		return
+	fi
 	[ -x "$PM3/bin/proxmark3" ] || stop "Proxmark3 is not installed. Run tools/install.sh again."
 	port="$(pm3_port)" || stop "No Proxmark3 was found on USB. Connect it and start this again."
 	# the client saves cards and keys in the folder it is started in

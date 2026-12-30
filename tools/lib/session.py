@@ -4,8 +4,9 @@
 #
 #   ~/dkit-data/sessions/<id>/manifest.json, hardware.json, observations.json
 #
-# The scripts use it as a program, see main(). A record that cannot be written never stops a tool.
-import argparse, contextlib, hashlib, json, os, pathlib, platform, re, secrets, sys, time
+# Scripts use it as a program, see main(). Required operation records fail closed;
+# explicitly optional observations remain best effort.
+import argparse, contextlib, errno, hashlib, json, os, pathlib, platform, re, secrets, stat, sys, time
 if __name__ == '__main__': # started as a program, not imported
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from lib import store
@@ -17,7 +18,7 @@ CLEANUP = ('not_required', 'pending', 'restored', 'failed', 'unknown')
 COVERAGE = ('complete', 'partial', 'unavailable', 'unsupported', 'unknown')
 EVIDENCE = ('observed', 'inferred', 'unknown')
 HARDWARE = ('device_profile', 'os_build', 'kernel', 'adapter_model', 'driver_version', 'firmware_version')
-SMALL = 16 << 20 # up to this size a file gets its checksum at once
+SMALL = 16 << 20 # maximum size for formats read in memory; hashing is always streamed
 MOST = 1 << 20 # bytes of one file of a record
 CODE = re.compile(r'[a-z0-9][a-z0-9_.-]{0,63}')
 ID = re.compile(r'[0-9a-f]{32}')
@@ -89,33 +90,65 @@ def resolve(root, relative): # the path of a recording, only inside of the data 
         raise Damaged('a path is not inside of the data folder')
     return path
 
-def checksum(path):
+def fingerprint(path):
+    """One bounded pass over a stable regular file; changing input is not a baseline."""
+    identity = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
     total = hashlib.sha256()
-    with open(path, 'rb') as f:
-        while part := f.read(1 << 20):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, 'rb') as f:
+        before = os.fstat(f.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise OSError(errno.EINVAL, 'artifact is not a regular file')
+        left = before.st_size
+        while left:
+            part = f.read(min(left, 1 << 20))
+            if not part:
+                raise OSError(errno.EAGAIN, 'artifact changed while hashing')
             total.update(part)
-    return total.hexdigest()
+            left -= len(part)
+        if f.read(1) or identity(before) != identity(os.fstat(f.fileno())):
+            raise OSError(errno.EAGAIN, 'artifact changed while hashing')
+        if identity(before) != identity(os.stat(path)):
+            raise OSError(errno.EAGAIN, 'artifact was replaced while hashing')
+    return before.st_size, total.hexdigest()
+
+def checksum(path):
+    return fingerprint(path)[1]
 
 def describe_file(root, path):
     root = os.path.realpath(root)
     relative = os.path.relpath(os.path.realpath(path), root).replace(os.sep, '/')
     path = resolve(root, relative)
-    size = os.path.getsize(path)
-    digest = checksum(path) if size <= SMALL else None
-    return {'path': relative, 'size': size, 'sha256': digest, 'digest': 'known' if digest else 'pending'}
+    size, digest = os.path.getsize(path), None
+    if not store.streaming(path):
+        try:
+            size, digest = fingerprint(path)
+        except OSError:
+            pass # preserve the artifact and explicitly report that its baseline is unavailable
+    return {'path': relative, 'size': size, 'sha256': digest, 'digest': 'known' if digest else 'unavailable'}
 
 def file_state(root, artifact, thorough=False): # present, changed, missing or refused
     try:
         path = resolve(root, artifact['path'])
-        if not os.path.isfile(path):
-            return 'missing'
-        if os.path.getsize(path) != artifact['size'] or thorough and artifact['sha256'] and checksum(path) != artifact['sha256']:
+        info = os.stat(path)
+        if not stat.S_ISREG(info.st_mode):
+            return 'refused'
+        if info.st_size != artifact['size']:
             return 'changed'
+        if thorough:
+            if not artifact['sha256'] or artifact['digest'] != 'known' or store.streaming(path):
+                return 'unverifiable'
+            if checksum(path) != artifact['sha256']:
+                return 'changed'
         return 'present'
     except Damaged:
         return 'refused'
-    except OSError:
+    except FileNotFoundError:
         return 'missing'
+    except PermissionError:
+        return 'refused'
+    except OSError:
+        return 'unverifiable'
 
 # --- what is known about the phone
 
@@ -168,7 +201,8 @@ class Session:
     """with Session('nfc', 'nfc') as s: ... An exception ends it as interrupted or failed."""
     interruptions = (KeyboardInterrupt, EOFError, Closed)
 
-    def __init__(self, domain, tool, root=None, pid=None, interruptions=()):
+    def __init__(self, domain, tool, root=None, pid=None, interruptions=(), required=False):
+        self.required = required
         self.root = root or data_root()
         self.observations, self.hardware, self.files, self.warnings = [], system_facts(), [], []
         self.execution, self.cleanup, self.id, self.ended = None, 'not_required', None, False
@@ -191,6 +225,8 @@ class Session:
     def complain(self, error):
         self.id = None
         print('The record of this run was not saved: %s' % (getattr(error, 'strerror', None) or error), file=sys.stderr)
+        if self.required:
+            raise error
 
     def put(self, name, value):
         store.replace(self.path(self.id, name), json.dumps(value, ensure_ascii=False, indent=1) + '\n')
@@ -224,7 +260,11 @@ class Session:
             self.execution = 'completed'
         else:
             self.execution = 'interrupted' if issubclass(kind, self.interruptions) else 'failed'
-        self.finish()
+        try:
+            self.finish()
+        except (OSError, ValueError):
+            if kind is None or kind is SystemExit and not error.code:
+                raise
         return False
 
     def finish(self):
@@ -235,7 +275,10 @@ class Session:
         try:
             for path in dict.fromkeys(self.files):
                 try:
-                    self.manifest['artifacts'].append(describe_file(self.root, path))
+                    artifact = describe_file(self.root, path)
+                    self.manifest['artifacts'].append(artifact)
+                    if artifact['digest'] != 'known':
+                        self.warn('artifact_checksum_unavailable')
                 except (OSError, Damaged):
                     self.warn('artifact_not_recorded')
             hardware = {}
@@ -261,14 +304,25 @@ class Session:
             except OSError as e:
                 self.complain(e)
 
-def settle(root, tool, status):
-    """The same for the last records of a tool, when a script does the cleaning"""
-    for manifest in summaries(root, 30):
-        if manifest.get('tool') == tool and manifest['cleanup'] == 'pending' and manifest['state'] != 'running':
-            s = Session.__new__(Session)
-            s.root, s.id = root, manifest['id']
-            s.manifest = {k: v for k, v in manifest.items() if k != 'state'}
-            s.settle(status)
+def settle(root, tool, status, owner, identifiers):
+    """Settle only explicitly named ended records belonging to one invocation."""
+    if not isinstance(owner, str) or not ID.fullmatch(owner):
+        raise Damaged('invalid cleanup owner')
+    one_of(status, CLEANUP, 'cleanup')
+    found = []
+    for identifier in dict.fromkeys(identifiers):
+        if not isinstance(identifier, str) or not ID.fullmatch(identifier):
+            raise Damaged('invalid cleanup record')
+        manifest = checked_manifest(load(os.path.join(root, 'sessions', identifier, 'manifest.json')), identifier)
+        if manifest['tool'] != tool or manifest.get('ownership') != {'resource': tool, 'id': owner} or manifest['state'] == 'running':
+            raise Damaged('cleanup record does not belong to this completed invocation')
+        found.append(manifest)
+    for manifest in found:
+        s = Session.__new__(Session)
+        s.required = True
+        s.root, s.id = root, manifest['id']
+        s.manifest = {k: v for k, v in manifest.items() if k != 'state'}
+        s.settle(status)
 
 # --- reading: strict, because the files can be damaged or come from somewhere else
 
@@ -294,6 +348,12 @@ def checked_manifest(value, name):
         raise Damaged('manifest.json belongs to another record')
     one_of(value.get('domain'), DOMAINS, 'domain')
     code(value.get('tool'))
+    if 'ownership' in value:
+        ownership = value['ownership']
+        if not (isinstance(ownership, dict) and set(ownership) == {'resource', 'id'}
+                and isinstance(ownership['id'], str) and ID.fullmatch(ownership['id'])):
+            raise Damaged('invalid resource ownership')
+        code(ownership['resource'])
     for key, allowed in (('execution', EXECUTION), ('cleanup', CLEANUP), ('coverage', COVERAGE)):
         one_of(value.get(key), allowed, key)
     for key in ('start_utc', 'end_utc'):
@@ -308,10 +368,12 @@ def checked_manifest(value, name):
     for w in value['warnings']:
         code(w)
     for a in value['artifacts']:
-        if not (isinstance(a, dict) and isinstance(a.get('path'), str) and isinstance(a.get('size'), int)
+        if not (isinstance(a, dict) and isinstance(a.get('path'), str) and type(a.get('size')) is int and a['size'] >= 0
                 and (a.get('sha256') is None or isinstance(a['sha256'], str) and re.fullmatch('[0-9a-f]{64}', a['sha256']))):
             raise Damaged('an entry for a file is damaged')
         one_of(a.get('digest'), ('known', 'pending', 'unavailable'), 'state of a checksum')
+        if (a['digest'] == 'known') != (a['sha256'] is not None):
+            raise Damaged('an entry for a checksum is inconsistent')
     value['state'] = value['execution'] if value['execution'] != 'running' else 'running' if alive(value.get('writer')) else 'abandoned'
     return value
 
@@ -374,12 +436,14 @@ def details(root, name):
 # --- for the scripts
 
 def main(args):
-    """begin DOMAIN TOOL PID: prints the id. end ID with the options below. settle TOOL STATUS"""
+    """begin DOMAIN TOOL PID [--required]: prints the id. end ID with options. settle TOOL STATUS OWNER ID..."""
+    required = '--required' in args
+    args = [value for value in args if value != '--required']
     if args[:1] == ['begin'] and len(args) == 4:
-        s = Session(args[1], args[2], pid=int(args[3]))
+        s = Session(args[1], args[2], pid=int(args[3]), required=required)
         print(s.id or '')
-    elif args[:1] == ['settle'] and len(args) == 3:
-        settle(data_root(), args[1], one_of(args[2], CLEANUP, 'cleanup'))
+    elif args[:1] == ['settle'] and len(args) >= 4:
+        settle(data_root(), args[1], one_of(args[2], CLEANUP, 'cleanup'), args[3], args[4:])
     elif args[:1] == ['end']:
         p = argparse.ArgumentParser()
         p.add_argument('id')
@@ -394,9 +458,11 @@ def main(args):
             raise Damaged('this record has ended')
         del manifest['state']
         s = Session.__new__(Session)
+        s.required = required
         s.root, s.id, s.manifest, s.hardware = root, o.id, manifest, system_facts()
         s.observations, s.files, s.warnings = [], o.keep, []
-        s.execution, s.cleanup = o.execution, o.cleanup
+        s.execution = one_of(o.execution, EXECUTION[1:], 'end')
+        s.cleanup = one_of(o.cleanup, CLEANUP, 'cleanup')
         for text in o.warn:
             s.warn(text)
         for text in o.know: # name=source=value
@@ -404,6 +470,8 @@ def main(args):
             s.know(name, value, source)
         for text in o.observe: # the entry as JSON
             entry = json.loads(text)
+            if not isinstance(entry, dict) or 'code' not in entry:
+                raise Damaged('an observation must be an object with a code')
             s.observe(entry.pop('code'), **entry)
         s.finish()
     else:

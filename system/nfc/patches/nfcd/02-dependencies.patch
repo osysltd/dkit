@@ -1,0 +1,11 @@
+--- a/debian/control
++++ b/debian/control
+@@ -17,7 +17,7 @@
+ Section: misc
+ Architecture: any
+ Depends: libncicore (>= 1.1.11), ${shlibs:Depends}, ${misc:Depends}
+-Breaks: neard
++Breaks: neard, libnciplugin (<< 1.2), nfcd-binder-plugin (<< 1.2)
+ Replaces: neard
+ Description: NFC daemon
+ 

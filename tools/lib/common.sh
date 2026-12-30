@@ -4,6 +4,7 @@ OWNER="${SUDO_USER:-$(id -un)}"
 OUT="$(getent passwd "$OWNER" | cut -d: -f6)/dkit-data"
 MADE=()     # the names of the recordings of this run, without their ends
 SESSION=""  # the record of this run, see session.py
+SESSION_REQUIRED=no
 FACTS=()    # what it should say, as options for session.py
 CLOSED=""
 
@@ -34,32 +35,48 @@ record() { # start of the name: puts the path of a new recording, without its en
 	MADE+=("$F")
 }
 give() { # what a tool wrote as root belongs to the user, nothing else is touched
-	local start f
+	local start f result=0
 	[ "$(id -u)" = 0 ] || return 0
 	for start in "${MADE[@]}"; do
-		for f in "$start"*; do [ ! -f "$f" ] || chown -h --from=root "$OWNER:" "$f"; done
+		for f in "$start"*; do [ ! -f "$f" ] || chown -h --from=root "$OWNER:" "$f" || result=1; done
 	done
+	return "$result"
 }
 
-# --- the record of this run. A tool works without it, too
+# --- optional inspections may continue without a record; mutations require one
 
-session_begin() { # domain
-	SESSION="$(owned env "OUT=$OUT" python3 "$DIR/lib/session.py" begin "$1" "$TOOL" $$)"
+session_begin() { # domain, optional|required
+	local flags=()
+	SESSION_REQUIRED=no
+	[ "${2:-optional}" != required ] || { SESSION_REQUIRED=yes; flags=(--required); }
+	SESSION="$(owned env "OUT=$OUT" python3 "$DIR/lib/session.py" begin "$1" "$TOOL" $$ "${flags[@]}")" || return $?
+	[ "$SESSION_REQUIRED" != yes ] || [ -n "$SESSION" ]
 }
-tracked() { # domain: for tools that change nothing on the phone
-	trap 'session_end $?' EXIT
+tracked_exit() {
+	local code=$? result
+	trap - EXIT
+	session_end "$code"; result=$?
+	[ "$code" != 0 ] || code=$result
+	exit "$code"
+}
+tracked() { # domain [optional]: require a record unless this is an optional inspection
+	trap tracked_exit EXIT
 	trap 'CLOSED=yes; exit 1' HUP TERM
-	session_begin "$1"
+	session_begin "$1" "${2:-required}" || exit $?
 }
 session_end() { # exit code, what became of the temporary changes
-	local how=completed start f n=0 files=()
-	[ -n "$SESSION" ] || return 0
+	local how=completed start f n=0 files=() flags=() result
+	[ "$SESSION_REQUIRED" != yes ] || flags=(--required)
+	if [ -z "$SESSION" ]; then [ "$SESSION_REQUIRED" != yes ]; return; fi
 	[ "$1" = 0 ] || how=failed
 	[ -z "$CLOSED" ] || how=interrupted
 	for start in "${MADE[@]}"; do
 		for f in "$start"*; do [ ! -f "$f" ] || { files+=(--keep "$f"); n=$((n + 1)); }; done
 	done
 	owned env "OUT=$OUT" python3 "$DIR/lib/session.py" end "$SESSION" --execution "$how" --cleanup "${2:-not_required}" \
-		--observe "{\"code\": \"recording.files\", \"value\": $n, \"unit\": \"files\"}" "${files[@]}" "${FACTS[@]}"
+		--observe "{\"code\": \"recording.files\", \"value\": $n, \"unit\": \"files\"}" "${files[@]}" "${FACTS[@]}" "${flags[@]}"
+	result=$?
 	SESSION=""
+	[ "$SESSION_REQUIRED" = yes ] || return 0
+	return "$result"
 }

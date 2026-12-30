@@ -1,0 +1,41 @@
+# The normal installer must not commit a partial setup or remove uninstalled tools.
+cd "$(dirname "$0")/../.." || exit 1
+. tests/core/installer_fixture.sh || exit 1
+source_copy "$T/src"
+
+installer reports
+is "initial Reports installation" "$?" 0
+before="$(state)"
+(export FAULT='systemctl enable -q dkit-crash.service'; installer crash)
+is "failed required setup returns failure" "$?" 1
+is "failed setup restores the installation" "$(state)" "$before"
+has "failed setup names its component" 'crash.*not set up|crash.*setup' "$T/out"
+
+installer --remove
+is "Reports-only removal" "$?" 0
+is "uninstalled crash service was not disabled" "$(grep -c 'systemctl disable.*dkit-crash' "$T/log")" 0
+is "uninstalled smart-card service was not restarted" "$(grep -c 'systemctl.*pcscd' "$T/log")" 0
+is "records remain" "$(cat "$T/home/dkit-data/card.bin")" secret
+
+installer reports
+before="$(state)"
+(export FAULT='systemctl daemon-reload'; installer crash)
+is "failed rollback remains unsuccessful" "$?" 1
+pending="$(find "$T/sys/usr/local/lib" -path '*/pending' -print)"
+is "one recovery record remains" "$(wc -w <<< "$pending")" 1
+installer nmap
+is "a new install refuses pending recovery" "$?" 1
+has "pending recovery points to the exact command" 'install.sh --recover ' "$T/out"
+installer --recover "${pending%/pending}"
+is "recovery succeeds after its blocker is removed" "$?" 0
+is "recovery restores the complete initial inventory" "$(state)" "$before"
+
+# Runtime cleanup comes from the installed tool, never a new checkout or another app.
+printf '\nremove_runtime() { echo installed >> "$T/runtime"; }\n' >> "$T/src/apps/phone/reports.sh"
+installer reports
+is "runtime fixture install" "$?" 0
+printf '\nremove_runtime() { echo checkout >> "$T/runtime"; }\n' >> "$T/src/apps/phone/reports.sh"
+installer --remove
+is "installed runtime hook removal" "$?" 0
+is "only installed runtime cleanup ran" "$(cat "$T/runtime")" installed
+exit "$FAILED"

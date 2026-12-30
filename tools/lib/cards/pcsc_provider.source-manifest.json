@@ -1,0 +1,16 @@
+{
+  "toolchainManifest": "firmware/proxmark3/source-manifest.json",
+  "source": "tools/lib/cards/pcsc_provider.c",
+  "output": "tools/lib/cards/pcsc_provider.so",
+  "target": "aarch64-linux-gnu",
+  "packages": [
+    {
+      "path": "libpcsclite-dev_2.3.3-1_amd64.deb",
+      "version": "2.3.3-1",
+      "url": "https://deb.debian.org/debian/pool/main/p/pcsc-lite/libpcsclite-dev_2.3.3-1_amd64.deb",
+      "bytes": 68272,
+      "sha256": "559bdc3897a7fd31c92d688982d4469a1810fbd697d59a8312a4f890efe21bef"
+    }
+  ],
+  "headerUse": "Only architecture-independent PCSC headers are used from the development archive. Its libraries are not linked or deployed."
+}

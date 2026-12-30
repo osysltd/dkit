@@ -1,0 +1,25 @@
+--- a/os/linux/gl_cfg80211.c
++++ b/os/linux/gl_cfg80211.c
+@@ -1376,19 +1376,21 @@
+ 	prWpaInfo->u4AuthAlg = IW_AUTH_ALG_OPEN_SYSTEM;
+ 	prWpaInfo->fgPrivacyInvoke = FALSE;
+ #if CFG_SUPPORT_802_11W
+ 	prWpaInfo->u4Mfp = IW_AUTH_MFP_DISABLED;
+ 	prWpaInfo->ucRSNMfpCap = RSN_AUTH_MFP_DISABLED;
+ #endif
+ 	aisInitializeConnectionRsnInfo(prGlueInfo->prAdapter, ucBssIndex);
+ 
++	/* WPA3 uses the existing RSN, SAE AKM and PMF paths below. */
+ 	if (sme->crypto.wpa_versions & NL80211_WPA_VERSION_1)
+ 		prWpaInfo->u4WpaVersion = IW_AUTH_WPA_VERSION_WPA;
+-	else if (sme->crypto.wpa_versions & NL80211_WPA_VERSION_2)
++	else if (sme->crypto.wpa_versions &
++		 (NL80211_WPA_VERSION_2 | NL80211_WPA_VERSION_3))
+ 		prWpaInfo->u4WpaVersion =
+ 			IW_AUTH_WPA_VERSION_WPA2;
+ 	else
+ 		prWpaInfo->u4WpaVersion =
+ 			IW_AUTH_WPA_VERSION_DISABLED;
+ 
+ 	DBGLOG(REQ, INFO,
+ 	       "sme->auth_type=%x, sme->crypto.wpa_versions=%x",

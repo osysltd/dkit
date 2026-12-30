@@ -1,5 +1,5 @@
 # Tests ISO 14443-4, DESFire and bank cards of chameleon.py against simulated cards that lose frames, ask for time and chain.
-import json, glob, os, random, sys, types
+import copy, json, glob, os, random, sys, types
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'test_chameleon.py'), encoding='utf-8').read()
 exec(src[:src.index('# a simulated Mini')])
 crc, checks = ns['crc_a'], 0
@@ -45,11 +45,11 @@ class Card: # the card side of ISO 14443-4, with the rules for block numbers
 class Port:
     lines = []
     def readline(s): return s.lines.pop(0).encode() + b'\r\n'
-EVERY, READER = [1, 2, 3, 4], '0' # the emulation slots and the reader slot that auto mode uses
+EVERY, READER = [1, 2, 3, 4], '1' # slot 1 is reserved for the reader
 CONFIGS = 'ISO14443A_READER,MF_DESFIRE,MF_DESFIRE_2KEV1,MF_DESFIRE_4KEV1,MF_DESFIRE_4KEV2,MF_CLASSIC_1K'
 cloned = {} # the last card written into a slot: slot, config and the 8192-byte image
 def wire(card):
-    state = {'slot': READER, 'cfg': {}} # which slot is active and the config stored in each
+    state = {'slot': READER, 'cfg': {READER: 'ISO14443A_READER'}, 'memory': {}}
     def command(x):
         if x.startswith('SEND '):
             r = card.rf(H(x[5:]))
@@ -61,18 +61,22 @@ def wire(card):
         if x.startswith('FIELD='): card.reset(); return None
         if x == 'CONFIG=?': return CONFIGS
         if x == 'SETTING?': return state['slot']
-        if x.startswith('SETTING='): state['slot'] = x[8:]; return None
+        if x.startswith('SETTING='):
+            if not 1 <= int(x[8:]) <= 4: raise Failed('invalid parameter')
+            state['slot'] = x[8:]; return None
         if x == 'CONFIG?': return state['cfg'].get(state['slot'], 'NONE')
         if x.startswith('CONFIG='):
             if state['slot'] != READER: state['cfg'][state['slot']] = x[7:]
             return None
-        if x == 'MEMSIZE?': return '8192'
+        if x == 'MEMSIZE?': return '8192' if state['cfg'].get(state['slot'], '').startswith('MF_') else '0'
         if x == 'STORE': return None
         raise Failed('unexpected ' + x)
     def send(text, data): # XMODEM upload, captured instead of driven over a port
         if text.split()[0] != 'UPLOAD': raise Failed('unexpected send ' + text)
+        state['memory'][state['slot']] = bytes(data)
         cloned.clear(); cloned.update(slot=state['slot'], config=state['cfg'].get(state['slot']), image=bytes(data))
     ns['command'] = command; ns['send'] = send; ns['port'] = Port()
+    ns['receive'] = lambda _: state['memory'].get(state['slot'], bytes(int(command('MEMSIZE?'))))
 PAN = '5555444433332222'
 def bank(log, sixc=False):
     recs = {(1, 1): t('70', t('57', H(PAN + 'D2912201' + '0000000000F')[:19] if False else H(PAN + 'D29122010000000F')) + t('5F20', b'TEST/CARD')), (2, 1): t('70', t('5A', H(PAN)) + t('5F24', H('291231')) + t('8F', b'\x05') + t('9F46', bytes(range(150))))}
@@ -96,7 +100,7 @@ def bank(log, sixc=False):
         return H('6D00')
     return app
 def des(a):
-    r = {0x60: H('0401011200180591AF'), 0x6A: H('0183020183039100')}
+    r = {0x60: H('0401011200180591AF'), 0x5A: H('9100'), 0x6A: H('0183020183039100')}
     if a[0] != 0x90: return H('6E00')
     if a[1] == 0xAF: des.n += 1; return H('0401010200180591AF') if des.n % 2 else H('04112233445566CD65155D2022179100')
     des.n = 0; return r.get(a[1], H('911C'))
@@ -104,14 +108,20 @@ for loss in (0, 0.03, 0.08):
     done = moved = 0
     for n in range(120):
         kind = n % 4; out = []; log = kind != 1
+        before_records = set(glob.glob(OUT + '/auto/captures/*/capture.json'))
         wire(Card(des if kind == 3 else bank(log, kind == 2), loss, random.choice((2, 4, 5))))
         try: ns['handle_iso']('%s%03d' % (int(loss * 100), n), EVERY, READER, out.append)
         except Failed as e: moved += 1; ok(loss > 0, 'without loss: %s' % e); continue
         text = '\n'.join(out); done += 1
-        if kind == 3: ok('DESFire EV2, 4096 bytes' in text and 'Applications: 028301 038301' in text, 'DESFire: ' + text); continue
+        if kind == 3: ok('DESFire EV2, capacity code 18, estimated 4096 bytes' in text and 'Applications: 028301 038301' in text, 'DESFire: ' + text); continue
         ok('A0000000041010 MASTERCARD, card 555544******2222, valid until 12/29, 2 records' in text, 'bank card: ' + text); ok(PAN not in text, 'number is masked')
         ok(('Payments: 3' in text and 'SHOP2' in text and '000000001250' in text) if log else 'shows no list' in text, 'payments: ' + text)
-        f = glob.glob('%s/auto/%s%03d-*.json' % (OUT, int(loss * 100), n)); ok(len(f) == 1, 'one file'); d = json.load(open(f[0]))[0]
+        captures = set(glob.glob(OUT + '/auto/captures/*/capture.json')) - before_records
+        f = []
+        for path in captures:
+            value = json.load(open(path))
+            f.extend(os.path.join(os.path.dirname(path), a['path']) for a in value['artifacts'] if a['role'] == 'application_data')
+        ok(len(f) == 1, 'one file'); d = json.load(open(f[0]))[0]
         ok(d['number'] == PAN and d['expiry'] == '2912' and (len(d['payments']) == 3 and d['payments'][2]['shop'] == 'SHOP2' if log else d['payments'] is None) and len(d['records']) == 2 and d['tags']['9F36'] == '0123' and len(d['tags']['9F46']) == 300, 'file')
     print('loss %d%%: %d read, %d gave up' % (loss * 100, done, moved))
 # DESFire: the known keys are tried for the card and for each application
@@ -165,7 +175,7 @@ class Leaving(Desfire): # taken away after some logins
         return super().__call__(a)
 chip = Leaving(CHIP); out = []; card = Card(chip, 0); wire(card)
 try: ns['handle_iso']('D5', EVERY, READER, out.append, LIST); ok(False, 'it was taken away')
-except Failed as e: ok('moved' in str(e), str(e))
+except Failed as e: ok(getattr(e, 'transport_reason', None) == 'rf_lost', str(e))
 saved = open(glob.glob(OUT + '/auto/D5-*-keys.txt')[0]).read(); ok('Card, key 0, DES: ' + K['des'].hex().upper() in saved and 'key 2' not in saved, 'what was found stays: ' + saved)
 for n in range(6): screen, log, saved, end, files = auto(Desfire(CHIP), 'E%d' % n, loss=0.03); ok(end or '4 of 6 keys are known' in screen, 'with lost frames: ' + screen)
 # EV2, EV3 and unknown versions can lock a key: nothing is tried without a clear yes, and each card asks again
@@ -192,10 +202,39 @@ ns['input'] = answer(None); wire(Card(Desfire(CHIP, ev=0x12), 0))
 with Seen() as seen:
     ns['handle_iso']('H1', EVERY, READER, [].append, LIST, seen)
 ok(('desfire.keys_checked', None, 'unavailable', 'declined') in seen.got, 'the record says why: %s' % seen.got)
-# the clone written into the slot carries the identity, the applications and the keys that were found
-from lib.cards import desfire_image
-ns['input'] = answer('y'); cloned.clear(); wire(Card(Desfire(CHIP, ev=1), 0)); ns['handle_iso']('J1', EVERY, READER, [].append, LIST)
-ok(cloned.get('slot') == '1' and cloned['config'] == 'MF_DESFIRE_4KEV1' and len(cloned['image']) == 8192, 'DESFire cloned into a slot: %s' % {k: v for k, v in cloned.items() if k != 'image'})
+# An incomplete capture keeps the observed keys without inventing unknown credentials.
+from lib.cards import capture, desfire_image
+before = set(glob.glob(OUT + '/auto/captures/*/capture.json'))
+picture, original_capture = {}, ns['chameleon_slots'].capture
+def save_picture(folder, kind, fields, *args, **kwargs):
+    picture.update(copy.deepcopy(fields))
+    return original_capture(folder, kind, fields, *args, **kwargs)
+ns['chameleon_slots'].capture = save_picture
+try:
+    ns['input'] = answer('y'); cloned.clear(); wire(Card(Desfire(CHIP, ev=1), 0)); ns['handle_iso']('J1', EVERY, READER, [].append, LIST)
+finally:
+    ns['chameleon_slots'].capture = original_capture
+ok(not cloned, 'partial DESFire credentials must not become zero-filled emulation')
+captured = capture.load((set(glob.glob(OUT + '/auto/captures/*/capture.json')) - before).pop())
+ok(captured['coverage'] == 'partial', 'partial capture state is explicit')
+a1 = next(a for a in picture['apps'] if bytes(a['aid']) == A1)
+ok(a1['keyvalues'][0] == K['aes'] and a1['keyvalues'][1] is None, 'observed and unavailable keys remain distinct')
+# A separate complete synthetic fixture still exercises the existing emulator path.
+for app in [picture['picc']] + picture['apps']:
+    size = 24 if app['keytype'] == desfire_image.KEY_TYPE_3K3DES else 16
+    app['keyvalues'] = [key if key is not None else bytes(size) for key in app['keyvalues']]
+    app['keys_known'] = True
+    app['files_read'] = True
+    app['key_settings_raw'] = bytes((app['settings'], app['keys'] | app['keytype']))
+    app['settings_complete'] = True
+    app['iso_ids'] = False
+    app['requested_files'] = []
+picture['applications_read'] = True
+eligibility = ns['profile_eligibility'].desfire(picture)
+ok(eligibility['eligible'], 'complete synthetic profile eligibility: %s' % eligibility)
+wire(Card(Desfire(CHIP, ev=1), 0))
+ns['clone_desfire'](picture, 'synthetic', EVERY, READER, [].append)
+ok(cloned.get('slot') == '2' and cloned['config'] == 'MF_DESFIRE_4KEV1' and len(cloned['image']) == 8192, 'complete synthetic profile cloned into slot 2')
 back = desfire_image.parse(cloned['image'])
 ok(back and back['uid'] == H('04112233445566'), 'the clone keeps the UID: %s' % (back and back['uid'].hex()))
 aids = {bytes(a['aid']) for a in back['apps']}

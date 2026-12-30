@@ -8,7 +8,7 @@
 #   ... --offline                        without apt and downloads
 #
 # "same" means: identical to the file in the repository.
-set -e
+set -euo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"
 . "$D/toolchain/kernel.sh"
 TOOL_PATH=$PATH
@@ -64,21 +64,27 @@ for p in $P; do wait "$p" || FAILED=1; done
 [ "$FAILED" = 0 ] || exit 1
 
 echo "Checking"
-awk '{print $2}' "$W/k/Module.symvers" | sort -u > "$OUT/exports"
+awk 'NF < 4 || $2 !~ /^[A-Za-z_][A-Za-z0-9_]*$/ {exit 1} {print $2}' "$W/k/Module.symvers" | sort -u > "$OUT/exports"
+[ -s "$OUT/exports" ] || { echo "No validated kernel exports" >&2; exit 1; }
 check() { # folder, file
-	local new="$OUT/$2" old="$D/$1/$2" v missing
-	v="$(modinfo -F vermagic "$new" | cut -d ' ' -f 1)"
-	[ "$v" = "$RELEASE" ] || { echo "WRONG  $2 is for the kernel '$v'"; return 1; }
-	missing="$(llvm-nm -u "$new" | awk '{print $2}' | sort -u | comm -23 - "$OUT/exports" | tr '\n' ' ')"
-	[ -z "$missing" ] || { echo "WRONG  $2 needs what the kernel does not have: $missing"; return 1; }
-	if cmp -s "$new" "$old"; then echo "same   $2"; else echo "NEW    $2 $(sha256sum < "$new" | cut -c 1-16)"; fi
+	local new="$OUT/$2" old="$D/$1/$2" v sum
+	[ -s "$new" ] && [ ! -L "$new" ] || { echo "Missing or linked module: $2" >&2; return 1; }
+	v="$(modinfo -F vermagic "$new")" || return 1
+	[ "${v%% *}" = "$RELEASE" ] || { echo "WRONG  $2 is for the kernel '$v'"; return 1; }
+	llvm-nm -u "$new" > "$new.nm" || return 1
+	awk 'NF && (NF != 2 || $1 !~ /^[Uwv]$/ || $2 !~ /^[A-Za-z_][A-Za-z0-9_]*$/) {exit 1} NF {print $2}' \
+		"$new.nm" | sort -u > "$new.required" || return 1
+	comm -23 "$new.required" "$OUT/exports" > "$new.missing" || return 1
+	[ ! -s "$new.missing" ] || { echo "WRONG  $2 needs missing kernel symbols:"; cat "$new.missing"; return 1; }
+	if cmp -s "$new" "$old"; then echo "same   $2"
+	else sum="$(sha256sum "$new")" || return 1; echo "NEW    $2 ${sum:0:16}"; fi
 }
 ALL="wlan_mt6789/wlan_mt6789_monitor.ko wlan_rt2800usb/rt2800usb.ko wlan_mt7601u/mt7601u.ko wlan_rtl8xxxu/rtl8xxxu.ko wlan_8188eu/8188eu.ko"
 for f in $ALL; do check "${f%/*}" "${f#*/}" || FAILED=1; done
 [ "$FAILED" = 0 ] || { echo "Nothing was changed in the repository."; exit 1; }
 
 if [ "$UPDATE" = yes ]; then
-	for f in $ALL; do cmp -s "$OUT/${f#*/}" "$D/$f" || cp "$OUT/${f#*/}" "$D/$f"; done
+	python3 "$D/publish_modules.py" "$D" "$OUT"
 	echo "The drivers in the repository are up to date. Test them on the phone before you publish them."
 else
 	echo "The new files are in $OUT. The repository was not changed, --update does that."

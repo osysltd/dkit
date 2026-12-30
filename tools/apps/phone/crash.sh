@@ -12,6 +12,7 @@ ROOT=yes
 
 UNIT=/etc/systemd/system/dkit-crash.service
 MANAGED="$UNIT"
+SERVICES="system:dkit-crash.service"
 
 integrate() {
 	[ -f "$APP_DEST/crash.py" ] && cat > "$UNIT" <<END || return 1

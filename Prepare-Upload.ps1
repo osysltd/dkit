@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
 
-function Copy-WorkingTree([string]$Root, [string]$Destination) {
+function Copy-WorkingTree([string]$Root, [string]$Destination, [switch]$MeasureOnly) {
     # Read NUL-delimited UTF-8 directly, including on Windows PowerShell 5.1.
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = 'git'
@@ -24,6 +24,7 @@ function Copy-WorkingTree([string]$Root, [string]$Destination) {
         if ($git.ExitCode -ne 0) { throw 'Cannot list the Git working tree.' }
     } finally { $git.Dispose() }
 
+    [decimal]$bytes = 0
     foreach ($name in $listing.Split([char]0)) {
         if (!$name -or $name -match '(^|/)\.git(ignore|attributes|modules)?(/|$)' -or
             $name -match '(^|/)(x23-)?backup\.tar\.gz(/|$)|\.img$') { continue }
@@ -42,13 +43,67 @@ function Copy-WorkingTree([string]$Root, [string]$Destination) {
         $target = [IO.Path]::Combine($Destination, $name)
         if ([IO.Directory]::Exists($source)) {
             if (!(Test-Path -LiteralPath (Join-Path $source '.git'))) { throw "Expected a file: $name" }
-            Copy-WorkingTree $source $target
+            $bytes += Copy-WorkingTree $source $target -MeasureOnly:$MeasureOnly
             continue
         }
         if (![IO.File]::Exists($source)) { continue } # deleted in the working tree
-        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
-        [IO.File]::Copy($source, $target)
+        $bytes += (Get-Item -LiteralPath $source).Length
+        if (!$MeasureOnly) {
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            [IO.File]::Copy($source, $target)
+        }
     }
+    if ($bytes -gt [long]::MaxValue) { throw 'Working tree size exceeds the supported range.' }
+    return [long]$bytes
+}
+
+function Get-AvailableBytes([string]$Path) {
+    $volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path)))
+    if (!$volume.IsReady) { throw 'The destination volume is not ready.' }
+    return $volume.AvailableFreeSpace
+}
+
+function Get-UploadRequirement($Records, [long]$TreeBytes, [switch]$ImagesOnly) {
+    [decimal]$required = 256MB # Additional reserve for metadata and filesystem overhead.
+    foreach ($name in 'userdata.img', 'boot.img', 'vendor_boot.img', 'vendor.img') {
+        $required += $Records[$name].bytes
+    }
+    if (!$ImagesOnly) {
+        $required += $TreeBytes + [decimal]$Records['Droidian ZIP'].bytes + $Records['Volla ZIP'].bytes
+    }
+    if ($required -gt [long]::MaxValue) { throw 'Required space exceeds the supported range.' }
+    return [long]$required
+}
+
+function Assert-UploadSpace([string]$Path, [long]$Required) {
+    try { $available = Get-AvailableBytes $Path }
+    catch { throw "Cannot determine destination free space: $($_.Exception.Message)" }
+    if (($available -isnot [long] -and $available -isnot [int]) -or $available -lt 0) {
+        throw 'Cannot determine destination free space.'
+    }
+    Write-Host "Destination space: $Required additional bytes required; $available bytes available."
+    if ($available -lt $Required) { throw "Insufficient destination space: need $Required bytes, have $available." }
+}
+
+function Get-PreviousOutputs([string]$Root) {
+    [long]$bytes = 0; $count = 0; $incomplete = 0; $links = 0
+    foreach ($item in Get-ChildItem -LiteralPath $Root -Force) {
+        if (!$item.PSIsContainer -or $item.Name -notlike '.upload-previous-*') { continue }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $links++; continue }
+        $count++
+        $pending = New-Object 'System.Collections.Generic.Stack[string]'
+        $pending.Push($item.FullName)
+        while ($pending.Count) {
+            try { $children = @(Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop) }
+            catch { $incomplete++; continue }
+            foreach ($child in $children) {
+                if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { $links++; continue }
+                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+                else { $bytes += $child.Length }
+            }
+        }
+    }
+    return [pscustomobject]@{ Count=$count; Bytes=$bytes; Incomplete=$incomplete; LinksSkipped=$links }
 }
 
 function Read-Downloads([string]$Guide) {
@@ -195,16 +250,22 @@ if (Test-Path -LiteralPath $outputPath) {
         throw 'droidian must be a regular directory.'
     }
 }
+$prior = Get-PreviousOutputs $PSScriptRoot
+Write-Host "Previous outputs: $($prior.Count) directories, $($prior.Bytes) logical bytes; $($prior.Incomplete) unreadable directories, $($prior.LinksSkipped) links skipped. They will be retained."
+$records = Read-Downloads (Join-Path $PSScriptRoot 'README.md')
+$treeBytes = Copy-WorkingTree $PSScriptRoot $stage -MeasureOnly
+Assert-UploadSpace $PSScriptRoot (Get-UploadRequirement $records $treeBytes)
 [void](New-Item -ItemType Directory -Path $work)
 try {
     [void][IO.Directory]::CreateDirectory($stage)
-    Copy-WorkingTree $PSScriptRoot $stage
+    [void](Copy-WorkingTree $PSScriptRoot $stage)
     if (![IO.File]::Exists((Join-Path $stage 'install-droidian-x23.sh'))) {
         throw 'Missing installer in the Git working tree.'
     }
     $records = Read-Downloads (Join-Path $stage 'README.md')
     Save-Archive (Join-Path $work 'droidian.zip') $records['Droidian ZIP']
     Save-Archive (Join-Path $work 'volla.zip') $records['Volla ZIP']
+    Assert-UploadSpace $work (Get-UploadRequirement $records 0 -ImagesOnly)
     Expand-Images $work $stage $records
 
     if ([IO.Directory]::Exists($outputPath)) {

@@ -35,7 +35,8 @@ is "no old path is left" "$(grep -rlE 'dkit/(apps|lib)/[a-z_-]+\.(py|so)' "$T/sy
 for f in $(grep -rhoE "$T/sys/usr/local/[a-z/.-]+\.(py|so|sh|svg)" "$T/sys/etc" "$ICONS_AT"; readlink "$BIN/dkit" "$BIN/mon"); do [ -f "$f" ] || is "$f is there" no yes; done
 is "the icons stay as they are" "$(cat "$ICONS_AT"/applications/*.desktop | grep Exec | sed 's/.* //' | paste -sd ' ') $(ls "$ICONS_AT/icons/dkit" | wc -l)" "$NAMES 4"
 is "files of others and the data stay" "$(cat "${SHIM%/*}/other.conf" "$T/sys/var/lib/dkit/crash/1.txt" "$BIN/other" "$T/home/dkit-data/card.bin" | paste -sd ' ')" "mine trace mine secret"
-is "no packages, settings or downloads" "$(grep -cE 'apt-get|enable|udevadm|gsettings|start pcscd.socket' "$T/log")" 0; is "nothing is left over" "$(left_over)" 0
+# Read-only ownership queries are required; package/settings/service mutations are not.
+is "no packages, settings or downloads" "$(grep -cE 'apt-get|systemctl (--user )?(enable|disable|mask|unmask|start|stop) |udevadm|gsettings (set|reset) ' "$T/log")" 0; is "nothing is left over" "$(left_over)" 0
 installer reports; is "updates work from now on" "$? $(there)" "0 cards/smart-card network/nmap phone/crash phone/reports"
 
 old_phone; before="$(state)"

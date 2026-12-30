@@ -10,6 +10,8 @@ PACKAGES="python3-serial dfu-programmer"
 ROOT=no
 
 RULE=/etc/udev/rules.d/70-dkit-chameleon.rules
+MANAGED="$RULE"
+EXTERNAL="/opt/chameleon-mini"
 
 setup() { # ModemManager would send modem commands to it
 	local firmware

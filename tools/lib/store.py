@@ -1,8 +1,9 @@
 # Saves files that can hold personal data: only for their owner, never over another file, and
 # never half. Used by all tools that write to ~/dkit-data.
-import errno, os, secrets, shutil
+import ctypes, errno, os, secrets, shutil, weakref
 
 LOW = 2000 # MiB, the same limit as in Doctor
+STREAMS = weakref.WeakValueDictionary()
 
 def folder(path): # makes what is missing of it, only for the owner. What is there stays as it is
     missing = []
@@ -42,6 +43,28 @@ def remove(path):
     except OSError:
         pass
 
+def sync_folder(path):
+    """Make a completed directory-entry change durable on supported filesystems."""
+    descriptor = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+def move_new(source, destination):
+    """Publish without replacing anything, even when hard links are unavailable."""
+    try:
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError:
+        raise OSError(errno.EOPNOTSUPP, 'atomic no-overwrite publication is unavailable') from None
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(-100, os.fsencode(source), -100, os.fsencode(destination), 1): # AT_FDCWD, RENAME_NOREPLACE
+        number = ctypes.get_errno()
+        if number in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+            raise OSError(errno.EOPNOTSUPP, 'atomic no-overwrite publication is unavailable')
+        raise OSError(number, os.strerror(number), destination)
+
 def save(path, data, rename=True): # a new file with all of the data or none. Returns the name it got
     folder(os.path.dirname(os.path.abspath(path)))
     f, temp = temporary(path)
@@ -49,31 +72,19 @@ def save(path, data, rename=True): # a new file with all of the data or none. Re
         write(f, data)
         for name in names(path) if rename else [path]:
             try:
-                os.link(temp, name)
+                try:
+                    os.link(temp, name)
+                except OSError as e:
+                    if e.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS):
+                        raise
+                    move_new(temp, name)
+                sync_folder(name)
                 return name
             except FileExistsError:
                 continue
-            except OSError as e:
-                if e.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS):
-                    raise
-                return copy(name, data, rename) # a file system without hard links, for example exFAT
         raise taken(path, rename)
     finally:
         remove(temp)
-
-def copy(path, data, rename):
-    for name in names(path) if rename else [path]:
-        try:
-            f = os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb')
-        except FileExistsError:
-            continue
-        try:
-            write(f, data)
-        except BaseException:
-            remove(name)
-            raise
-        return name
-    raise taken(path, rename)
 
 def replace(path, data): # a file of our own that changes, for example a counter
     folder(os.path.dirname(os.path.abspath(path)))
@@ -81,6 +92,7 @@ def replace(path, data): # a file of our own that changes, for example a counter
     try:
         write(f, data)
         os.replace(temp, path)
+        sync_folder(path)
     finally:
         remove(temp)
 
@@ -88,10 +100,17 @@ def stream(path): # a new file for a long recording: (open binary file, its name
     folder(os.path.dirname(os.path.abspath(path)))
     for name in names(path):
         try:
-            return os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb'), name
+            file = os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb')
+            STREAMS[os.path.realpath(name)] = file
+            return file, name
         except FileExistsError:
             continue
     raise taken(path)
+
+def streaming(path):
+    """An owned stream is unfinished until its handle has closed."""
+    file = STREAMS.get(os.path.realpath(path))
+    return file is not None and not file.closed
 
 def low_space(path): # a warning before a long recording, or None
     path = os.path.abspath(path)

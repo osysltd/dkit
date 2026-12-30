@@ -9,9 +9,11 @@ As a program: keeps the line up for a program of WHAD that is started next."""
 import glob
 import os
 import termios
+import threading
 
 USB_ID = ('c0ff', 'eeee')
-_held = []
+_held = {}
+_lock = threading.RLock()
 
 
 def ports(root='/sys/class/tty', dev='/dev'):
@@ -44,27 +46,47 @@ def _open():
             pass
 
 
-def hold():
+def hold(owner):
     """Before this program uses the dongle: from here on the dongle restarts if the program is killed"""
-    if not _held:
-        for fd in _open():
-            _drop(fd, True)
-            _held.append(fd)
+    with _lock:
+        if owner in _held:
+            return
+        if _held:
+            raise RuntimeError('The dongle port belongs to another operation.')
+        handles = _held[owner] = []
+        try:
+            for fd in _open():
+                handles.append(fd)
+                _drop(fd, True)
+        except BaseException:
+            release(owner)
+            raise
 
 
-def release():
+def release(owner):
     """After the dongle was stopped and before its port is closed: it does not restart"""
-    while _held:
-        fd = _held.pop()
-        _drop(fd, False)
-        os.close(fd)
+    with _lock:
+        errors = []
+        for fd in _held.pop(owner, []):
+            try:
+                _drop(fd, False)
+                os.close(fd)
+            except OSError as error:
+                errors.append(error)
+        if errors:
+            raise errors[0]
 
 
 def keep():
     """Before another program uses the dongle"""
-    for fd in _open():
-        _drop(fd, False)
-        os.close(fd)
+    with _lock:
+        if _held:
+            raise RuntimeError('The dongle port is in use.')
+        for fd in _open():
+            try:
+                _drop(fd, False)
+            finally:
+                os.close(fd)
 
 
 if __name__ == '__main__':

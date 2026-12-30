@@ -1,0 +1,13 @@
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,10 @@
++libnfcdef (1.1.0+x23.1) unstable; urgency=medium
++
++  * Local build of https://github.com/FuriLabs/libnfcdef
++    commit f18ff121aa518394505e8c885377dbc8711252d6
++
++ -- X23 build <root@localhost>  Tue, 29 Dec 2026 12:00:00 +0000
++
+ libnfcdef (1.1.0) unstable; urgency=low
+ 
+   * Added ndef_rec_new_empty()

@@ -1,0 +1,294 @@
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -0,0 +1,100 @@
++/* Save standalone clones only to erased, unconfigured non-reader slots.
++ * The second 8 KiB FRAM window is scratch only while the reader is active.
++ * DESFire staging is inactive in this configuration. No occupied-slot ring.
++ */
++#include "StandaloneClone.h"
++#ifdef CONFIG_ISO14443A_READER_SUPPORT
++#include "../Settings.h"
++#include "../Memory.h"
++#include "../Codec/Codec.h"
++#include "Application.h"
++#include <string.h>
++
++#define CLONE_SCRATCH MEMORY_SIZE_PER_SETTING
++#define COPY_SIZE 32
++
++static void CopyWindow(uint16_t target, uint16_t source) {
++    uint8_t buffer[COPY_SIZE];
++    for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += COPY_SIZE) {
++        MemoryReadBlock(buffer, source + offset, COPY_SIZE);
++        MemoryWriteBlock(buffer, target + offset, COPY_SIZE);
++    }
++}
++
++static bool ValidClone(ConfigurationEnum config, const uint8_t *uid,
++                       uint8_t uid_length, const uint8_t *image, uint16_t image_length) {
++    if (image != NULL) {
++#ifdef CONFIG_MF_ULTRALIGHT_SUPPORT
++        return config == CONFIG_MF_ULTRALIGHT && image_length == 64 && uid == NULL;
++#else
++        return false;
++#endif
++    }
++    if (uid == NULL || image_length != 0) return false;
++    switch (config) {
++#ifdef CONFIG_MF_CLASSIC_MINI_4B_SUPPORT
++        case CONFIG_MF_CLASSIC_MINI_4B:
++#endif
++#ifdef CONFIG_MF_CLASSIC_1K_SUPPORT
++        case CONFIG_MF_CLASSIC_1K:
++#endif
++#ifdef CONFIG_MF_CLASSIC_4K_SUPPORT
++        case CONFIG_MF_CLASSIC_4K:
++#endif
++            return uid_length == 4;
++#ifdef CONFIG_MF_CLASSIC_1K_7B_SUPPORT
++        case CONFIG_MF_CLASSIC_1K_7B:
++#endif
++#ifdef CONFIG_MF_CLASSIC_4K_7B_SUPPORT
++        case CONFIG_MF_CLASSIC_4K_7B:
++#endif
++            return uid_length == 7;
++        default: return false;
++    }
++}
++
++bool StandaloneCloneSave(ConfigurationEnum config, const uint8_t *uid,
++                         uint8_t uid_length, const uint8_t *image,
++                         uint16_t image_length, uint8_t *stored_slot) {
++    if (stored_slot == NULL) return false;
++    *stored_slot = 0;
++    if (GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER ||
++        !ValidClone(config, uid, uid_length, image, image_length)) return false;
++
++    uint8_t original = GlobalSettings.ActiveSettingIdx;
++    uint8_t target = SETTINGS_COUNT;
++    for (uint8_t i = 1; i < SETTINGS_COUNT; ++i) {
++        if (i != original && GlobalSettings.Settings[i].Configuration == CONFIG_NONE &&
++            MemorySettingIsErased(i)) {
++            target = i;
++            break;
++        }
++    }
++    if (target == SETTINGS_COUNT) return false;
++
++    uint8_t local_uid[7];
++    if (uid != NULL) memcpy(local_uid, uid, uid_length);
++    *stored_slot = target + SETTINGS_FIRST;
++    CodecDeInit();
++    CopyWindow(CLONE_SCRATCH, 0);
++    GlobalSettings.ActiveSettingIdx = target;
++    GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[target];
++    MemoryRecall(); /* The selected slot was proven erased; no source store. */
++    bool loaded = image == NULL || MemoryUploadBlock((void *)image, 0, image_length);
++    ConfigurationSetByIdForClone(config);
++    if (uid != NULL) {
++        ApplicationReset();
++        ApplicationSetUid(local_uid);
++    }
++    bool stored = loaded && MemoryStoreChecked();
++    if (!stored) GlobalSettings.Settings[target].Configuration = CONFIG_NONE;
++
++    CodecDeInit();
++    GlobalSettings.ActiveSettingIdx = original;
++    GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[original];
++    CopyWindow(0, CLONE_SCRATCH);
++    ConfigurationSetByIdForClone(CONFIG_ISO14443A_READER);
++    if (stored) SETTING_UPDATE(GlobalSettings.Settings[target].Configuration);
++    return stored;
++}
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.h
+@@ -0,0 +1,9 @@
++#ifndef STANDALONE_CLONE_H_
++#define STANDALONE_CLONE_H_
++#include "../Configuration.h"
++#ifdef CONFIG_ISO14443A_READER_SUPPORT
++bool StandaloneCloneSave(ConfigurationEnum config, const uint8_t *uid,
++                         uint8_t uid_length, const uint8_t *image,
++                         uint16_t image_length, uint8_t *stored_slot);
++#endif
++#endif
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -6,6 +6,7 @@
+ #include "ISO14443-3A.h"
+ #include "../Codec/Reader14443-2A.h"
+ #include "Crypto1.h"
++#include "StandaloneClone.h"
+ #include "../System.h"
+ #include "../Random.h"
+ 
+@@ -939,11 +940,13 @@
+                     } else { // clone
+                         Reader14443CurrentCommand = Reader14443_Do_Nothing;
+                         CodecReaderFieldStop();
+-                        MemoryUploadBlock(&MFUContents, 0, 64);
+-                        CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "Card Cloned to Slot");
+-                        ConfigurationSetById(CONFIG_MF_ULTRALIGHT, false);
+-                        MemoryStore();
+-                        SettingsSave();
++                        uint8_t slot;
++                        bool stored = StandaloneCloneSave(CONFIG_MF_ULTRALIGHT, NULL, 0, MFUContents, 64, &slot);
++                        char answer[48];
++                        if (stored) snprintf_P(answer, sizeof(answer), PSTR("Card cloned to slot %u"), slot);
++                        else if (slot) snprintf_P(answer, sizeof(answer), PSTR("Clone storage failed; slot %u needs review"), slot);
++                        else snprintf_P(answer, sizeof(answer), PSTR("No erased non-reader slot available"));
++                        CommandLinePendingTaskFinished(stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID, answer);
+                     }
+                     return 0;
+                 }
+@@ -1066,14 +1069,17 @@
+                     }
+ 
+                     if (cfgid > -1) { /* TODO: Consider wrapping strings with PSTR(...): */
+-                        CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "Cloned OK!");
+-                        /* Notify LED. blink when clone is done - ToDo: maybe use other LEDHook */
+-                        LEDHook(LED_SETTING_CHANGE, LED_BLINK_2X);
+-                        ConfigurationSetById(cfgid, false);
+-                        ApplicationReset();
+-                        ApplicationSetUid(CardCharacteristics.UID);
+-                        MemoryStore();
+-                        SettingsSave();
++                        uint8_t slot;
++                        CodecReaderFieldStop();
++                        bool stored = StandaloneCloneSave(cfgid, CardCharacteristics.UID,
++                            CardCharacteristics.UIDSize == UIDSize_Single ? 4 : 7, NULL, 0, &slot);
++                        char answer[48];
++                        if (stored) {
++                            snprintf_P(answer, sizeof(answer), PSTR("Cloned to slot %u"), slot);
++                            LEDHook(LED_SETTING_CHANGE, LED_BLINK_2X);
++                        } else if (slot) snprintf_P(answer, sizeof(answer), PSTR("Clone storage failed; slot %u needs review"), slot);
++                        else snprintf_P(answer, sizeof(answer), PSTR("No erased non-reader slot available"));
++                        CommandLinePendingTaskFinished(stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID, answer);
+                     } else {
+                         CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "Clone unsupported!");
+                     }
+--- a/Firmware/Chameleon-Mini/Configuration.c
++++ b/Firmware/Chameleon-Mini/Configuration.c
+@@ -543,11 +543,7 @@
+     ConfigurationSetById(GlobalSettings.ActiveSettingPtr->Configuration, false);
+ }
+ 
+-void ConfigurationSetById(ConfigurationEnum Configuration, bool appInitRunOnce) {
+-    CodecDeInit();
+-
+-    CommandLinePendingTaskBreak(); // break possibly pending task
+-
++static void ConfigurationApply(ConfigurationEnum Configuration, bool appInitRunOnce) {
+     GlobalSettings.ActiveSettingPtr->Configuration = Configuration;
+ 
+     /* Copy struct from PROGMEM to RAM */
+@@ -568,6 +564,20 @@
+ 
+ }
+ 
++void ConfigurationSetById(ConfigurationEnum Configuration, bool appInitRunOnce) {
++    CodecDeInit();
++    CommandLinePendingTaskBreak();
++    ConfigurationApply(Configuration, appInitRunOnce);
++}
++
++#ifdef CONFIG_ISO14443A_READER_SUPPORT
++/* The clone transaction owns its pending task and never changes stored selection. */
++void ConfigurationSetByIdForClone(ConfigurationEnum Configuration) {
++    CodecDeInit();
++    ConfigurationApply(Configuration, false);
++}
++#endif
++
+ void ConfigurationGetByName(char *Configuration, uint16_t BufferSize) {
+     MapIdToText(ConfigurationMap, ARRAY_COUNT(ConfigurationMap), GlobalSettings.ActiveSettingPtr->Configuration, Configuration, BufferSize);
+ }
+--- a/Firmware/Chameleon-Mini/Configuration.h
++++ b/Firmware/Chameleon-Mini/Configuration.h
+@@ -184,6 +184,9 @@
+ 
+ void ConfigurationInit(void);
+ void ConfigurationSetById(ConfigurationEnum Configuration, bool appInitRunOnce);
++#ifdef CONFIG_ISO14443A_READER_SUPPORT
++void ConfigurationSetByIdForClone(ConfigurationEnum Configuration);
++#endif
+ MapIdType ConfigurationCheckByName(const char *Configuration);
+ void ConfigurationGetByName(char *Configuration, uint16_t BufferSize);
+ bool ConfigurationByNameIsValid(const char *Configuration);
+--- a/Firmware/Chameleon-Mini/Memory.c
++++ b/Firmware/Chameleon-Mini/Memory.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "Memory.h"
++#include <string.h>
+ #include "Configuration.h"
+ #include "Common.h"
+ #include "Settings.h"
+@@ -409,6 +410,30 @@
+     SystemTickClearFlag();
+ }
+ 
++/* Only a never-configured, physically erased destination is eligible for cloning. */
++bool MemorySettingIsErased(uint8_t setting_index) {
++    if (setting_index == 0 || setting_index >= SETTINGS_COUNT) return false;
++    uint8_t buffer[32];
++    for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += sizeof(buffer)) {
++        FlashRead(buffer, (uint32_t)setting_index * MEMORY_SIZE_PER_SETTING + offset, sizeof(buffer));
++        for (uint8_t i = 0; i < sizeof(buffer); ++i) {
++            if (buffer[i] != 0xff) return false;
++        }
++    }
++    return true;
++}
++
++bool MemoryStoreChecked(void) {
++    uint8_t expected[32], observed[32];
++    MemoryStore();
++    for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += sizeof(expected)) {
++        FRAMRead(expected, offset, sizeof(expected));
++        FlashRead(observed, (uint32_t)GlobalSettings.ActiveSettingIdx * MEMORY_SIZE_PER_SETTING + offset, sizeof(observed));
++        if (memcmp(expected, observed, sizeof(expected)) != 0) return false;
++    }
++    return true;
++}
++
+ bool MemoryUploadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount) {
+     if (BlockAddress >= MEMORY_SIZE_PER_SETTING) {
+         /* Prevent writing out of bounds by silently ignoring it */
+--- a/Firmware/Chameleon-Mini/Memory.h
++++ b/Firmware/Chameleon-Mini/Memory.h
+@@ -25,6 +25,8 @@
+ 
+ void MemoryRecall(void);
+ void MemoryStore(void);
++bool MemorySettingIsErased(uint8_t setting_index);
++bool MemoryStoreChecked(void);
+ 
+ /* For use with XModem */
+ bool MemoryUploadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount);
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -243,6 +243,7 @@
+ 		Application/ISO14443-3A.c \
+ 		Application/Crypto1.c \
+ 		Application/Reader14443A.c \
++		Application/StandaloneClone.c \
+ 		Application/Sniff14443A.c \
+ 		Application/CryptoTDEA-HWAccelerated.S \
+ 		Application/CryptoTDEA.c \
+--- a/Firmware/Chameleon-Mini/Settings.c
++++ b/Firmware/Chameleon-Mini/Settings.c
+@@ -34,6 +34,11 @@
+ 
+ void SettingsLoad(void) {
+     ReadEEPBlock((uint16_t) &StoredSettings, &GlobalSettings, sizeof(SettingsType));
++    /* The serialized pointer belongs to the old firmware's RAM layout. */
++    if (GlobalSettings.ActiveSettingIdx >= SETTINGS_COUNT) {
++        GlobalSettings.ActiveSettingIdx = 0;
++    }
++    GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[GlobalSettings.ActiveSettingIdx];
+ }
+ 
+ void SettingsSave(void) {

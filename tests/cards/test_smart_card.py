@@ -11,6 +11,14 @@ SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tool
 code = open(SRC, encoding='utf-8').read()
 ns = {'__name__': 'card', '__file__': SRC}
 exec(compile(code[:code.index('\ntry:\n    main()')], SRC, 'exec'), ns)
+# This fixture tests the existing PIN UI with inert commands; native ownership is tested separately.
+LEASE = object()
+def run(command, selected, lease, **options):
+    assert selected == 'test reader' and lease is LEASE
+    return ns['subprocess'].run(command, **options)
+ns['opensc_runtime'].run = run
+ns['SELECTED'], ns['READER_SNAPSHOT'], ns['LEASE'] = 'test reader', ('test reader',), LEASE
+ns['readers'] = lambda **unused: ['test reader']
 
 T = tempfile.mkdtemp(); LOG = T + '/log'
 def tool(name, text):
@@ -34,20 +42,23 @@ def ok(what, good):
 def ask(left, *answers, known=True): # the answers are PINs, "yes" or an exception, in this order
     open(LOG, 'w').close()
     answers, asked, shown = list(answers), [], []
-    def answer(text):
+    def answer(text, *, deadline):
+        assert isinstance(deadline, (int, float)) and deadline > ns['time'].monotonic()
         asked.append(text)
         a = answers.pop(0)
+        if isinstance(a, BaseException):
+            raise a
         if isinstance(a, type):
             raise a
         with open(T + '/left', 'w') as f: # what the card would say after a wrong one
             f.write(str(max(left - len([x for x in asked if x.startswith('PIN')]), 0) if known else ''))
         return a
-    ns['getpass'].getpass = answer
-    ns['input'] = answer
+    ns['private_input'].line = answer
     details = ns['ask_pin']('\tTries left     : %d' % left if known else 'PIN [PIN]', shown.append)
     log = open(LOG).read()
     ok('all answers were used', not answers)
-    return asked, '\n'.join(shown), '\n'.join(details), log, log.count('--list-objects') - log.count('pkcs11-tool --list-objects')
+    sent = sum('--login' in line and '--list-objects' in line for line in log.splitlines())
+    return asked, '\n'.join(shown), '\n'.join(details), log, sent
 
 RIGHT = 'se cret$1'
 asked, shown, details, log, sent = ask(5, RIGHT)
@@ -68,6 +79,15 @@ ok('a blocked card is not asked', ask(0)[0] == [] and ask(0)[4] == 0)
 ok('Enter sends nothing', ask(5, '')[4] == 0)
 for stop in (KeyboardInterrupt, EOFError):
     ok('Ctrl+C goes on without it', ask(5, stop)[4] == 0 and ask(2, '0000', stop)[4] == 0)
+    failure = stop()
+    failure.input_cleanup_failed = True
+    try:
+        ask(5, failure)
+    except stop as caught:
+        ok('failed input restoration is not swallowed', caught is failure and caught.input_cleanup_failed)
+        ok('failed input restoration sends no PIN', '--login' not in open(LOG).read())
+    else:
+        ok('failed input restoration must escape cancellation', False)
 ok('no number of tries', ask(9, RIGHT, known=False)[4] == 1)
 
 print('%d checks failed' % bad if bad else 'all checks passed')

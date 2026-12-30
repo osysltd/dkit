@@ -82,7 +82,8 @@ class Card:
         return 0
 
     def applications(self): # their numbers, or None if the list needs a login
-        self.command(0x5A, bytes(3))
+        if not self.select(bytes(3)):
+            return None
         apps, status = self.command(0x6A)
         while status == 0xAF:
             more, status = self.command(0xAF)
@@ -122,7 +123,7 @@ class Card:
 
     def key_settings(self): # (settings, number-of-keys byte with the type bits) without a login, or None
         out, status = self.command(0x45)
-        return (out[0], out[1]) if status == 0 and len(out) >= 2 else None
+        return tuple(out) if status == 0 and len(out) >= 2 else None
 
     def key_version(self, no): # the version byte of a key, or None
         out, status = self.command(0x64, bytes([no]))
@@ -137,10 +138,16 @@ class Card:
         if status != 0 or len(out) < 4:
             return None
         info = {'no': fid, 'type': out[0], 'mode': out[1], 'access': (out[2], out[3])}
+        expected = {0: 7, 1: 7, 2: 17, 3: 13, 4: 13}.get(out[0])
+        info.update(settings_raw=bytes(out), settings_complete=expected is not None and len(out) == expected,
+                    settings_fields_complete=expected is not None and len(out) >= expected)
         if out[0] in (0, 1) and len(out) >= 7: # standard, backup: a three-byte size
             info['size'] = out[4] | out[5] << 8 | out[6] << 16
         elif out[0] == 2 and len(out) >= 17: # value
             info['lower'] = int.from_bytes(out[4:8], 'little', signed=True)
+            info['upper'] = int.from_bytes(out[8:12], 'little', signed=True)
+            info['credit_limit'] = int.from_bytes(out[12:16], 'little', signed=True)
+            info['limited'] = out[16]
         elif out[0] in (3, 4) and len(out) >= 13: # linear, cyclic records
             info['recsize'] = out[4] | out[5] << 8 | out[6] << 16
             info['maxrec'] = out[7] | out[8] << 8 | out[9] << 16
@@ -152,7 +159,7 @@ class Card:
 
     def read_value(self, fid): # the value of a plain value file, or None
         out = self.chained(0x6C, bytes([fid]))
-        return int.from_bytes(out[:4], 'little', signed=True) if out and len(out) >= 4 else None
+        return int.from_bytes(out, 'little', signed=True) if out is not None and len(out) == 4 else None
 
     def read_records(self, fid, size, count): # the records of a plain record file, or None
         return self.chained(0xBB, bytes([fid]) + (0).to_bytes(3, 'little') + count.to_bytes(3, 'little'))
@@ -168,53 +175,112 @@ def line(aid, no, ins, key): # one result for the screen
 
 GEN = {0x00: 0, 0x01: 1, 0x12: 2, 0x33: 2} # GetVersion hardware type -> the firmware's generation
 
+def reported_identity(version):
+    code = version[3] if len(version) > 3 else None
+    capacity = version[5] if len(version) > 5 else None
+    generation = {0: 'd40', 1: 'ev1', 0x12: 'ev2', 0x33: 'ev3'}.get(code)
+    estimate = 1 << (capacity >> 1) if capacity is not None and 0x10 <= capacity <= 0x40 else None
+    return {'reported_generation': generation, 'generation_code': code,
+            'generation_source': 'get_version' if code is not None else 'unavailable',
+            'generation_confidence': 'reported' if generation else 'unknown',
+            'capacity_code': capacity,
+            'capacity_estimate_bytes': estimate,
+            'capacity_source': 'get_version_size_encoding' if capacity is not None else 'unavailable',
+            'capacity_confidence': 'encoded_estimate' if estimate is not None else 'unknown',
+            'emulator_subset': {'d40': 'desfire_d40', 'ev1': 'desfire_ev1', 'ev2': 'desfire_ev2_subset',
+                                'ev3': 'desfire_ev2_subset'}.get(generation),
+            'emulator_support_source': 'firmware_source', 'emulator_hardware_qualified': False,
+            'emulator_file_types': ['standard', 'backup', 'value', 'linear_record', 'cyclic_record'],
+            'emulator_transactions': ['commit', 'abort'],
+            'emulator_session_variants': ['d40', 'ev1', 'ev2_first', 'ev2_non_first'],
+            'emulator_unsupported': ['transaction_mac', 'proximity_check', 'delegated_applications', 'multiple_key_sets'],
+            'transaction_state': None, 'transaction_state_reason': 'not_queried'}
+
 INS_TYPE = {0x0A: 0x00, 0x1A: 0x40, 0xAA: 0x80} # login kind -> the key-type bits of the firmware
 
-def app_description(chip, aid): # keys, settings and files of the selected application by plain reads
-    desc = {'aid': tuple(aid), 'settings': 0x0F, 'keys': 1, 'keytype': 0, 'keyvalues': [], 'keys_known': False}
+def app_description(chip, aid, *, read_data=True, observed=None):
+    desc = observed if observed is not None else {}
+    desc.update(aid=tuple(aid), settings=0x0F, keys=1, keytype=0, keyvalues=[], keys_known=False)
     ks = chip.key_settings()
     if ks:
         desc['settings'], desc['keys'], desc['keytype'], desc['keys_known'] = ks[0], max(1, ks[1] & 0x0F), ks[1] & 0xC0, True
+        desc.update(key_settings_raw=bytes(ks), settings_complete=len(ks) == 2, iso_ids=bool(ks[1] & 0x20))
     if not any(aid): # the card itself has no files
         return desc, 0, 0
     files, read = [], 0
-    for fid in chip.file_ids() or []:
+    desc['files'] = files
+    identifiers = chip.file_ids()
+    desc['files_read'] = identifiers is not None
+    desc['requested_files'] = list(identifiers) if identifiers is not None else None
+    desc['unavailable_files'] = []
+    for fid in identifiers or []:
         fs = chip.file_settings(fid)
         if not fs:
+            desc['files_read'] = False
+            desc['unavailable_files'].append({'no': fid, 'reason': 'file_settings_unavailable'})
             continue
         f = {'no': fid, 'type': fs['type'], 'mode': fs['mode'], 'access': fs['access']}
+        files.append(f)
+        f.update(settings_raw=fs.get('settings_raw'), settings_complete=fs.get('settings_complete'))
+        if fs.get('settings_complete') is False and fs.get('settings_fields_complete') is not True:
+            f.update(data_read=False, unavailable_reason='incomplete_or_extended_file_settings')
+            continue
         free = (fs['access'][1] >> 4) == 0x0E # the key number that may read, 0xE means anyone
         f['read_key'] = fs['access'][1] >> 4
         if fs['type'] in (0, 1): # standard, backup: read the bytes if no key is needed
             f['size'] = fs.get('size', 0)
-            data = chip.read_data(fid, f['size']) if free and f['size'] else None
+            f['data_read'] = False
+            data = (chip.read_data(fid, f['size']) if free and f['size'] else b'' if f['size'] == 0 else None) if read_data else None
+            f['data_read'] = data is not None and len(data) == f['size']
             if data is not None:
-                f['data'], read = data, read + 1
+                f['data'] = data
+                if f['data_read']:
+                    read += 1
+                else:
+                    f['unavailable_reason'] = 'read_length_mismatch'
         elif fs['type'] == 2: # value
-            v = chip.read_value(fid) if fs['mode'] == 0 else None
-            f['value'] = {'value': v or 0, 'limit': fs.get('lower', 0)}
+            f['value_read'] = False
+            f['value'] = {'current': None, 'lower': fs.get('lower'), 'upper': fs.get('upper'),
+                          'credit': fs.get('credit_limit'), 'limited': fs.get('limited')}
+            v = chip.read_value(fid) if read_data and fs['mode'] == 0 else None
+            f['value']['current'] = v
+            f['value_read'] = v is not None
             read += v is not None
         else: # linear, cyclic records
             r = {'size': fs.get('recsize', 1), 'max': fs.get('maxrec', 1), 'count': fs.get('currec', 0)}
             f['record'] = r
-            recs = chip.read_records(fid, r['size'], r['count']) if fs['mode'] == 0 and r['count'] else None
+            r.update(first=0, layout='linearized_read')
+            f['data_read'] = False
+            recs = (chip.read_records(fid, r['size'], r['count']) if fs['mode'] == 0 and r['count'] else b'' if r['count'] == 0 else None) if read_data else None
+            f['data_read'] = recs is not None and len(recs) == r['size'] * r['count']
             if recs is not None:
-                f['data'], read = recs, read + 1
-        files.append(f)
+                f['data'] = recs
+                if f['data_read']:
+                    read += 1
+                else:
+                    f['unavailable_reason'] = 'read_length_mismatch'
     desc['files'] = files
     return desc, len(files), read
 
-def reveal(chip, version, atqa, ats, apps, say=None): # the whole card as far as it reads without a login
-    card = {'version': bytes(version[:28]), 'atqa': bytes(atqa or b'\x03\x44'), 'ats': bytes(ats or b''),
-            'generation': GEN.get(version[3] if len(version) > 3 else 1, 1), 'apps': []}
-    chip.select(bytes(3))
-    card['picc'] = app_description(chip, bytes(3))[0]
+def reveal(chip, version, atqa, ats, apps, say=None, *, read_data=True, observed=None):
+    card = observed if observed is not None else {}
+    card.update(version=bytes(version[:28]), atqa=bytes(atqa or b'\x03\x44'), ats=bytes(ats or b''),
+                generation=GEN.get(version[3] if len(version) > 3 else 1, 1), apps=[], applications_read=apps is not None)
+    card.update(reported_identity(version))
+    card['requested_apps'] = [tuple(aid) for aid in apps] if apps is not None else None
+    card['unavailable_apps'] = []
+    card['picc_selected'] = chip.select(bytes(3))
+    card['picc'] = {'keys_known': False, 'unavailable_reason': 'master_selection_refused'}
+    if card['picc_selected']:
+        app_description(chip, bytes(3), read_data=read_data, observed=card['picc'])
     files = got = 0
     for aid in apps or []:
         if not chip.select(aid):
+            card['unavailable_apps'].append({'aid': tuple(aid), 'reason': 'application_not_selected'})
             continue
-        desc, nf, nr = app_description(chip, aid)
-        card['apps'].append(desc)
+        current = {}
+        card['apps'].append(current)
+        desc, nf, nr = app_description(chip, aid, read_data=read_data, observed=current)
         files, got = files + nf, got + nr
     counts = {'apps': len(card['apps']), 'files': files, 'read': got}
     if say:
@@ -248,7 +314,7 @@ def read_protected(chip, card, recovered, say=None): # read file content that ne
                 continue
             data = chip.read_keyed(entry['ins'], key_no, entry['keys'][key_no], f['no'], size, f.get('mode', 0))
             if data is not None:
-                f['data'], got = data, got + 1
+                f['data'], f['data_read'], got = data, True, got + 1
     if say and got:
         say('  read %d more file(s) with known keys' % got)
     return got

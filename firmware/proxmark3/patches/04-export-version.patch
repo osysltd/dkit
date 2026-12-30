@@ -1,0 +1,38 @@
+--- a/tools/mkversion.sh
++++ b/tools/mkversion.sh
+@@ -46,10 +46,23 @@
+ # if you are making your own fork,  change this line to reflect your fork-name
+ fullgitinfo="Iceman"
+ # GIT status  0 = dirty,  1 = clean ,  2 = undecided
+ clean=2
+ 
++# A verified source export may supply its explicit owning build identity.
++if [ -n "${PM3_SOURCE_VERSION:-}" ]; then
++    case "$PM3_SOURCE_VERSION" in
++        *[!A-Za-z0-9._/+:-]*) echo "Invalid PM3_SOURCE_VERSION" >&2; exit 1 ;;
++    esac
++    [ "${#PM3_SOURCE_VERSION}" -le 49 ] || { echo "PM3_SOURCE_VERSION is too long" >&2; exit 1; }
++    case "${FORCED_DATE:-}" in
++        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]" "[0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ctime="$FORCED_DATE" ;;
++        *) echo "An exported source build requires FORCED_DATE" >&2; exit 1 ;;
++    esac
++    fullgitinfo="$PM3_SOURCE_VERSION"
++    clean=0
++else
+ # Do we have access to git command?
+ commandGIT=$(env git)
+ 
+ if [ "$commandGIT" != "" ]; then
+ 
+@@ -80,10 +93,11 @@
+ else
+     fullgitinfo="${fullgitinfo}/master/release (no_git)"
+     dl_time=$(stat --printf="%y" README.md)
+     # POSIX way...
+     ctime=${dl_time%.*}
++fi
+ fi
+ if $SHORT; then
+     echo "$fullgitinfo"
+     exit 0
+ fi

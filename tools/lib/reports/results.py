@@ -12,8 +12,8 @@
 #   captures         PCAP and PCAPNG, see capture.py
 import datetime, json, os, re
 from lib.bluetooth import assessment, btreport
-from lib.cards import apdu, carddump, origins, passport
-from lib.reports import capture
+from lib.cards import apdu, carddump, origins, passport, capture as card_capture, profile, nfc_capabilities
+from lib.reports import capture, card_summary
 from lib.session import SMALL, Damaged, observation
 
 LF = {'t55x7': 'T55x7', 't5555': 'T5555 (Q5)', 'EM4205/EM4305': 'EM4205 or EM4305', 'EM4469/EM4569': 'EM4469 or EM4569',
@@ -24,12 +24,12 @@ WHEN = re.compile(r'(?<!\d)(20\d\d)([01]\d)([0-3]\d)-([0-2]\d)([0-5]\d)([0-5]\d)
 BLUETOOTH_LINKS = (187, 201, 251, 254, 256)
 BLUETOOTH = ('bluetooth', 'bt-grab', 'nrf52840') # the tools that make tests
 GIVEN = {'read', 'observed', 'advertised'} # states that say what the card or device has given
-# what the chip of the phone can do. Verified: with a real or simulated tag on the X23, see docs/qualification.md
+# Software format catalog only. Runtime advertisements and qualification are separate.
 NFC_TYPES = (
     ('Type 1', 'yes, by nfcd', 'no', 'no'),
     ('Type 2: NTAG, MIFARE Ultralight', 'yes', 'pages, NFC data, writing', 'simulated tags on the X23'),
     ('Type 3: FeliCa', 'yes, by nfcd', 'no', 'no'),
-    ('Type 4: cards with APDUs', 'yes', 'NFC data (only reading), bank cards, documents, DESFire keys', 'APDUs to a bank card on the X23'),
+    ('Type 4: cards with APDUs', 'yes', 'NFC data reading and bounded emulation, bank cards, documents, DESFire keys', 'see versioned qualification'),
     ('Type 5: ISO 15693', 'no', 'no', 'no'))
 
 class Result:
@@ -39,6 +39,7 @@ class Result:
         self.observations, self.warnings = [], []
         self.when = saved_at(path)
         self.items, self.layout = None, None # {label: (state, value)}, only for formats whose parts can be compared
+        self.application_results = []
 
     def say(self, code, value=None, unit=None, **more):
         more.setdefault('source', 'saved_file')
@@ -89,6 +90,12 @@ def json_kind(value):
             return 'bluetooth_assessment', 'bluetooth', 'Bluetooth test'
         if value.get('format') == apdu.FORMAT:
             return 'apdu_result', 'nfc', 'APDU exchange result'
+        if value.get('format') == card_capture.FORMAT:
+            return 'card_capture', 'nfc', 'card capture'
+        if value.get('format') == profile.FORMAT:
+            return 'nfc_profile', 'nfc', 'emulator profile'
+        if value.get('format') == 'dkit-nfc-capabilities':
+            return 'nfc_capabilities', 'nfc', 'NFC capability evidence'
         if isinstance(value.get('devices'), list) and isinstance(value.get('source'), str) and isinstance(value.get('start'), (int, float)):
             return 'bluetooth_table', 'bluetooth', 'Bluetooth table'
     if isinstance(value, list) and value and all(isinstance(a, dict) and isinstance(a.get('records'), (list, dict)) and 'aid' in a for a in value):
@@ -233,6 +240,7 @@ def key_check(r, text):
 def payment(r, value): # only how much there is, never what it says
     r.say('payment.applications', len(value), 'applications', scope='card')
     r.say('payment.records', sum(len(a['records']) for a in value), 'records', scope='card')
+    card_summary.observations(r, card_summary.payment_applications(value))
 
 def document(r, names):
     files = {}
@@ -329,9 +337,38 @@ def packets(r, _):
     if not units:
         r.say('capture.signal_mean', None, scope='signal', coverage='unavailable', reason='not_in_file')
 
+def captured_card(r, _):
+    value = card_capture.load(r.path)
+    r.card_capture, r.when = value, local_time(value['acquired_at'])
+    r.source = value['backend']['id'] if value['backend']['id'] in ('nfcd', 'pcsc', 'chameleon', 'proxmark') else None
+    r.partial = value['coverage'] != 'complete'
+    more = {} if not r.partial else {'coverage': value['coverage'], 'reason': 'requested_scope_incomplete'}
+    r.say('capture.objects_read', len(value['read']), 'objects', scope='requested_scope', requested=len(value['requested']), **more)
+    r.say('capture.artifacts_verified', len(value['artifacts']), 'files', scope='local_integrity')
+    r.say('capture.coverage', value['coverage'], scope='requested_scope', **more)
+    card_summary.observations(r, card_summary.capture_applications(value))
+
+
+def saved_profile(r, _):
+    value = profile.load(r.path)
+    r.profile = value
+    r.say('profile.synthetic', value['synthetic'], scope='profile')
+    r.say('profile.commands', len(value['commands']), 'commands', scope='declared_subset')
+    r.say('profile.missing_objects', len(value['missing']), 'objects', scope='declared_subset')
+    r.say('profile.revision', value['revision'], scope='profile')
+    r.say('profile.activated', None, scope='profile', coverage='unavailable', reason='saved_intent_only')
+
+
+def saved_capabilities(r, _):
+    value = nfc_capabilities.check(card_capture.read_json(r.path))
+    r.say('capabilities.advertised', sum(item['status'] == 'supported' for item in value['capabilities']), 'capabilities')
+    r.say('capabilities.qualified', sum(item['qualified'] for item in value['capabilities']), 'capabilities')
+    r.say('capabilities.unknown', sum(item['status'] == 'unknown' for item in value['capabilities']), 'capabilities')
+
+
 READERS = {'classic': classic, 'type2': type2, 'pm3_lf': low_frequency, 'desfire': desfire, 'key_check': key_check, 'payment_card': payment,
            'document': document, 'bluetooth_table': table, 'bluetooth_assessment': test, 'bluetooth_report': bluetooth, 'capture': packets,
-           'apdu_result': apdu_result}
+           'apdu_result': apdu_result, 'card_capture': captured_card, 'nfc_profile': saved_profile, 'nfc_capabilities': saved_capabilities}
 
 def read(path):
     """The Result of a file, Damaged if it is not what it says"""
@@ -380,6 +417,18 @@ def compare_items(a, b): # {label: (state, value)}: what cannot be compared is s
     return out
 
 def compare(a, b): # two Results: a Comparison, or Damaged with the reason why it makes no sense
+    if a.format == b.format == 'card_capture':
+        comparison = card_capture.compare(a.card_capture, b.card_capture)
+        if not comparison['comparable']:
+            raise Damaged('the captures have different applications, requested scopes or radio technologies')
+        out = Comparison()
+        out.changed = comparison['changed']
+        out.open = [(key, 'dynamic, unknown, missing or incomplete observation') for key in comparison['uncompared']]
+        out.open += [(key, 'coverage changed') for key in comparison['coverage_changes'] if key not in comparison['uncompared']]
+        out.unchanged = sorted((set(a.card_capture['read']) & set(b.card_capture['read'])) - set(out.changed) - set(comparison['uncompared']))
+        return out
+    if a.format in ('nfc_profile', 'nfc_capabilities') or b.format in ('nfc_profile', 'nfc_capabilities'):
+        raise Damaged('saved profiles and capability advertisements are not observed card contents')
     if a.format == 'apdu_result' or b.format == 'apdu_result':
         raise Damaged('APDU summaries do not establish that the same commands were sent; compare the private journals')
     if a.format != b.format or a.format not in READERS:
@@ -398,7 +447,14 @@ def catalog(root, domain=None): # [(Result without contents, size)], what has a 
         runs = sorted(os.path.join('bluetooth', e.name) for e in os.scandir(os.path.join(root, 'bluetooth')) if e.is_dir(follow_symlinks=False))
     except OSError:
         pass
-    for folder in ('', 'auto', 'proxmark3', 'scans', *runs):
+    for base in ('captures', 'auto/captures'):
+        try:
+            for entry in os.scandir(os.path.join(root, base)):
+                if entry.is_dir(follow_symlinks=False) and card_capture.HEX_ID.fullmatch(entry.name):
+                    runs.append(os.path.join(base, entry.name))
+        except OSError:
+            pass
+    for folder in ('', 'auto', 'proxmark3', 'scans', 'profiles', *runs):
         try:
             entries = sorted(os.scandir(os.path.join(root, folder)), key=lambda e: e.name)
         except OSError:

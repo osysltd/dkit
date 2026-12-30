@@ -60,8 +60,8 @@ app_exists() { app_path "$@" > /dev/null; }
 app_load() {
 	local app_file
 	app_file="$(app_path "$@")" || return
-	unset -v NAME COMMENT COLOR ICON ORDER PACKAGES ROOT MANAGED
-	unset -f run setup integrate reload remove
+	unset -v NAME COMMENT COLOR ICON ORDER PACKAGES ROOT MANAGED EXTERNAL SETTINGS SERVICES
+	unset -f run setup integrate reload remove remove_runtime
 	APP_DIR="${app_file%/*}"
 	. "$app_file"
 	app_check "$2"

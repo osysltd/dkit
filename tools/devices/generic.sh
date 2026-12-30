@@ -15,6 +15,7 @@ WIFI_DRIVER=""
 NO_MONITOR="Monitor mode of the built-in Wi-Fi is not known for this phone. Connect a USB Wi-Fi adapter."
 builtin_monitor() { return 1; }
 
+NFC_EMULATION=""
 KERNEL_PACKAGES=""
 SYSTEM_DISK=""
 CRASH_PARTITION=""

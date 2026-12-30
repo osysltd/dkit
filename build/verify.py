@@ -40,11 +40,13 @@ def check_file(root, name, record):
 
 
 def components(root):
-    """Each directory in drivers or firmware owns its source manifest."""
+    """Each driver, peripheral firmware or system stack owns its source manifest."""
     names = set()
-    for group in ("drivers", "firmware"):
+    for group in ("drivers", "firmware", "system"):
         parent = root / group
         require(not parent.is_symlink(), f"linked directory: {parent}")
+        if group == "system" and not parent.exists():
+            continue
         for folder in parent.iterdir():
             require(not folder.is_symlink(), f"linked component: {folder}")
             if folder.is_dir():
@@ -78,13 +80,19 @@ def check_source(source):
     sha(source["tree"], 40)
 
 
-def series(root, manifest):
+def patch_files(root):
+    return {p.relative_to(root).as_posix() for p in root.rglob("*")
+            if not p.is_dir() and (p.suffix == ".patch" or root / "patches" in p.parents)}
+
+
+def series(root, manifest, group="patches/"):
+    """The ordered patches of one source. Several sources have a group for each of them."""
     paths = set()
     previous = {}
     patches = []
     for entry in manifest["patches"]:
         name = safe(entry["path"])
-        require(name.startswith("patches/") and name.endswith(".patch")
+        require(name.startswith(group) and name.endswith(".patch")
                 and name not in paths, f"unexpected or duplicate patch: {name}")
         paths.add(name)
         data = regular(root, name).read_bytes()
@@ -104,8 +112,9 @@ def series(root, manifest):
                     f"patch order or preimage differs: {name} / {path}")
             previous[path] = after
         patches.append((name, data))
-    actual = {p.relative_to(root).as_posix() for p in root.rglob("*")
-              if not p.is_dir() and (p.suffix == ".patch" or root / "patches" in p.parents)}
+    actual = patch_files(root)
+    if group != "patches/":
+        actual = {path for path in actual if path.startswith(group)}
     require(paths == actual, f"patch set differs: {root}")
     return patches
 
@@ -216,6 +225,37 @@ def check_kernel(root, manifest, packages):
     require(not names, f"missing package: {names}")
 
 
+def check_downloads(manifest, folder):
+    """Pinned packages that a build or its check needs, and the local files if there are any."""
+    names = set()
+    for package in manifest["packages"]:
+        name = safe(package["path"])
+        require(name.endswith(".deb") and "/" not in name and name not in names
+                and package["bytes"] > 0 and package["version"], f"invalid package: {name}")
+        names.add(name)
+        sha(package["sha256"])
+        require(re.match(r"^https://(production\.repo\.droidian\.org/pool|snapshot\.debian\.org/file|deb\.debian\.org/debian/pool|security\.debian\.org/debian-security/pool)/",
+                         package["url"]) and package["url"].endswith(".deb"), f"invalid package URL: {name}")
+        if folder:
+            check_file(folder, name, package)
+
+
+def check_sources(folder, manifest, args):
+    """A component of several projects. The local directories have one folder for each of them."""
+    owned = set()
+    for name, item in manifest["sources"].items():
+        require("/" not in safe(name), f"invalid source name: {name}")
+        check_source(item)
+        patches = series(folder, item, f"patches/{name}/")
+        owned.update(path for path, _ in patches)
+        if args.git:
+            check_git(args.git / name, item, item, patches)
+        if args.before or args.after:
+            check_images((args.before or args.after) / name, item, bool(args.after))
+    require(owned and owned == patch_files(folder), f"patch set differs: {folder}")
+    check_downloads(manifest, args.packages)
+
+
 def verify(root, component, args):
     folder = root / component
     for path in folder.rglob("*"):
@@ -224,7 +264,17 @@ def verify(root, component, args):
     if component == TOOLCHAIN:
         check_kernel(folder, manifest, args.packages)
         return
+    if "sources" in manifest:
+        require("source" not in manifest and component.startswith(("firmware/", "system/")) and not args.export,
+                f"expected one source: {component}")
+        check_sources(folder, manifest, args)
+        return
     source = manifest["source"]
+    if "packages" in manifest:
+        check_downloads(manifest, args.packages)
+    if "host" in manifest:
+        check_downloads({"packages": [item["archive"] for item in manifest["host"]["packages"]
+                                      if item["archive"] is not None]}, None)
     if component.startswith("drivers/"):
         require(manifest["toolchain"] == TOOLCHAIN + "/" + MANIFEST, "wrong toolchain")
         check_vendor(folder, manifest)
@@ -270,8 +320,9 @@ def main():
         parser.error("select one driver or firmware component")
     if args.export and not args.git:
         parser.error("--export requires --git")
-    if args.packages and args.component not in (TOOLCHAIN, None):
-        parser.error("--packages requires drivers/toolchain or the whole repository")
+    if args.packages and (args.component is None or
+                          "packages" not in read(regular(ROOT / args.component, MANIFEST))):
+        parser.error("--packages requires a component with pinned packages")
     names = [args.component] if args.component else sorted(available)
     if args.component and args.component.startswith("drivers/") and args.component != TOOLCHAIN:
         names.insert(0, TOOLCHAIN)

@@ -3,8 +3,11 @@
 Client and firmware for the Proxmark3, a reader and tester for RFID and NFC cards at
 125 kHz and 13.56 MHz: https://github.com/RfidResearchGroup/proxmark3
 
-Both are built from commit `ddb90fe` of 2026-12-28, without changes. The client and the
-firmware have to be from the same commit.
+The firmware binaries are built from upstream commit `ddb90fe` of 2026-12-28.
+The ARM64 client uses that same commit with the four reviewed patches in
+`source-manifest.json`: bounded GetVersion, an explicit read-only Plus inventory,
+raw reply length/CRC validation, and an export-build version label. These client
+changes do not require a firmware flash.
 
 | File | What it is |
 |---|---|
@@ -28,6 +31,14 @@ are in `~/dkit-data/proxmark3`. The console without the menu:
 ```sh
 /opt/proxmark3/bin/proxmark3 /dev/ttyACM0
 ```
+
+For public MIFARE Plus version inventory, use `hf mfp info --read-only`.
+It performs only the bounded GetVersion exchange and prints one
+`DKIT_MFP_VERSION` line after a complete response. The 28 bytes include the
+reported identifier and production fields; keep raw output private. A failure
+returns a nonzero result and no version marker. The reported version does not
+establish the card's security level or originality. The existing `hf mfp info`
+command retains its broader probes and is not the read-only inventory path.
 
 ## Write the firmware
 
@@ -58,12 +69,58 @@ its old bootloader, read back without errors, and the client works with it.
 
 ## Build
 
-The [source manifest](source-manifest.json) pins one unmodified tree for the
-client and both firmware files. The build checks the Git identity before
-creating worktrees. Keep the whole checkout and the Python and Git versions
-listed in the [integrity guide](../../build/README.md).
+The [source manifest](source-manifest.json) pins the upstream tree, ordered
+client patches, Debian package inputs, and the host commands,
+package versions and runtime-library bytes used by the build. Package checksums
+were matched to authenticated Debian Release and Packages files; their identities
+are recorded in the manifest. Historical Bash, Expat, PCRE2 and util-linux inputs
+were authenticated against signed Debian snapshot indexes, then their relevant
+files were compared with the installed host. Any future host entries without that
+evidence belong under `host.unverified` and block the preflight. Resolve the
+provenance or prepare a host with reviewed pins; do not remove an unresolved entry
+merely to permit a build.
 
-`build/build.sh` builds all three files on a PC with Debian 13. The license is GPL 3 or
-later, see `LICENSE.txt`.
+Keep the whole checkout and the Python and Git versions listed in the
+[integrity guide](../../build/README.md). Check inputs without compiling:
+
+```sh
+bash firmware/proxmark3/build/build.sh --offline --check-inputs
+```
+
+The build checks Git identity before exporting a private source tree. It never trusts a `done`
+marker: every archive is checked, and `tc/prepared` is compared with a fresh
+extraction plus the tracked compiler wrappers. Exact prepared caches are reused.
+Missing inputs in `--offline` mode fail without network requests. Online mode can
+download only the pinned archives; it does not install host packages. The old
+`tc/root`, `tc/bin` and `tc/armbin` directories are no longer consumed.
+
+A changed or damaged prepared cache stops before compilation and is retained for
+review. After resolving the cause, `--replace-cache` prepares and validates the
+replacement privately; a failed replacement preserves the previous directory.
+If the process is killed between the two directory renames, the previous copy
+remains in `tc/previous`; the next attempt refuses to overwrite it. Review and
+restore or move that directory aside before retrying.
+One build owns the work directory at a time. Each invocation retains its source,
+logs and metadata under `/root/x23/pm3/build.*`; no existing source/build cache is
+deleted. Set `PM3_BUILD_ROOT` to use another build directory. Resolving host provenance and input
+checks does not establish that the existing checked-in binaries were rebuilt.
+
+To rebuild only the client into a separate review directory:
+
+```sh
+bash firmware/proxmark3/build/build.sh --offline --client-only --output /path/to/review
+```
+
+This mode does not build, copy or replace `fullimage.elf` or `bootrom.elf`.
+The archive contains `share/proxmark3/dkit-build.json` with the full source and
+patch identities, input-manifest digest, compiler options and client hash.
+The explicit version label and pinned source date prevent a source export from
+accidentally reporting an unrelated parent Git checkout.
+The source date is read with replacement refs and lazy fetching disabled; that
+same verified timestamp sets every archive member's modification time.
+
+Without `--client-only`, `build/build.sh` builds all three files on the pinned
+Debian 13 amd64 host. Without `--output`, it replaces the component's tracked
+outputs after the build succeeds. The license is GPL 3 or later, see `LICENSE.txt`.
 
 The build includes timestamps, so two builds can produce different bytes.

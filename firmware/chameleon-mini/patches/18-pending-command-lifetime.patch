@@ -1,0 +1,436 @@
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -370,138 +370,143 @@
+         .GetFunc        = NO_FUNCTION
+     },
+ #endif
+     {
+         /* This has to be last element */
+         .Command    = COMMAND_LIST_END,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     }
+ };
+ 
+ #define STATUS_TABLE_ENTRY(Id, Text) \
+   { Id, STRINGIFY(Id) ":" Text }
+ 
+ typedef struct {
+     CommandStatusIdType Id;
+     CommandStatusMessageType Message;
+ } CommandStatusType;
+ 
+ static const CommandStatusType PROGMEM StatusTable[] = {
+     STATUS_TABLE_ENTRY(COMMAND_INFO_OK_ID, COMMAND_INFO_OK),
+     STATUS_TABLE_ENTRY(COMMAND_INFO_OK_WITH_TEXT_ID, COMMAND_INFO_OK_WITH_TEXT),
+     STATUS_TABLE_ENTRY(COMMAND_INFO_XMODEM_WAIT_ID, COMMAND_INFO_XMODEM_WAIT),
+     STATUS_TABLE_ENTRY(COMMAND_ERR_UNKNOWN_CMD_ID, COMMAND_ERR_UNKNOWN_CMD),
+     STATUS_TABLE_ENTRY(COMMAND_ERR_INVALID_USAGE_ID, COMMAND_ERR_INVALID_USAGE),
+     STATUS_TABLE_ENTRY(COMMAND_ERR_INVALID_PARAM_ID, COMMAND_ERR_INVALID_PARAM),
+     STATUS_TABLE_ENTRY(COMMAND_INFO_FALSE_ID, COMMAND_INFO_FALSE),
+     STATUS_TABLE_ENTRY(COMMAND_INFO_TRUE_ID, COMMAND_INFO_TRUE),
+     STATUS_TABLE_ENTRY(COMMAND_ERR_TIMEOUT_ID, COMMAND_ERR_TIMEOUT),
+ };
+ 
+ uint16_t TerminalBufferIdx = 0;
+ 
+ void (*CommandLinePendingTaskTimeout)(void) = NO_FUNCTION;  // gets called on Timeout
+ static bool TaskPending = false;
+ static uint16_t TaskPendingSince;
+ 
+ static const char *GetStatusMessageP(CommandStatusIdType StatusId) {
+     uint8_t i;
+ 
+     for (i = 0; i < ARRAY_COUNT(StatusTable); i++) {
+         if (pgm_read_byte(&StatusTable[i].Id) == StatusId)
+             return StatusTable[i].Message;
+     }
+ 
+     return (void *) 0;
+ }
+ 
+ static CommandStatusIdType CallCommandFunc(
+     const CommandEntryType *CommandEntry, char CommandDelimiter, char *pParam) {
+     char *pTerminalBuffer = (char *) TerminalBuffer;
+     CommandStatusIdType Status = COMMAND_ERR_INVALID_USAGE_ID;
+ 
++    /* Retire the previous pending owner before registering a new handler. */
++    CommandLinePendingTaskBreak();
++
+     /* Call appropriate function depending on CommandDelimiter */
+     if (CommandDelimiter == CHAR_GET_MODE) {
+         CommandGetFuncType GetFunc = pgm_read_ptr(&CommandEntry->GetFunc);
+         if (GetFunc != NO_FUNCTION) {
+             Status = GetFunc(pTerminalBuffer);
+         }
+     } else if (CommandDelimiter == CHAR_SET_MODE) {
+         CommandSetFuncType SetFunc = pgm_read_ptr(&CommandEntry->SetFunc);
+         if (SetFunc != NO_FUNCTION) {
+             Status = SetFunc(pTerminalBuffer, pParam);
+         }
+     } else if (CommandDelimiter == CHAR_EXEC_MODE) {
+         CommandExecFuncType ExecFunc = pgm_read_ptr(&CommandEntry->ExecFunc);
+         if (ExecFunc != NO_FUNCTION) {
+             Status = ExecFunc(pTerminalBuffer);
+         }
+     } else if (CommandDelimiter == CHAR_EXEC_MODE_PARAM) {
+         CommandExecParamFuncType ExecParamFunc = pgm_read_ptr(&CommandEntry->ExecParamFunc);
+         if (ExecParamFunc != NO_FUNCTION) {
+             Status = ExecParamFunc(pTerminalBuffer, pParam);
+         }
+     } else {
+         /* This should not happen (TM) */
+     }
+ 
+     if (Status == TIMEOUT_COMMAND) {
+         TaskPending = true;
+         TaskPendingSince = SystemGetSysTick();
++    } else {
++        CommandLinePendingTaskTimeout = NO_FUNCTION;
+     }
+ 
+     /* This delimiter has not been registered with this command */
+     return Status;
+ }
+ 
+ void CommandExecute(const char *command) {
+     uint8_t i;
+ 
+     for (i = 0; i < ARRAY_COUNT(CommandTable); i++) {
+         if (strcmp_P(command, CommandTable[i].Command) == 0) {
+             CallCommandFunc(&CommandTable[i], CHAR_EXEC_MODE, NULL);
+             break;
+         }
+     }
+ }
+ 
+ static void DecodeCommand(void) {
+     uint8_t i;
+     bool CommandFound = false;
+     CommandStatusIdType StatusId = COMMAND_ERR_UNKNOWN_CMD_ID;
+     char *pTerminalBuffer = (char *) TerminalBuffer;
+ 
+     /* Do some sanity check first */
+     if (!IS_COMMAND_DELIMITER(pTerminalBuffer[0])) {
+         char *pCommandDelimiter = pTerminalBuffer;
+         char CommandDelimiter = '\0';
+ 
+         /* Search for command delimiter, store it and replace with '\0' */
+         while (!(IS_COMMAND_DELIMITER(*pCommandDelimiter)))
+             pCommandDelimiter++;
+ 
+         CommandDelimiter = *pCommandDelimiter;
+         *pCommandDelimiter = '\0';
+ 
+         /* Search in command table */
+         for (i = 0; i < ARRAY_COUNT(CommandTable); i++) {
+             if (strcmp_P(pTerminalBuffer, CommandTable[i].Command) == 0) {
+                 /* Command found. Clear buffer, and call appropriate function */
+                 char *pParam = ++pCommandDelimiter;
+ 
+                 pTerminalBuffer[0] = '\0';
+                 CommandFound = true;
+ 
+                 StatusId = CallCommandFunc(&CommandTable[i], CommandDelimiter, pParam);
+ 
+                 break;
+             }
+         }
+     }
+ 
+     if (StatusId == TIMEOUT_COMMAND) // it is a timeout command, so we return
+         return;
+ 
+     /* Send command status message */
+@@ -510,120 +515,124 @@
+ 
+     if (CommandFound && (pTerminalBuffer[0] != '\0')) {
+         /* Send optional answer */
+         TerminalSendString(pTerminalBuffer);
+         TerminalSendStringP(PSTR(OPTIONAL_ANSWER_TRAILER));
+         if (StringLength(pTerminalBuffer, TERMINAL_BUFFER_SIZE) + 1 >= TERMINAL_BUFFER_SIZE) {
+             /*
+              * Notify the user that the command line output is truncated. This can come up in the
+              * 'CONFIG=MF_DESFIRE' variants where the Makefile setting 'MEMORY_LIMITED_TESTING' is
+              * enabled by default to save space for other necessary components.
+              */
+             TerminalSendStringP(PSTR("--TRUNCATED OUTPUT--"));
+             TerminalSendStringP(PSTR(OPTIONAL_ANSWER_TRAILER));
+         }
+     }
+ }
+ 
+ void CommandLineInit(void) {
+     TerminalBufferIdx = 0;
+ }
+ 
+ bool CommandLineProcessByte(uint8_t Byte) {
+     if (IS_CHARACTER(Byte)) {
+         /* Store uppercase character */
+         if (IS_LOWERCASE(Byte)) {
+             Byte = TO_UPPERCASE(Byte);
+         }
+ 
+         /* Prevent buffer overflow and account for '\0' */
+         if (TerminalBufferIdx < TERMINAL_BUFFER_SIZE - 1) {
+             TerminalBuffer[TerminalBufferIdx++] = Byte;
+         }
+     } else if (Byte == '\r') {
+         /* Process on \r. Terminate string and decode. */
+         TerminalBuffer[TerminalBufferIdx] = '\0';
+         TerminalBufferIdx = 0;
+ 
+         if (!TaskPending)
+             DecodeCommand();
+     } else if (Byte == '\b') {
+         /* Backspace. Delete last character in buffer. */
+         if (TerminalBufferIdx > 0) {
+             TerminalBufferIdx--;
+         }
+     } else if (Byte == 0x1B) {
+         /* Drop buffer on escape */
+         TerminalBufferIdx = 0;
+     } else {
+         /* Ignore other chars */
+     }
+ 
+     return true;
+ }
+ 
+ INLINE void Timeout(void) {
++    void (*TimeoutCallback)(void) = CommandLinePendingTaskTimeout;
++    CommandLinePendingTaskTimeout = NO_FUNCTION;
+     TaskPending = false;
+     TerminalSendStringP(GetStatusMessageP(COMMAND_ERR_TIMEOUT_ID));
+     TerminalSendStringP(PSTR(STATUS_MESSAGE_TRAILER));
+ 
+-    if (CommandLinePendingTaskTimeout != NO_FUNCTION) {
+-        CommandLinePendingTaskTimeout(); // call the function that ends the task
+-        CommandLinePendingTaskTimeout = NO_FUNCTION;
++    if (TimeoutCallback != NO_FUNCTION) {
++        TimeoutCallback(); // the retired task cannot clear a replacement handler
+     }
+ }
+ 
+ void CommandLineTick(void) {
+     if (TaskPending &&
+             GlobalSettings.ActiveSettingPtr->PendingTaskTimeout != 0 && // 0 means no timeout
+             SYSTICK_DIFF_100MS(TaskPendingSince) >= GlobalSettings.ActiveSettingPtr->PendingTaskTimeout) { // timeout expired
+         Timeout();
+     }
+ }
+ 
+ void CommandLinePendingTaskBreak(void) {
+-    if (!TaskPending)
++    if (!TaskPending) {
++        CommandLinePendingTaskTimeout = NO_FUNCTION;
+         return;
++    }
+ 
+     Timeout();
+ }
+ 
+ void CommandLinePendingTaskFinished(CommandStatusIdType ReturnStatusID, char const *const OutMessage) {
+     if (!TaskPending) // if no task is pending, no task can be finished
+         return;
+     TaskPending = false;
++    CommandLinePendingTaskTimeout = NO_FUNCTION;
+ 
+     TerminalSendStringP(GetStatusMessageP(ReturnStatusID));
+     TerminalSendStringP(PSTR(STATUS_MESSAGE_TRAILER));
+ 
+     if (OutMessage != NULL) {
+         TerminalSendString(OutMessage);
+         TerminalSendStringP(PSTR(OPTIONAL_ANSWER_TRAILER));
+     }
+ }
+ 
+ void CommandLineAppendData(void const *const Buffer, uint16_t Bytes) {
+     char *pTerminalBuffer = (char *) TerminalBuffer;
+ 
+     uint16_t tmpBytes = Bytes;
+     if (Bytes > (TERMINAL_BUFFER_SIZE / 2))
+         tmpBytes = TERMINAL_BUFFER_SIZE / 2;
+     Bytes -= tmpBytes;
+ 
+     BufferToHexString(pTerminalBuffer, TERMINAL_BUFFER_SIZE, Buffer, tmpBytes);
+     TerminalSendString(pTerminalBuffer);
+ 
+     uint8_t i = 1;
+     while (Bytes > (TERMINAL_BUFFER_SIZE / 2)) {
+         Bytes -= TERMINAL_BUFFER_SIZE / 2;
+         BufferToHexString(pTerminalBuffer, TERMINAL_BUFFER_SIZE, Buffer + i * TERMINAL_BUFFER_SIZE / 2, TERMINAL_BUFFER_SIZE);
+         TerminalSendString(pTerminalBuffer);
+         i++;
+     }
+ 
+     if (Bytes > 0) {
+         BufferToHexString(pTerminalBuffer, TERMINAL_BUFFER_SIZE, Buffer + i * TERMINAL_BUFFER_SIZE / 2, Bytes);
+         TerminalSendString(pTerminalBuffer);
+     }
+ 
+     TerminalSendStringP(PSTR(OPTIONAL_ANSWER_TRAILER));
+ }
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.c
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.c
+@@ -410,156 +410,158 @@
+ 
+     return COMMAND_INFO_OK_WITH_TEXT_ID;
+ }
+ 
+ CommandStatusIdType CommandGetRssi(char *OutParam) {
+     snprintf_P(OutParam, TERMINAL_BUFFER_SIZE,
+                PSTR("%5u mV"), AntennaLevelGet());
+ 
+     return COMMAND_INFO_OK_WITH_TEXT_ID;
+ }
+ 
+ CommandStatusIdType CommandGetSysTick(char *OutParam) {
+     snprintf_P(OutParam, TERMINAL_BUFFER_SIZE, PSTR("%4.4X"), SystemGetSysTick());
+ 
+     return COMMAND_INFO_OK_WITH_TEXT_ID;
+ }
+ 
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+ CommandStatusIdType CommandExecParamSend(char *OutMessage, const char *InParams) {
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+ #else
+     if (GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER){
+         return COMMAND_ERR_INVALID_USAGE_ID;
+     }
+ 
+     ApplicationReset();
+     Reader14443CurrentCommand = Reader14443_Send;
+ 
+     char const *paramTwo = strchr(InParams, ' ');
+     uint16_t length;
+     if (paramTwo == NULL) { // this means, we have to calculate the length
+         length = strlen(InParams);
+         if (length & 1) // return error when length is odd
+             return COMMAND_ERR_INVALID_PARAM_ID;
+         length /= 2;
+         if (length == 1) {
+             ReaderSendBitCount = 7; // this is a short frame
+         } else {
+             ReaderSendBitCount = length * 8;
+         }
+     } else if (paramTwo == (InParams + 4)) { // we have a bitcount prepended
+         uint8_t tmp[2];
+         HexStringToBuffer(tmp, 2, InParams);
+         ReaderSendBitCount = (tmp[0] << 8) + tmp[1]; // set our BitCount to the given value
+         InParams = ++paramTwo; // set InParams to the beginning of the second parameter
+         length = strlen(InParams);
+         if ((length & 1) || (length / 2 * 8) < ReaderSendBitCount) // this parameter is malformed, if it is odd or if there are less bits than the BitCount indicates
+             return COMMAND_ERR_INVALID_PARAM_ID;
+     } else { // any other case means we have malformed parameters
+         return COMMAND_ERR_INVALID_PARAM_ID;
+     }
+ 
+     HexStringToBuffer(ReaderSendBuffer, (ReaderSendBitCount + 7) / 8, InParams);
+ 
++    CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
+     Reader14443ACodecStart();
+ 
+     return TIMEOUT_COMMAND;
+ #endif
+ }
+ 
+ CommandStatusIdType CommandExecParamSendRaw(char *OutMessage, const char *InParams) {
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+ #else
+     if (GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER){
+         return COMMAND_ERR_INVALID_USAGE_ID;
+     }
+ 
+     ApplicationReset();
+     Reader14443CurrentCommand = Reader14443_Send_Raw;
+ 
+     char const *paramTwo = strchr(InParams, ' ');
+     uint16_t length;
+     if (paramTwo == NULL) { // this means, we have to calculate the length
+         length = strlen(InParams);
+         if (length & 1) // return error when length is odd
+             return COMMAND_ERR_INVALID_PARAM_ID;
+         length /= 2;
+         if (length == 1) {
+             ReaderSendBitCount = 7; // this is a short frame
+         } else {
+             length *= 8;
+             ReaderSendBitCount = length - (length % 9); // how many bytes+paritybit match into our input?
+         }
+     } else if (paramTwo == (InParams + 4)) { // we have a bitcount prepended
+         uint8_t tmp[2];
+         HexStringToBuffer(tmp, 2, InParams);
+         ReaderSendBitCount = (tmp[0] << 8) + tmp[1]; // set our BitCount to the given value
+         if (ReaderSendBitCount != 7 && (ReaderSendBitCount % 8)) // since we have to add parity bits here (in case this is not a short frame), the number of bits to be sent has to be a multiple of 8
+             return COMMAND_ERR_INVALID_PARAM_ID;
+         InParams = ++paramTwo; // set InParams to the beginning of the second parameter
+         length = strlen(InParams);
+         if ((length & 1) || (length / 2 * 8) < ReaderSendBitCount) // this parameter is malformed, if it is odd or if there are less bits than the BitCount indicates
+             return COMMAND_ERR_INVALID_PARAM_ID;
+     } else { // any other case means we have malformed parameters
+         return COMMAND_ERR_INVALID_PARAM_ID;
+     }
+ 
+     HexStringToBuffer(ReaderSendBuffer, (ReaderSendBitCount + 7) / 8, InParams);
+ 
++    CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
+     Reader14443ACodecStart();
+ 
+     return TIMEOUT_COMMAND;
+ #endif
+ }
+ 
+ CommandStatusIdType CommandExecDumpMFU(char *OutMessage) {
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+ #else
+     if (GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER){
+         return COMMAND_ERR_INVALID_USAGE_ID;
+     }
+     ApplicationReset();
+ 
+     Reader14443CurrentCommand = Reader14443_Read_MF_Ultralight;
+     Reader14443AAppInit();
+     Reader14443ACodecStart();
+     CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
+     return TIMEOUT_COMMAND;
+ #endif
+ }
+ 
+ CommandStatusIdType CommandExecCloneMFU(char *OutMessage) {
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+ #else
+     ConfigurationSetById(CONFIG_ISO14443A_READER, false);
+     ApplicationReset();
+ 
+     Reader14443CurrentCommand = Reader14443_Clone_MF_Ultralight;
+     Reader14443AAppInit();
+     Reader14443ACodecStart();
+     CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
+     return TIMEOUT_COMMAND;
+ #endif
+ }
+ 
+ /* CHECK_KEYS 6003FFFFFFFFFFFFA0A1A2A3A4A5: key A (61: key B) of block 3, up to 40 keys. Answers with
+  * the UID, the SAK and the number of the first key that is right, or NONE. */
+ CommandStatusIdType CommandExecParamCheckKeys(char *OutMessage, const char *InParams) {
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+ #else
+     uint16_t Length = strlen(InParams);
+     if (GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER) {
+         return COMMAND_ERR_INVALID_USAGE_ID;
+     }
+     if (Length < 4 || (Length - 4) % 12 || Length > 4 + 12 * READER_KEYS_MAX) {
+         return COMMAND_ERR_INVALID_PARAM_ID;
+     }
+     ApplicationReset();
+     if (HexStringToBuffer(ReaderSendBuffer, Length / 2, InParams) != Length / 2 || (ReaderSendBuffer[0] & 0xFE) != 0x60) {
+         return COMMAND_ERR_INVALID_PARAM_ID;
+     }

@@ -12,6 +12,8 @@ ROOT=no
 VERSION=1.2.18 # pypi.org/project/whad, the software for the dongle
 
 RULE=/etc/udev/rules.d/70-dkit-nrf52840.rules
+MANAGED="$RULE"
+EXTERNAL="/opt/e104-bt5040u /opt/whad"
 
 setup() { # ModemManager would send modem commands to the dongle's USB serial port
 	local firmware id ids="c0ff:eeee 1915:521f" # the ButteRFly firmware and the Nordic bootloader
