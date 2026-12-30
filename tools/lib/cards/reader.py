@@ -47,7 +47,7 @@ def prepare(options, chameleon_path):
             remaining = getattr(options, 'deadline', time.monotonic() + 5) - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError('PC/SC preparation deadline reached')
-            available = [name for name in pcsc_ownership.inventory(timeout=min(5, remaining)) if name == options.reader]
+            available = pcsc_ownership.select(pcsc_ownership.inventory(timeout=min(5, remaining)), options.reader)
         except pcsc_ownership.Busy as error:
             raise busy(error) from None
         except pcsc_ownership.TransportError as error:
@@ -111,7 +111,7 @@ def reader(options, prepared, folder, result, limits, *, logical=True):
 
 @contextlib.contextmanager
 def session(options, folder, Gio, GLib):
-    with Session('nfc', 'nfc', folder, required=True) as result:
+    with Session('cards', 'cards', folder, required=True) as result:
         result.observe('operation.role', 'reader')
         result.observe('reader.backend', options.backend)
         result.observe('screen.dependency', 'unlocked_idle_inhibited')

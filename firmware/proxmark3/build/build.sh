@@ -71,7 +71,7 @@ pids+=("$!")
 if [ "$client_only" = no ]; then
 	(
 		export PATH="$T/prepared/armbin:$R/usr/bin:$PATH"
-		make -C "$S/firmware" -j6 PLATFORM=PM3GENERIC bootrom fullimage
+		make -C "$S/firmware" -j6 PLATFORM=PM3GENERIC STANDALONE=HF_UNISNIFF bootrom fullimage
 	) > "$S/firmware.log" 2>&1 &
 	pids+=("$!")
 fi
@@ -82,9 +82,10 @@ pids=()
 
 mkdir -p "$S/pkg/bin" "$S/pkg/share/proxmark3"
 "$R/usr/bin/$A-strip" -o "$S/pkg/bin/proxmark3" "$S/client/client/proxmark3"
-cp -r "$S/client/client/"{cmdscripts,lualibs,luascripts,resources,dictionaries} "$S/pkg/share/proxmark3/"
+# Without its key lists and root keys: tools/apps/cards/proxmark.sh links those of "dkit keys" there.
+cp -r "$S/client/client/"{cmdscripts,lualibs,luascripts,resources} "$S/pkg/share/proxmark3/"
+rm -- "$S/pkg/share/proxmark3/resources/capk.txt"
 # Omit the same oversized/non-target resources as the existing client package.
-rm -rf -- "$S/pkg/share/proxmark3/dictionaries/extras"
 rm -f -- "$S/pkg/share/proxmark3/resources/"{proxmark5_ble_wifi_module,fpga_pm5}.bin
 timestamp=$(python3 - "$S" <<'PY'
 import hashlib, json, pathlib, sys

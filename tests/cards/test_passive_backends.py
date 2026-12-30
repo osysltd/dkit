@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'tools'))
-from lib.cards import nfc_capabilities as capabilities
+from lib.cards import capabilities as capabilities
 
 
 class Passive(unittest.TestCase):
@@ -40,7 +40,7 @@ class Passive(unittest.TestCase):
                 self.assertTrue(all(not item['qualified'] for item in items.values()))
                 self.assertEqual(items['reader_nfc_b']['status'], 'unknown')
                 self.assertEqual(items['emulation_nfc_b']['status'], 'unknown')
-                self.assertEqual(items['extended_apdu']['status'], 'unsupported')
+                self.assertEqual(items['extended_apdu']['status'], 'supported')
                 self.assertEqual(items['exclusive_aid_routing']['status'], 'unknown')
                 self.assertEqual(items['card_emulation']['status'], 'unknown')
                 self.assertIsNone(items['uid_control']['max_command_bytes'])

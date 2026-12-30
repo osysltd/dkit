@@ -1,32 +1,21 @@
 # The part of chameleon.sh that talks to the device. Another port: chameleon.py /dev/ttyACM1
-import contextlib, glob, json, os, pathlib, re, signal, sys, time
+import contextlib, glob, json, os, pathlib, signal, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
 import serial
 from serial.tools import list_ports
 from lib import store
-from lib.cards import apdu, carddump, chlog, chameleon_import, chameleon_sniff, chameleon_slots, chameleon_capture as captures, desfire, desfire_image, emv, emv_image, iso_dep, origins, profile_eligibility
+from lib.cards import apdu, chlog, chameleon_device, chameleon_import, chameleon_logins, chameleon_sniff, classic_read, chameleon_slots, chameleon_capture as captures, desfire, desfire_image, emv, emv_image, emv_keys, iso_dep, key_lists, magic_uid, origins, profile_eligibility, ultralight
+from lib.cards.classic_read import SECTORS, clone_config
+from lib.cards.lines import Line
 from lib.session import Session, closed
 
 OUT = os.environ.get('OUT') or os.path.expanduser('~/dkit-data')
-SOH, EOT, ACK, NAK, ESC = b'\x01', b'\x04', b'\x06', b'\x15', b'\x1b'
-BLOCK = 128
+from lib.cards.chameleon_device import Device, Failed, ESC
 
-class Failed(Exception):
-    pass
-
-_slot_manager = None
+device = None  # the Device for this process, built by cli(); the simulated-card tests inject command/send
 
 def slot_manager():
-    global _slot_manager
-    folder = os.path.join(OUT, 'auto')
-    if _slot_manager is None or _slot_manager.folder != folder:
-        def identity():
-            name = getattr(globals().get('port'), 'port', None)
-            return next((p.serial_number for p in list_ports.comports()
-                         if p.device == name and getattr(p, 'serial_number', None)), None)
-        _slot_manager = chameleon_slots.Slots(lambda t: command(t), lambda t, d: send(t, d),
-                                             lambda t: receive(t), folder, Failed, identity)
-    return _slot_manager
+    return device.slot_manager()
 
 def reader_operation(function):
     def run(s=None):
@@ -34,65 +23,19 @@ def reader_operation(function):
             return function(s)
     return run
 
-def command(text): # the answer without its status, or None if there is only a status
-    port.reset_input_buffer()
-    port.write(text.encode('ascii', 'replace') + b'\r')
-    status = port.readline().decode('ascii', 'replace').strip()
-    code, _, message = status.partition(':')
-    if not code.isdigit():
-        raise Failed('no answer to ' + text)
-    if code == '101':
-        return port.readline().decode('ascii', 'replace').strip()
-    if int(code) >= 200:
-        raise Failed('%s: %s' % (text, message.lower()))
-    return message if code in ('110', '120', '121') else None
+# These five delegate to the active Device so the protocol lives in one place; the simulated-card
+# tests still replace command/send in this module to drive the reading logic without a device.
+def command(text):
+    return device.command(text)
 
-def receive(text): # XMODEM from the device
-    command(text)
-    data, number = b'', 1
-    port.write(NAK)
-    while True:
-        start = port.read(1)
-        if start == EOT:
-            port.write(ACK)
-            return data
-        frame = port.read(BLOCK + 3)
-        block = frame[2:-1]
-        # no NAK for a damaged block: the firmware would go on with the next one
-        if start != SOH or len(block) < BLOCK or frame[0] != number or frame[1] != 255 - number or frame[-1] != sum(block) & 255:
-            port.write(ESC)
-            raise Failed('the transfer stopped after %d bytes, try again' % len(data))
-        data += block
-        number = number + 1 & 255
-        port.write(ACK)
+def receive(text):
+    return device.receive(text)
 
-def send(text, data): # XMODEM to the device
-    command(text)
-    if port.read(1) != NAK:
-        port.write(ESC)
-        raise Failed('the device does not take the file')
-    port.reset_input_buffer()
-    for i in range(0, len(data), BLOCK):
-        block, number = data[i:i + BLOCK].ljust(BLOCK, b'\0'), i // BLOCK + 1 & 255
-        for _ in range(5):
-            port.write(SOH + bytes((number, 255 - number)) + block + bytes((sum(block) & 255,)))
-            if port.read(1) == ACK:
-                break
-        else:
-            port.write(ESC)
-            raise Failed('the transfer stopped after %d bytes' % i)
-    port.write(EOT)
-    if port.read(1) != ACK:
-        raise Failed('the device did not confirm the end of the file')
+def send(text, data):
+    return device.send(text, data)
 
 def ask(text):
     return input(text).strip()
-
-class Line(str): # a line for the screen, with another text for the log: keys, payments and UIDs do not belong there
-    def __new__(cls, text, log):
-        line = super().__new__(cls, text)
-        line.log = log
-        return line
 
 def path(kind, end):
     return '%s/chameleon-%s-%s.%s' % (OUT, kind.lower(), time.strftime('%Y%m%d-%H%M%S'), end)
@@ -131,7 +74,7 @@ def save_card(s=None):
     config = command('CONFIG?')
     name = store.save(path(config, 'bin'), data)
     print('Saved: ' + name)
-    if config.startswith('MF_CLASSIC') and len(data) in carddump.CLASSIC: # what is in a slot can have gaps, too
+    if config.startswith('MF_CLASSIC') and len(data) in classic_read.carddump.CLASSIC: # what is in a slot can have gaps, too
         save_origins(name, data, ['unknown'] * len(data), 'chameleon_slot')
     if s:
         s.observe('slot.bytes_saved', len(data), 'bytes', scope='slot', source='chameleon', requested=size)
@@ -174,28 +117,12 @@ def record_logins():
 
 def show_logins(s=None):
     can_record()
-    raw = receive('DETECTION?')
-    end, i, logins = int.from_bytes(raw[:2], 'little'), 2, {}
-    while i + 4 <= min(end, len(raw)): # each entry: kind, length, two bytes of time, data
-        entry = raw[i + 4:i + 4 + raw[i + 1]]
-        i += 4 + raw[i + 1]
-        if len(entry) == 22 and entry[0] & 0xF2 == 0x60: # key and flags, sector, UID, nt, nr, ar, at
-            key = entry[2:6].hex(), entry[1], 'AB'[entry[0] & 1]
-            found = logins.setdefault(key, [])
-            if entry[6:10] not in [e[:4] for e in found]:
-                found.append(entry[6:18])
+    count, lines = chameleon_logins.recorded(receive('DETECTION?'))
     if s:
-        s.observe('reader.logins', sum(map(len, logins.values())), 'logins', scope='device_log', source='chameleon')
-    if not logins:
+        s.observe('reader.logins', count, 'logins', scope='device_log', source='chameleon')
+    if not lines:
         print('No logins were recorded.')
         return
-    lines = []
-    for (uid, sector, key), found in sorted(logins.items()):
-        lines.append('# sector %d, key %s, %d different logins' % (sector, key, len(found)))
-        if len(found) > 1: # two logins with the same key are enough to calculate it
-            lines.append(' '.join(['mfkey32v2', uid] + [e[n:n + 4].hex() for e in found[:2] for n in (0, 4, 8)]))
-        else:
-            lines.append('# one more login is needed')
     name = store.save(path('logins', 'txt'), '\n'.join(lines) + '\n')
     if s:
         s.keep(name)
@@ -211,7 +138,7 @@ def live_sniff(s=None):
         ok = put_back(record, *commands)
         failed[0] = failed[0] or not ok
         return ok
-    result = chameleon_sniff.live_sniff(port, command, ask, OUT, restore, serial.SerialException, s)
+    result = chameleon_sniff.live_sniff(device.port, command, ask, OUT, restore, serial.SerialException, s)
     if failed[0]:
         raise Failed('sniffer cleanup is incomplete')
     return result
@@ -240,21 +167,13 @@ def device_log(s=None): # download the whole device log, accumulate it on the ph
         s.keep(binp)
 
 def known_keys(kind): # every dkit key list for this card type (all Proxmark dicts) and your own, without repeats
-    found = {}
-    pats = ('my_%s.dic' % kind, 'my_%s_*.dic' % kind, '%s.dic' % kind, '%s_*.dic' % kind)
-    for path in sorted({p for pat in pats for p in glob.glob(OUT + '/keys/' + pat)}):
-        try:
-            with open(path, 'rb') as f:
-                found.update((bytes.fromhex(m[1].decode()), 0) for m in re.finditer(rb'^[ \t]*((?:[0-9A-Fa-f]{2})+)(?=\s|#|$)', f.read(), re.M))
-        except FileNotFoundError:
-            pass
-    return list(found)
+    return key_lists.known_keys(OUT, kind)
 
 def reader_slot():
     first = command('SETTING?')
     try:
         command('SETTING=1')
-        if command('CONFIG?') not in ('NONE', 'ISO14443A_READER'):
+        if command('CONFIG?') not in ('NONE', chameleon_slots.READER):
             raise Failed('reserved slot 1 is unavailable')
         return first
     except BaseException:
@@ -279,7 +198,7 @@ def put_back(s, *commands): # the settings from before. s gets the result for th
 
 @reader_operation
 def check_keys(s=None):
-    if 'ISO14443A_READER' not in command('CONFIG=?').split(','):
+    if chameleon_slots.READER not in command('CONFIG=?').split(','):
         raise Failed('the firmware on this device cannot read cards')
     keys = known_keys('mfc')
     keys = [k for k in keys if len(k) == 6]
@@ -288,11 +207,19 @@ def check_keys(s=None):
     first = reader_slot()
     before = command('CONFIG?')
     try:
-        command('CONFIG=ISO14443A_READER')
+        command('CONFIG=' + chameleon_slots.READER)
         ask('Hold your MIFARE Classic card to the device and press Enter. ')
         check_card(keys, s)
     finally:
         put_back(s, 'CONFIG=' + before, 'SETTING=' + first)
+
+@reader_operation
+def change_uid(s=None):
+    def gen2(uid):
+        found = classic_read.sector_keys(check, 0, [k for k in known_keys('mfc') if len(k) == 6], {}, uid, Failed)
+        return magic_uid.Gen2(command, read_blocks, [(code, key) for (_, code), key in zip(magic_uid.KEYS, found) if key])
+    magic_uid.run({'1': lambda uid: magic_uid.Gen1a(send_raw, frame, select_card), '2': gen2}, ask, agreed,
+                  lambda: check(0x60, 0, []), lambda text: store.save(path('block0', 'txt'), text), Failed, s)
 
 def check(kind, block, keys): # UID, SAK and the number of the key or NONE
     for _ in range(20):
@@ -331,103 +258,14 @@ def check_card(keys, s=None):
         s.observe('classic.keys_known', sum(not line.endswith('lists') for line in lines), 'keys', scope='sector_keys', requested=len(lines), source='key_check')
         s.keep(name)
 
-SECTORS = {'09': 5, '08': 16, '88': 16, '28': 16, '19': 32, '18': 40, '38': 40, '98': 40}
-
-def sector_block(sector): # the first block of a sector and how many blocks it has
-    return (4 * sector, 4) if sector < 32 else (128 + 16 * (sector - 32), 16)
-
-def dump_size(sectors): # the bytes of a dump with this many sectors
-    first, count = sector_block(sectors - 1)
-    return (first + count) * 16
-
-def clone_config(sak, uid): # the emulation card type that matches the read card
-    sectors = SECTORS.get(sak)
-    if sectors == 5: # MIFARE Classic Mini has a 4 byte UID only
-        return 'MF_CLASSIC_MINI_4B'
-    base = 'MF_CLASSIC_1K' if sectors <= 16 else 'MF_CLASSIC_4K'
-    return base + ('_7B' if len(uid) == 14 else '') # 14 hex digits: a 7 byte UID
-
 def read_blocks(first, count, kind, key): # one READ_MF, a list of blocks or None
     answer = command('READ_MF %02X%02X%02X%s' % (kind, first, count, key.hex().upper()))
     if answer and answer != 'NO DATA' and len(answer) == count * 32:
         return [bytes.fromhex(answer[i * 32:i * 32 + 32]) for i in range(count)]
     return None
 
-def read_sector(first, count, keyA, keyB): # a list of count blocks, each the bytes or None
-    for kind, key in ((0x60, keyA), (0x61, keyB)):
-        if not key:
-            continue
-        out = []
-        for i in range(0, count, 15): # READ_MF reads at most 15 blocks at once
-            part = read_blocks(first + i, min(15, count - i), kind, key)
-            if part is None:
-                break
-            out += part
-        if len(out) == count:
-            return out
-    blocks = [] # a sector can mix the rights of key A and B, so try each block on its own
-    for b in range(count):
-        one = None
-        for kind, key in ((0x60, keyA), (0x61, keyB)):
-            if key and (one := read_blocks(first + b, 1, kind, key)):
-                one = one[0]
-                break
-        blocks.append(one if isinstance(one, bytes) else None)
-    return blocks
-
-def find_sector_keys(sector, keys, found, uid): # key A and B of one sector from the lists
-    first, _ = sector_block(sector)
-    out = {}
-    for name, kind in (('A', 0x60), ('B', 0x61)):
-        tries = list(dict.fromkeys([*found.values(), *keys])) # keys found before come first
-        for i in range(0, len(tries), 40):
-            now, _, number = check(kind, first, tries[i:i + 40])
-            if now != uid:
-                raise Failed('this is another card')
-            if number != 'NONE':
-                out[name] = found[sector, name] = tries[i + int(number)]
-                break
-    return out.get('A'), out.get('B')
-
-def trailer_origins(read, keyA, keyB): # one kind for each byte of the last block of a sector
-    first = ['reconstructed' if keyA else 'unread'] * 6 # a card never shows key A
-    if read is None:
-        return first + ['reconstructed'] * 4 + ['reconstructed' if keyB else 'unread'] * 6
-    rights = carddump.access(read)[3]
-    shown = 'read' if rights in carddump.KEY_B_IS_DATA else 'unread' if rights else 'unknown'
-    return first + ['read'] * 4 + [shown if not keyB or shown == 'read' and read[10:] == keyB else 'reconstructed'] * 6
-
-def read_classic(uid, sectors, keys, say): # the dump, where each byte is from, the found keys and the unread block numbers
-    say('MIFARE Classic, %d sectors. Looking for keys and reading.' % sectors)
-    dump, kinds = bytearray(dump_size(sectors)), []
-    found, unread = {}, []
-    for sector in range(sectors):
-        first, count = sector_block(sector)
-        keyA, keyB = find_sector_keys(sector, keys, found, uid)
-        blocks = read_sector(first, count, keyA, keyB) if (keyA or keyB) else [None] * count
-        missing = []
-        for b, block in enumerate(blocks):
-            if block is None:
-                unread.append(first + b)
-                missing.append(first + b)
-            else:
-                dump[(first + b) * 16:(first + b) * 16 + 16] = block
-        trailer = bytearray(dump[(first + count - 1) * 16:(first + count - 1) * 16 + 16])
-        if blocks[count - 1] is None: # the card did not give the trailer: default rights
-            trailer[6:10] = b'\xff\x07\x80\x69'
-        if keyA:
-            trailer[0:6] = keyA # a read of the trailer hides key A
-        if keyB:
-            trailer[10:16] = keyB
-        dump[(first + count - 1) * 16:(first + count - 1) * 16 + 16] = trailer
-        for block in blocks[:-1]:
-            kinds += ['unread' if block is None else 'read'] * 16
-        kinds += trailer_origins(blocks[-1], keyA, keyB)
-        gaps = ', blocks %s stay zero' % ' '.join(map(str, missing)) if missing else ''
-        say(Line('  sector %2d: key A %s, key B %s%s' % (sector,
-            keyA.hex().upper() if keyA else '-', keyB.hex().upper() if keyB else '-', gaps),
-            '  sector %2d: key A %s, key B %s%s' % (sector, 'known' if keyA else '-', 'known' if keyB else '-', gaps)))
-    return bytes(dump), kinds, found, unread
+def read_classic(uid, sectors, keys, say):
+    return classic_read.read(check, read_blocks, uid, sectors, keys, say, Failed)
 
 def slots(): # the numbers of all slots of the device
     return list(slot_manager().inventory())
@@ -460,44 +298,17 @@ def store_slot(every, reader, config, dump, say, s=None):
 # ISO 14443-4, needs a firmware that waits long enough: 2026-12-28+Classic6 or newer. The
 # field stays on between two SEND, so the phone can send the blocks one by one.
 
-def crc_a(data):
-    crc = 0x6363
-    for x in data:
-        x ^= crc & 255
-        x ^= x << 4 & 255
-        crc = crc >> 8 ^ x << 8 ^ x << 3 ^ x >> 4
-    return bytes((crc & 255, crc >> 8 & 255))
-
 def frame(data, crc=True): # the answer of the card or None
-    answer = command('SEND ' + (data + crc_a(data) if crc else data).hex().upper())
-    if not answer or not re.fullmatch('(?:[0-9A-F]{2})+', answer):
-        return None
-    port.readline() # number of bits
-    if port.readline().strip() != b'PARITY OK':
-        return None
-    answer = bytes.fromhex(answer)
-    if not crc:
-        return answer
-    return answer[:-2] if len(answer) > 2 and crc_a(answer[:-2]) == answer[-2:] else None
+    return device.frame(data, crc)
 
 def select_card(): # True if a card is selected
-    command('FIELD=0')
-    time.sleep(0.02)
-    command('FIELD=1')
-    time.sleep(0.02)
-    # the first frame goes out before the card has power
-    if not any(frame(b'\x52', False) for _ in range(3)):
-        return False
-    for level in (0x93, 0x95, 0x97):
-        part = frame(bytes((level, 0x20)), False)
-        if not part or len(part) != 5:
-            return False
-        sak = frame(bytes((level, 0x70)) + part)
-        if not sak:
-            return False
-        if not sak[0] & 4:
-            return True
-    return False
+    return device.select_card()
+
+def send_raw(data, bits): # exactly these bits. What comes back is only shown: many short answers are lost
+    answer = command(magic_uid.raw_command(data, bits))
+    if answer and answer != 'NO DATA':
+        device.port.readline() # number of bits
+    return answer
 
 class IsoCard(iso_dep.Card):
     def __init__(self):
@@ -659,9 +470,18 @@ def clone_emv(apps, uid, ppse, ats, every, reader, say, s=None, *, directory_sta
 
 
 def bank_card(card, uid, every, reader, say, s=None): # False if it is another card
-    ppse, directory_status = emv.response(card, emv.select_command(emv.PPSE))
+    discovery = emv.discover(card)  # one directory selection; its evidence also feeds the clone image
+    directory = next((r for r in discovery['responses'] if r['scope'] == 'directory'), None)
+    ppse = bytes.fromhex(directory['data']) if directory else b''
+    directory_status = directory['status'] if directory else None
     say('  Reading public payment data can change card counters; no payment is requested.')
-    apps = emv.read_card(card)
+    apps = []
+    for name in discovery['names']:
+        app = emv.read_application(card, name)
+        if app is not None:
+            app['discovery'] = {key: value for key, value in discovery.items() if key != 'names'}
+            apps.append(app)
+    emv_keys.inspect(apps, OUT, s)
     for app in apps:
         say(Line('  %s %s, card %s, valid until %s, %d records' % (app['aid'], app['label'], emv.masked(app['number']),
             app['expiry'][2:] + '/' + app['expiry'][:2] if app['expiry'] else '-', len(app['records'])),
@@ -673,6 +493,8 @@ def bank_card(card, uid, every, reader, say, s=None): # False if it is another c
             say('  Payments: %d' % len(lines))
             for line in lines:
                 say(Line('    ' + ', '.join('%s %s' % x for x in line.items()), ''))
+        for line in emv_keys.lines(app['rsa_keys']):
+            say('  ' + line)
     if apps:
         if s:
             s.observe('card.type', 'payment_card', scope='card', source='chameleon')
@@ -680,69 +502,52 @@ def bank_card(card, uid, every, reader, say, s=None): # False if it is another c
         clone_emv(apps, uid, ppse, getattr(card, 'ats', b''), every, reader, say, s, directory_status=directory_status)
     return bool(apps)
 
-NTAG_PAGES = {0x11: 135} # GET_VERSION storage-size byte -> page count. 0x11 = NTAG215 (540 bytes)
+def keep_dump(kind, name, fields, config, dump, kinds, unit, size, every, reader, say, s=None, **more): # a read card: on the phone, then in a slot
+    total, missing = len(dump) // size, sum('unread' in kinds[i:i + size] for i in range(0, len(dump), size))
+    path = captures.native(os.path.join(OUT, 'auto'), kind, fields, dump, s,
+                           coverage='partial' if missing else 'complete', data=dump, kinds=kinds, **more)
+    if not save_origins(path, dump, kinds, 'chameleon_auto') and s:
+        s.warn('origins_not_saved')
+    if config in command('CONFIG=?').split(','):
+        slot = store_slot(every, reader, config, dump, say, s)
+        where = 'slot %d as %s' % (slot, config) if slot is not None else 'slot storage pending'
+    else:
+        where = 'no slot: this firmware has no %s' % (config or 'emulation of this type')
+        if s:
+            s.observe('slot.storage', None, scope='capture', source='chameleon', coverage='unavailable', reason='no_config')
+    if s:
+        s.observe('card.type', kind, scope='card', source='chameleon')
+        s.observe('card.%s_read' % unit, total - missing, unit, scope='card', requested=total, source='chameleon',
+                  **({'coverage': 'partial', 'reason': 'not_readable'} if missing else {}))
+    text = '  %s, %d of %d %s%s. %s' % (name, total - missing, total, unit, ', %d %s unread' % (missing, unit) if missing else '', where)
+    say(Line('%s and %s.' % (text, path), text + ' and saved at %s.' % path[-19:-4]))
 
-def read_ntag(pages): # the full dump by raw READ (0x30), four pages at a time; unread pages stay zero
-    dump, unread = bytearray(pages * 4), []
-    page = 0
-    while page < pages:
-        answer = None
-        for _ in range(4): # marginal coupling drops frames, so retry a READ before giving up on the pages
-            answer = frame(bytes((0x30, page & 0xFF)))
-            if answer and len(answer) == 16:
-                break
-            answer = None
-            if not select_card(): # a NAK halts the card, so select again before the next try
-                break
-        if answer:
-            n = min(16, pages * 4 - page * 4) # READ returns four pages, the last chunk needs fewer
-            dump[page * 4:page * 4 + n] = answer[:n]
-        else: # a protected page NAKs even after retries: note the gap and check the card still answers
-            unread += [p for p in range(page, min(page + 4, pages))]
-            if not select_card():
-                unread += [p for p in range(page + 4, pages)]
-                break
-        page += 4
-    return bytes(dump), unread
-
-def handle_ntag(uid, say, every, reader, s=None): # full NTAG215 dump into an emulation slot
+def handle_ultralight(uid, say, every, reader, s=None): # MIFARE Ultralight and NTAG: all readable pages into a slot
     try:
         if not any(select_card() for _ in range(30)):
             say('  The card could not be selected.')
             return
-        version = None
-        for _ in range(5): # a dropped or garbled GET_VERSION must not be mistaken for a non-NTAG215 card
-            version = frame(b'\x60') # GET_VERSION
-            if version and len(version) >= 7 and version[2] == 0x04:
-                break
-            select_card()
-        pages = NTAG_PAGES.get(version[6]) if version and len(version) >= 7 and version[2] == 0x04 else None
+        name, pages, config, version = ultralight.identify(frame, select_card)
         if not pages:
-            chameleon_slots.capture(os.path.join(OUT, 'auto'), 'ultralight', {'uid': uid, 'version': version}, session=s)
-            say('  Ultralight-family metadata saved; this type has no supported archive slot.')
+            chameleon_slots.capture(os.path.join(OUT, 'auto'), 'type2', {'uid': uid, 'version': version}, session=s)
+            say('  %s. Its metadata is saved, there is no slot for it.' % name)
             if s:
-                s.observe('card.type', None, scope='card', coverage='unsupported', reason='not_ntag215', source='chameleon')
+                s.observe('card.type', None, scope='card', coverage='unsupported', reason='unknown_size', source='chameleon')
             return
-        select_card() # start the read from a clean select
-        dump, unread = read_ntag(pages)
-        command('FIELD=0')
-        total = len(dump) // 4
+        key, select = None, select_card
+        if pages == 48:
+            keys = [k for k in known_keys('mfulc') if len(k) == 16]
+            say('  %s. Checking %d known keys.' % (name, len(keys)))
+            key = ultralight.known_key(frame, select_card, keys)
+            if key: # the login ends with each new selection
+                select = lambda: ultralight.login(frame, select_card, key)
+        select() # start the read from a clean selection
+        dump, unread = ultralight.read(frame, select, pages)
         kinds = ['unread' if i // 4 in unread else 'read' for i in range(len(dump))]
-        name = captures.native(os.path.join(OUT, 'auto'), 'ntag215', {'uid': uid}, dump, s,
-                               coverage='partial' if unread else 'complete', data=dump, kinds=kinds)
-        save_origins(name, dump, kinds, 'chameleon_auto')
-        if 'NTAG215' in command('CONFIG=?').split(','):
-            slot = store_slot(every, reader, 'NTAG215', dump, say, s)
-            where = 'slot %d as NTAG215' % slot if slot is not None else 'slot storage pending'
-        else:
-            where = 'no slot: this firmware has no NTAG215'
-        if s:
-            more = {'coverage': 'partial', 'reason': 'pages_not_readable'} if unread else {}
-            s.observe('card.type', 'ntag215', scope='card', source='chameleon')
-            s.observe('ntag.pages_read', total - len(unread), 'pages', scope='card', requested=total, source='chameleon', **more)
-        gaps = ', %d pages unread' % len(unread) if unread else ''
-        text = '  NTAG215, %d of %d pages%s. %s' % (total - len(unread), total, gaps, where)
-        say(Line('%s and %s.' % (text, name), text + ' and saved at %s.' % name[-19:-4]))
+        if key:
+            dump, kinds = ultralight.with_key(dump, kinds, key)
+        command('FIELD=0')
+        keep_dump('ntag215' if config == 'NTAG215' else 'type2', name, {'uid': uid}, config, dump, kinds, 'pages', 4, every, reader, say, s)
     finally:
         command('FIELD=0')
 
@@ -762,7 +567,7 @@ def read_iso(uid, every, reader, say, keys, s):
                 s.observe('card.type', 'iso14443_4_a', scope='card', coverage='unsupported', reason='not_recognized', source='chameleon')
     finally:
         command('SETTING=%s' % reader) # cloning changed the active slot; put the reader back
-        command('CONFIG=ISO14443A_READER')
+        command('CONFIG=' + chameleon_slots.READER)
         command('FIELD=0')
 
 def handle_card(uid, sak, keys, every, reader, say, desfire_keys=(), s=None, full=False):
@@ -773,7 +578,7 @@ def handle_card(uid, sak, keys, every, reader, say, desfire_keys=(), s=None, ful
         if int(sak, 16) & 0x20:
             handle_iso(uid, every, reader, say, desfire_keys, s, full=full)
         elif int(sak, 16) == 0:
-            handle_ntag(uid, say, every, reader, s)
+            handle_ultralight(uid, say, every, reader, s)
         else:
             chameleon_slots.capture(os.path.join(OUT, 'auto'), 'unknown', {'uid': uid, 'sak': sak}, session=s)
             say('  Available card metadata saved; slot storage is pending because no archive configuration is available.')
@@ -798,7 +603,7 @@ def handle_card(uid, sak, keys, every, reader, say, desfire_keys=(), s=None, ful
     else:
         where = 'no slot: this firmware has no %s' % config
     command('SETTING=%s' % reader)
-    command('CONFIG=ISO14443A_READER')
+    command('CONFIG=' + chameleon_slots.READER)
     gaps = ', %d blocks unread (%s)' % (len(unread), ' '.join(map(str, unread))) if unread else ''
     text = '  %d of %d keys%s. %s' % (len(found), sectors * 2, gaps, where)
     say(Line('%s and %s.' % (text, name), text + ' and saved at %s.' % name[-19:-4]))
@@ -821,7 +626,7 @@ def auto(full=False):
             raise Failed('the required cleanup record could not be saved')
 
 def auto_read(done, full=False):
-    if 'ISO14443A_READER' not in command('CONFIG=?').split(','):
+    if chameleon_slots.READER not in command('CONFIG=?').split(','):
         raise Failed('the firmware on this device cannot read cards')
     keys = [k for k in known_keys('mfc') if len(k) == 6]
     if not keys:
@@ -848,7 +653,7 @@ def auto_read(done, full=False):
             pass
         if green:
             command('LEDGREEN=CODEC_RX')
-        command('CONFIG=ISO14443A_READER')
+        command('CONFIG=' + chameleon_slots.READER)
         say('Auto mode. Hold a card to the device; it reads, clones and saves private captures. Ctrl+C ends it.')
         say('Raw APDU journal: ' + ('enabled, private' if full else 'disabled; captures are still preserved'))
         seen = None
@@ -875,7 +680,7 @@ def auto_read(done, full=False):
             except Failed as e:
                 say('  not done: %s.' % e)
             command('SETTING=%s' % reader)
-            command('CONFIG=ISO14443A_READER')
+            command('CONFIG=' + chameleon_slots.READER)
     finally:
         back = put_back(None, *(['LEDGREEN=' + green] if green else []), 'SETTING=%s' % reader, 'CONFIG=' + before)
         log.close()
@@ -893,12 +698,12 @@ def type_commands():
             print('This transfers a file, use the menu.')
             continue
         if word in ('UPGRADE', 'RESET'): # both disconnect it without an answer
-            port.write(word.encode() + b'\r')
-            port.flush()
+            device.port.write(word.encode() + b'\r')
+            device.port.flush()
             raise SystemExit('The device disconnects.' + (
                 ' To write the firmware see /opt/chameleon-mini/README.md.' if word == 'UPGRADE' else ''))
         try:
-            reader_io = word in ('READ_MF', 'WRITE_MF') and command('CONFIG?') == 'ISO14443A_READER'
+            reader_io = word in ('READ_MF', 'WRITE_MF') and command('CONFIG?') == chameleon_slots.READER
             if not (reader_io or text.upper().endswith('?') or word in ('HELP', 'SETTING', 'LOGMODE', 'LOGSTORE', 'LOGCLEAR', 'FIELD')):
                 slot_manager().writable()
             print(command(text) or 'OK')
@@ -906,7 +711,7 @@ def type_commands():
             print(e)
 
 def build_menu(configs): # only the items that the firmware on this device can do
-    reader = 'ISO14443A_READER' in configs
+    reader = chameleon_slots.READER in configs
     items = []
     if reader:
         items.append(('auto: read, clone and log cards', auto))
@@ -918,7 +723,8 @@ def build_menu(configs): # only the items that the firmware on this device can d
         items += [('record the logins of a reader', record_logins),
                   ('show the recorded logins', show_logins)]
     if reader:
-        items.append(('check a MIFARE Classic card for known keys', check_keys))
+        items += [('check a MIFARE Classic card for known keys', check_keys),
+                  ('change the UID of a magic MIFARE Classic card', change_uid)]
     if 'ISO14443A_SNIFF' in configs:
         items.append(('live sniff to the phone', live_sniff))
     items.append(('download and accumulate the device log', device_log))
@@ -944,7 +750,7 @@ def main():
             if not n.isdigit() or not 1 <= int(n) <= len(menu):
                 raise Failed('there is no ' + n)
             action = menu[int(n) - 1][1]
-            if action in (save_card, show_logins, check_keys, live_sniff, device_log):
+            if action in (save_card, show_logins, check_keys, change_uid, live_sniff, device_log):
                 with Session('rfid', 'chameleon', OUT, required=True) as s:
                     s.know('adapter_model', 'Chameleon', 'usb_id')
                     s.know('firmware_version', command('VERSION?'), 'device_answer')
@@ -958,21 +764,27 @@ def main():
                 raise
             print('Not done: %s.' % e)
 
-def cli():
-    global port
+def device_port(): # the explicit port, or the sole connected Chameleon; never a guess among several
     if len(sys.argv) > 1:
-        name = sys.argv[1]
-    else:
-        found = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x16D0, 0x04B2)]
-        if not found:
-            sys.exit('No ChameleonMini or ChameleonTiny was found. Connect it, the Mini switched on.\n'
-                     'If it is in its bootloader, see /opt/chameleon-mini/README.md.')
-        name = found[0]
+        return sys.argv[1]
+    found = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x16D0, 0x04B2)]
+    if not found:
+        sys.exit('No ChameleonMini or ChameleonTiny was found. Connect it, the Mini switched on.\n'
+                 'If it is in its bootloader, see /opt/chameleon-mini/README.md.')
+    if len(found) > 1:
+        sys.exit('More than one ChameleonMini or ChameleonTiny is connected (%s). Give the exact '
+                 'port, for example: chameleon.py %s' % (', '.join(found), found[0]))
+    return found[0]
+
+def cli():
+    global device
+    name = device_port()
+    device = Device(OUT)
     for number in (signal.SIGHUP, signal.SIGTERM): # so that the settings come back if the window is closed
         signal.signal(number, closed)
     try:
-        with slot_manager().lease(), serial.Serial(name, 115200, timeout=6) as port:
-            port.write(ESC) # clears idle terminal input; pending commands finish through their own timeout
+        with device.slot_manager().lease(), serial.Serial(name, 115200, timeout=6) as device.port:
+            device.port.write(ESC) # clears idle terminal input; pending commands finish through their own timeout
             main()
     except (KeyboardInterrupt, EOFError):
         print()

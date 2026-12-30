@@ -64,14 +64,15 @@ is "no checksum" "$(PATH="$T/stub:$PATH"; stage_from "$T/src" reports)" "DIE can
 # --- the installer
 installer reports; is "the first tool" "$? $(there)" "0 phone/reports"; is "its icon" "$(cd "$ICONS_AT" && find . -type f | sort | paste -sd ' ')" "./applications/dkit-reports.desktop ./icons/dkit/reports.svg"
 is "the commands" "$(readlink "$BIN/dkit") $(readlink "$BIN/mon")" "$DEST/dkit.sh $DEST/dkit.sh"
+is "the Tab key" "$(readlink "$ICONS_AT/bash-completion/completions/dkit") $(readlink "$ICONS_AT/bash-completion/completions/mon")" "$DEST/lib/completion.sh $DEST/lib/completion.sh"
 has "the icon starts it by its name" "^Exec=kgx -- $BIN/dkit reports\$" "$ICONS_AT/applications/dkit-reports.desktop"
 drop=(); [ "$(id -u)" != 0 ] || { chmod 755 "$T"; drop=(setpriv --reuid=65534 --clear-groups); }
 is "it runs with nothing else, as a user, from another folder" "$(cd / && "${drop[@]}" env OUT="$T/none" python3 -I -B "$DEST/apps/phone/reports.py" list 2>&1 | cut -c 1-20)" "There are no records"
 installer crash smart-card nmap nmap; is "more tools" "$? $(there)" "0 cards/smart-card network/nmap phone/crash phone/reports"
 has "the service has the path" "^ExecStart=/usr/bin/python3 $DEST/apps/phone/crash.py save\$" "$UNIT"; has "the reader, too" "^Environment=LD_PRELOAD=$DEST/apps/cards/smart-card.so\$" "$SHIM"
-has "settings" "^systemctl enable -q dkit-crash.service" "$T/log"; has "packages once" "^apt-get -y .* iw less pcscd .* nmap\$" "$T/log"
+has "settings" "^systemctl enable -q dkit-crash.service" "$T/log"; has "packages once" "^apt-get -y .* bash-completion iw less pcscd .* nmap\$" "$T/log"
 installer; is "all tools" "$? $(there | wc -w)" "0 $(wc -w <<< "$SOME")"
-installer --remove; is "removed" "$? $(find "$T/sys" ! -type d | wc -l)" "0 0"; is "recordings stay" "$(cat "$T/home/dkit-data/card.bin")" secret
+installer --remove; is "removed" "$? $(find "$T/sys" ! -type d | wc -l) $(ls -d "$ICONS_AT/bash-completion" 2>/dev/null)" "0 0 "; is "recordings stay" "$(cat "$T/home/dkit-data/card.bin")" secret
 
 installer reports crash smart-card; echo "# new" >> "$T/src/apps/cards/smart-card.sh"; echo "# new" >> "$T/src/lib/store.py"; echo old > "$SHIM"; echo old > "$UNIT"
 installer nmap; is "the others are updated" "$? $(there) $(tail -qn 1 "$DEST/apps/cards/smart-card.sh" "$DEST/lib/store.py" | paste -sd ' ')" "0 cards/smart-card network/nmap phone/crash phone/reports # new # new"
@@ -103,6 +104,7 @@ echo 'from lib.cards import nothing' >> "$T/src/lib/store.py"; unchanged "a file
 is "the folder itself is back" "$(tail -n 1 "$DEST/apps/phone/reports.py" | grep -c newer)" 0; rm -rf "${DEST:?}".??????
 mv "$DEST" "$T/kept"; mkdir "$DEST.abcdef"; cp -r "$T/kept" "$DEST.abcdef/old"; unchanged "cut off by a power loss" "sudo mv $DEST.abcdef/old $DEST"; rm -r "${DEST:?}.abcdef"; mv "$T/kept" "$DEST"
 rm "$BIN/mon"; echo mine > "$BIN/mon"; unchanged "a command of somebody else" "mon belongs to something else"; rm "$BIN/mon"; ln -s "$DEST/dkit.sh" "$BIN/mon"
+f="$ICONS_AT/bash-completion/completions/dkit"; rm "$f"; echo mine > "$f"; unchanged "a Tab key of somebody else" "completions/dkit belongs to something else"; rm "$f"; installer nmap; is "it is put there again" "$? $(readlink "$f")" "0 $DEST/lib/completion.sh"
 installer nothing; has "unknown tool" "there is no tool nothing" "$T/out"; installer ../phone/crash; has "a path is no tool" "unknown option" "$T/out"; installer mon; has "mon is no tool" "there is no tool mon" "$T/out"
 mv "$T/src/apps" "$T/apps"; mkdir "$T/src/apps"; unchanged "an empty repository" "is not complete"; rmdir "$T/src/apps"; mv "$T/apps" "$T/src/apps"
 mkdir -p "$T/sys/run/dkit"; printf 'boot\t%s\nowner\tmanual\n' "$(cat /proc/sys/kernel/random/boot_id)" > "$T/sys/run/dkit/wifi"

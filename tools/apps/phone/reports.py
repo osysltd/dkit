@@ -4,7 +4,7 @@
 import argparse, datetime, html, json, os, pathlib, re, shutil, sys, textwrap
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
 from lib import session, store
-from lib.cards import carddump, nfc_capabilities
+from lib.cards import carddump, capabilities as card_capabilities
 from lib.reports import results
 from lib.session import Damaged
 
@@ -16,8 +16,10 @@ NAMES = { # code: what it means on the screen
     'desfire.applications': 'Applications', 'desfire.keys_checked': 'Keys checked', 'desfire.keys_known': 'Known keys',
     'document.groups_compared': 'Data groups compared with their checksum', 'document.mismatches': 'Data groups that do not fit',
     'document.group_list': 'List of the data groups', 'document.issuer_signature': 'Signature of the issuer',
+    'document.chip_authentication': 'Chip Authentication', 'document.active_authentication': 'Active Authentication',
     'document.groups_listed': 'Data groups on the chip', 'document.groups_saved': 'Data groups saved', 'ndef.records': 'NFC records',
-    'payment.applications': 'Payment applications', 'payment.records': 'Records of the card', 'type2.pages_saved': 'Pages in the file',
+    'payment.applications': 'Payment applications', 'payment.records': 'Records of the card',
+    'payment.keys_checked': 'RSA keys checked', 'payment.keys_weak': 'Weak RSA keys', 'type2.pages_saved': 'Pages in the file',
     'scan.devices': 'Devices', 'scan.named': 'Devices with a name', 'scan.seconds': 'Length', 'gatt.values_read': 'Values read', 'gatt.services': 'Services',
     'sdp.records': 'Services', 'recording.files': 'Files', 'capture.packets': 'Packets', 'capture.packets_shortened': 'Packets saved only in part',
     'capture.seconds': 'Length', 'capture.dropped': 'Lost packets, as the file reports', 'capture.pauses': 'Pauses over %d s' % results.capture.PAUSE,
@@ -339,7 +341,7 @@ def menu():
             say('Not done: %s.' % (getattr(e, 'strerror', None) or e))
 
 def capabilities():
-    nfc_capabilities.show(nfc_capabilities.collect())
+    card_capabilities.show(card_capabilities.collect())
     print('\nSoftware format catalog (does not establish hardware support):')
     for name, known, decoded, _ in results.NFC_TYPES:
         print(name)
@@ -353,7 +355,7 @@ def main(args):
     sub = p.add_subparsers(dest='command', required=True)
     c = sub.add_parser('list', help='the records, the newest first')
     c.add_argument('--domain', choices=session.DOMAINS)
-    c.add_argument('--source', help='name of the tool, for example nfc')
+    c.add_argument('--source', help='name of the tool, for example cards')
     c.add_argument('--status', choices=STATES)
     c.add_argument('--since', type=day, metavar='YYYY-MM-DD')
     c.add_argument('--until', type=day, metavar='YYYY-MM-DD')

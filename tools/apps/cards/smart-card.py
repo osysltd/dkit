@@ -27,11 +27,10 @@ def wait(seconds=60, wanted=None):
     end, said = time.monotonic() + remaining(seconds), None
     while time.monotonic() < end:
         found = readers(timeout=min(5, max(.001, end - time.monotonic())))
-        names = [str(reader) for reader in found]
         if wanted is not None:
-            if names.count(wanted) != 1:
+            found = pcsc_ownership.select(found, wanted)
+            if len(found) != 1:
                 raise ValueError('The selected reader is missing or ambiguous; no other reader is used.')
-            found = [reader for reader in found if str(reader) == wanted]
         elif len(found) > 1:
             raise ValueError('More than one reader is connected. Use --list-readers and --reader with its exact name.')
         for reader in found:
@@ -259,32 +258,19 @@ def read_report(reader, card, s, record):
     s.observe('payment.discovery', discovery['status'], scope='configured_or_directory_applications', source='card_reader',
               **({'coverage': 'partial', 'reason': 'discovery_incomplete'} if discovery['coverage'] == 'partial' else {}))
     if names:
+        # Specialist inventory only: list the payment directory, never GPO or read records.
+        # General EMV reading lives in Cards (dkit cards --backend pcsc --profile emv).
         show('Kind    bank card')
-        show(emv.INSPECTION_NOTICE)
-        read_count, partial = 0, discovery['coverage'] == 'partial'
         for name in names:
-            identifier = 'application.' + name.hex()
-            record.request(identifier)
-            app = emv.read_application(apdu, name)
-            if not app:
-                partial = True
-                record.observe(identifier, coverage='unavailable', reason='application_not_read')
-                show('  An application could not be read.')
-                continue
-            read_count += 1
-            record.observe(identifier, value=app, coverage=app['coverage'],
-                           reason='application_partial' if app['coverage'] == 'partial' else None)
-            line = '  %-16s %%s  valid to %s  %d records' % (app['label'] or app['aid'], app['expiry'] or '-', len(app['records']))
-            show('  Application %d: %d records captured.' % (read_count, len(app['records'])), line % (app['number'] or '-'))
-            if app.get('coverage') == 'partial':
-                partial = True
-                show('  Partial read: ' + ', '.join(dict.fromkeys(x['reason'] for x in app['issues'])))
-            details += ['', app['aid']] + ['  %s = %s' % x for x in sorted(app['tags'].items())]
-            for p in app['payments'] or []:
-                details.append('  payment ' + ', '.join('%s %s' % x for x in p.items()))
-        s.observe('card.type', 'payment_card', scope='card')
-        s.observe('payment.applications', read_count, 'applications', scope='card', requested=len(names),
-                  **({'coverage': 'partial', 'reason': 'emv_read_incomplete'} if partial else {}))
+            record.observe('application.' + name.hex(), value={'aid': name.hex().upper()})
+            show('  Payment application present.', '  Payment application %s' % name.hex().upper())
+        show('  This reader lists the directory only; it sends no GPO and reads no records.')
+        show('  Read it explicitly with Cards: dkit cards --backend pcsc --profile emv.',
+             '  Read it explicitly with Cards: dkit cards --backend pcsc --profile emv --reader "%s"' % reader)
+        s.observe('card.type', 'payment_card', scope='card', source='card_reader')
+        s.observe('payment.applications', len(names), 'applications', scope='configured_or_directory_applications',
+                  source='card_reader',
+                  **({'coverage': 'partial', 'reason': 'discovery_incomplete'} if discovery['coverage'] == 'partial' else {}))
         card.handoff()
     else:
         found = []

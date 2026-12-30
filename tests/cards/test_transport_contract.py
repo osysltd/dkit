@@ -32,21 +32,21 @@ gi, repository = types.ModuleType('gi'), types.ModuleType('gi.repository')
 repository.Gio = types.SimpleNamespace()
 repository.GLib = types.SimpleNamespace(Error=type('Error', (Exception,), {}), Variant=lambda *args: args[-1])
 with mock.patch.dict(sys.modules, {'gi': gi, 'gi.repository': repository}):
-    nfc = load('nfc_transport_test', ROOT / 'tools/apps/cards/nfc.py')
+    nfc = load('nfc_transport_test', ROOT / 'tools/apps/cards/cards.py')
 sent = []
 def transmit(tag, *parts):
     sent.append(parts)
     return (b'', 0x6C03) if len(sent) == 1 else (b'yes', 0x9000)
-nfc.transmit = transmit
-reply = nfc.sender('tag')(bytes.fromhex('01A4040001AA00'))
+nfc.nfcd_transport.transmit = transmit
+reply = nfc.nfcd_transport.sender('tag')(bytes.fromhex('01A4040001AA00'))
 ok('6C retains command data and channel', reply == b'yes\x90\0' and sent[1] == (1, 0xA4, 4, 0, b'\xAA', 3), sent)
 
 sent.clear()
 def pieces(tag, *parts):
     sent.append(parts)
     return (b'a', 0x6101) if len(sent) == 1 else (b'b', 0x9000)
-nfc.transmit = pieces
-reply = nfc.sender('tag')(bytes.fromhex('02CA000000'))
+nfc.nfcd_transport.transmit = pieces
+reply = nfc.nfcd_transport.sender('tag')(bytes.fromhex('02CA000000'))
 ok('GET RESPONSE preserves logical channel', reply == b'ab\x90\0' and sent[1][0] == 2, sent)
 
 card = iso_dep.Card.__new__(iso_dep.Card)
@@ -108,7 +108,7 @@ except TimeoutError:
     bounded = True
 ok('expired exchange prevents another send', bounded and len(sent) == 1)
 ok('exact exchange does not follow a continuation', apdu.exchange(bytes.fromhex('00CA000000'), lambda: b'\x61\x01') == b'\x61\x01')
-for malformed in (b'\0', bytes.fromhex('00CA0000000001')):
+for malformed in (b'\0', bytes.fromhex('00CA00000000020A')):
     sent = []
     try:
         apdu.logical(malformed, lambda data: sent.append(data))
@@ -156,10 +156,10 @@ gdbus() {
         *'<true>'*) echo '(true,)';;
         *) echo '(false,)';; esac
 }
-python3() { case "$1" in */nfc.py) return 7;; *) return 0;; esac; }
+python3() { case "$1" in */cards.py) return 7;; *) return 0;; esac; }
 run
 '''
-    result = subprocess.run(['bash', '-c', script, 'fixture', str(ROOT / 'tools/apps/cards/nfc.sh'),
+    result = subprocess.run(['bash', '-c', script, 'fixture', str(ROOT / 'tools/apps/cards/cards.sh'),
                              str(ROOT), temporary], text=True, capture_output=True)
     ok('wrapper preserves a failing child', result.returncode == 7, result)
 
@@ -179,8 +179,8 @@ run
     def application(trust_store=None, full=False):
         with nfc.record() as record:
             ids.append(record.id)
-    with mock.patch.object(nfc, 'identity', return_value='fixture-daemon'), mock.patch.object(nfc, 'power', side_effect=power), \
-         mock.patch.object(nfc, 'nfc', side_effect=mode), mock.patch.object(nfc.nfc_lifecycle, 'Lease', side_effect=local_lease), \
+    with mock.patch.object(nfc.nfcd_transport, 'identity', return_value='fixture-daemon'), mock.patch.object(nfc.nfcd_transport, 'power', side_effect=power), \
+         mock.patch.object(nfc.nfcd_transport, 'call', side_effect=mode), mock.patch.object(nfc.nfc_lifecycle, 'Lease', side_effect=local_lease), \
          mock.patch.object(nfc.nfc_lifecycle, 'ScreenInhibitor', side_effect=lambda *args: contextlib.nullcontext(types.SimpleNamespace(close=lambda: None))), \
          mock.patch.object(nfc, 'main', side_effect=application), mock.patch.object(nfc, 'OUT', temporary):
         nfc.execute(['read'])

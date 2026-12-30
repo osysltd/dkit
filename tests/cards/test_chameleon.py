@@ -16,6 +16,20 @@ ns = {'__name__': 'cham', '__file__': SRC}
 exec(compile(code, SRC, 'exec'), ns)
 Failed = ns['Failed']
 
+class _Proxy(ns['Device']):  # slot_manager and frame drive whatever command/send/receive/port/OUT the test injects
+    @property
+    def port(self): return ns.get('port')
+    @port.setter
+    def port(self, value): pass
+    @property
+    def OUT(self): return ns.get('OUT')
+    @OUT.setter
+    def OUT(self, value): pass
+    def command(self, t): return ns['command'](t)
+    def send(self, t, d): return ns['send'](t, d)
+    def receive(self, t): return ns['receive'](t)
+ns['device'] = _Proxy()
+
 def images():
     return glob.glob(OUT + '/auto/captures/*/artifacts/*.bin')
 
@@ -38,14 +52,14 @@ def make_card(sectors):
 
 def sim(sectors, uid='AABBCCDD', sak='08'):
     mem, keys = make_card(sectors)
-    state = {'setting': '1', 'config': 'ISO14443A_READER', 'configs': {'1': 'ISO14443A_READER'}, 'uploaded': {}}
+    state = {'setting': '1', 'config': 'HF_READER', 'configs': {'1': 'HF_READER'}, 'uploaded': {}}
     def block_of(block):
         return next(s for s in keys if (sector_first(s) <= block < sector_first(s) + (4 if s < 32 else 16)))
     def sector_first(s):
         return 4 * s if s < 32 else 128 + 16 * (s - 32)
     def command(text):
         t = text.strip()
-        if t == 'CONFIG=?': return 'NONE,ISO14443A_READER,ISO14443A_SNIFF,MF_CLASSIC_MINI_4B,MF_CLASSIC_1K,MF_CLASSIC_1K_7B,MF_CLASSIC_4K,MF_CLASSIC_4K_7B,MF_DETECTION_1K'
+        if t == 'CONFIG=?': return 'NONE,HF_READER,ISO14443A_SNIFF,MF_CLASSIC_MINI_4B,MF_CLASSIC_1K,MF_CLASSIC_1K_7B,MF_CLASSIC_4K,MF_CLASSIC_4K_7B,MF_DETECTION_1K'
         if t == 'SETTING?': return state['setting']
         if t.startswith('SETTING='):
             if not 1 <= int(t[8:]) <= 8: raise Failed('invalid parameter')
@@ -112,7 +126,7 @@ ok('sector 7 has nothing from the card', all(spread(b) == [{'unread'}] * 3 for b
 ok('other sectors are read, found keys are not', spread(4) == [{'read'}] * 3 and spread(7) == [{'reconstructed'}, {'read'}, {'read'}], spread(7)) # these rights show key B
 full = bytes.fromhex('000000000000FF078069') + bytes(range(6)) # key B can be read with these rights
 closed = bytes.fromhex('0000000000007F078869') + bytes(6)
-T = ns['trailer_origins']
+T = ns['classic_read'].trailer_origins
 ok('key B that the card shows', T(full, None, None) == ['unread'] * 6 + ['read'] * 10 and T(full, b'123456', bytes(range(6)))[10:] == ['read'] * 6 and T(full, None, b'123456')[10:] == ['reconstructed'] * 6)
 ok('key B that it hides', T(closed, None, None)[10:] == ['unread'] * 6 and T(closed, None, b'123456')[10:] == ['reconstructed'] * 6)
 ok('damaged access bits', T(bytes(16), None, None) == ['unread'] * 6 + ['read'] * 4 + ['unknown'] * 6)
@@ -136,7 +150,7 @@ ok('4K 4B', ns['clone_config']('18', 'AABBCCDD') == 'MF_CLASSIC_4K')
 ok('4K 7B', ns['clone_config']('18', 'AABBCCDDEEFF00') == 'MF_CLASSIC_4K_7B')
 
 # the menu only offers what the firmware can do
-full = ns['build_menu']('NONE,ISO14443A_READER,ISO14443A_SNIFF,MF_CLASSIC_1K,MF_DETECTION_1K'.split(','))
+full = ns['build_menu']('NONE,HF_READER,ISO14443A_SNIFF,MF_CLASSIC_1K,MF_DETECTION_1K'.split(','))
 texts = [t for t, _ in full]
 ok('full menu has auto and logins', all(any(w in t for t in texts) for w in ('auto', 'logins')), texts)
 ok('full menu has a live sniff item', any('live sniff' in t for t in texts), texts)
@@ -191,7 +205,7 @@ ok('an unknown card metadata is preserved', (lambda l: (ns['handle_card']('11223
 command, send, mem, keys, state = sim(5, uid='11223344', sak='09')
 ns['command'] = command; ns['send'] = send; ns['next_slot'] = lambda every, reader: 3
 ns['handle_card']('11223344', '09', [k for kp in keys.values() for k in kp], [1, 2, 3], '1', (lambda m: None))
-ok('mini slot type', state['config'] == 'ISO14443A_READER')  # restored to the reader afterwards
+ok('mini slot type', state['config'] == 'HF_READER')  # restored to the reader afterwards
 ok('mini slot holds the 320 byte card', state['uploaded'].get('3') == mem and len(mem) == 320, len(mem))
 
 # a 7 byte UID card is cloned as the _7B type
@@ -208,10 +222,10 @@ ns['keep_card'] = _real_keep
 # a full NTAG215 is read page by page and written into a 540 byte NTAG215 slot
 def ntag_sim(protect_from=None): # protect_from: first page that NAKs (auth), None = all readable
     ntmem = bytes(random.randrange(256) for _ in range(135 * 4))
-    state = {'setting': '1', 'config': 'ISO14443A_READER', 'configs': {'1': 'ISO14443A_READER'}, 'uploaded': {}}
+    state = {'setting': '1', 'config': 'HF_READER', 'configs': {'1': 'HF_READER'}, 'uploaded': {}}
     def command(text):
         t = text.strip()
-        if t == 'CONFIG=?': return 'NONE,MF_ULTRALIGHT,NTAG215,ISO14443A_READER'
+        if t == 'CONFIG=?': return 'NONE,MF_ULTRALIGHT,NTAG215,HF_READER'
         if t == 'SETTING?': return state['setting']
         if t.startswith('SETTING='):
             if not 1 <= int(t[8:]) <= 8: raise Failed('invalid parameter')
@@ -256,11 +270,11 @@ ok('unread pages are counted', any('132 of 135 pages, 3 pages unread' in getattr
 # marginal coupling drops frames: GET_VERSION and every READ are retried until they answer, so the clone is still complete
 def ntag_sim_flaky(fail_each=2): # each distinct frame (GET_VERSION, each page READ) NAKs fail_each times, then succeeds
     ntmem = bytes(random.randrange(256) for _ in range(135 * 4))
-    state = {'setting': '1', 'config': 'ISO14443A_READER', 'configs': {'1': 'ISO14443A_READER'}, 'uploaded': {}}
+    state = {'setting': '1', 'config': 'HF_READER', 'configs': {'1': 'HF_READER'}, 'uploaded': {}}
     tries = {}
     def command(text):
         t = text.strip()
-        if t == 'CONFIG=?': return 'NONE,MF_ULTRALIGHT,NTAG215,ISO14443A_READER'
+        if t == 'CONFIG=?': return 'NONE,MF_ULTRALIGHT,NTAG215,HF_READER'
         if t == 'SETTING?': return state['setting']
         if t.startswith('SETTING='):
             if not 1 <= int(t[8:]) <= 8: raise Failed('invalid parameter')
@@ -293,7 +307,82 @@ img = open(new[-1], 'rb').read() if new else b''
 ok('flaky reads still clone the whole NTAG215', len(new) == 1 and img == ntmem and state['uploaded'].get('4') == ntmem, len(img))
 ok('flaky NTAG215 is identified despite dropped GET_VERSION', any('135 of 135 pages' in getattr(l, 'log', l) and 'NTAG215' in getattr(l, 'log', l) for l in lines), [getattr(l, 'log', l) for l in lines])
 
+# the other sizes: a slot of their own type, and the phone copy alone if the firmware has none
+def small_sim(pages, version):
+    command, send, _, _, state = ntag_sim()
+    mem, types = bytes(random.randrange(256) for _ in range(pages * 4)), 'NONE,MF_ULTRALIGHT,MF_ULTRALIGHT_EV1_80B,NTAG215,HF_READER'
+    def answer(text):
+        if text == 'CONFIG=?': return types
+        if text == 'MEMSIZE?': return str({'MF_ULTRALIGHT': 64, 'MF_ULTRALIGHT_EV1_80B': 80}.get(state['config'], 0))
+        return command(text)
+    def frame(data, crc=True):
+        if data == b'\x60': return version
+        return (mem[data[1] * 4:] + mem)[:16] if data[0] == 0x30 and data[1] < pages else None
+    ns['receive'] = lambda _: state['uploaded'].get(state['setting'], bytes(int(answer('MEMSIZE?'))))
+    return answer, send, frame, mem, state
+
+for pages, version, config in ((16, None, 'MF_ULTRALIGHT'), (20, bytes.fromhex('0004030101000B03'), 'MF_ULTRALIGHT_EV1_80B'), (45, bytes.fromhex('0004040201000F03'), None)):
+    command, send, frame, mem, state = small_sim(pages, version)
+    ns['command'] = command; ns['send'] = send; ns['frame'] = frame
+    lines, before = [], set(images())
+    ns['handle_card']('04112233445566', '00', [], [1, 2, 3, 4], '1', lines.append)
+    new = [f for f in images() if f not in before]
+    ok('%d pages are saved' % pages, len(new) == 1 and open(new[0], 'rb').read() == mem, new)
+    ok('%d pages in a slot of the right type' % pages, state['uploaded'].get('4') == (mem if config else None) and state['configs'].get('4') == config, state['configs'])
+    ok('%d pages are told' % pages, any('%d of %d pages' % (pages, pages) in getattr(l, 'log', l) for l in lines), [getattr(l, 'log', l) for l in lines])
+
 ns['select_card'] = None; ns['frame'] = None
+
+# R05/C02: the EMV read path selects the directory exactly once (discover) and never a second
+# time through read_card. The clone image reuses that single directory response.
+_emv, _keys, _clone = ns['emv'], ns['emv_keys'], ns['clone_emv']
+_calls = {'discover': 0, 'read_card': 0, 'apps': []}
+class _EmvProbe:
+    PPSE = _emv.PPSE
+    select_command = staticmethod(_emv.select_command)
+    masked = staticmethod(_emv.masked)
+    def response(self, apdu, command):
+        raise AssertionError('the EMV path selected the directory outside discover')
+    def discover(self, apdu, *a, **k):
+        _calls['discover'] += 1
+        return {'names': [bytes.fromhex('A0000000041010')], 'coverage': 'complete', 'status': 'found',
+                'source': 'directory', 'directory': 'present',
+                'responses': [{'scope': 'directory', 'data': '6f0a', 'status': '9000'}]}
+    def read_application(self, apdu, name, **k):
+        _calls['apps'].append(name)
+        return {'aid': name.hex().upper(), 'label': 'CARD', 'number': '1234', 'expiry': '', 'records': {}, 'payments': None}
+    def read_card(self, apdu):
+        _calls['read_card'] += 1
+        return []
+ns['emv'] = _EmvProbe()
+ns['emv_keys'] = types.SimpleNamespace(inspect=lambda apps, out, s=None: [a.setdefault('rsa_keys', []) for a in apps], lines=lambda keys: [])
+ns['clone_emv'] = lambda *a, **k: _calls.__setitem__('ppse', a[2])
+present = ns['bank_card'](lambda command: b'\x90\x00', 'AABBCCDD', [1, 2, 3, 4], '1', lambda *_: None)
+ns['emv'], ns['emv_keys'], ns['clone_emv'] = _emv, _keys, _clone
+ok('EMV path selects the directory exactly once', _calls['discover'] == 1 and _calls['read_card'] == 0 and len(_calls['apps']) == 1, _calls)
+ok('clone image reuses the single discovered directory response', _calls.get('ppse') == bytes.fromhex('6f0a'), _calls.get('ppse'))
+
+# C05: the standalone tool takes the sole connected Chameleon but never guesses among several.
+def _exit(call):
+    try:
+        return None, call()
+    except SystemExit as e:
+        return str(e), None
+_P = lambda dev: types.SimpleNamespace(device=dev, vid=0x16D0, pid=0x04B2)
+_argv = sys.argv
+sys.argv = ['chameleon.py']
+lp.comports = lambda: [_P('/dev/ttyACM0')]
+ok('the sole device is chosen', _exit(ns['device_port']) == (None, '/dev/ttyACM0'))
+lp.comports = lambda: [_P('/dev/ttyACM0'), _P('/dev/ttyACM1')]
+_msg, _ = _exit(ns['device_port'])
+ok('two devices refuse a guess', _msg is not None and '/dev/ttyACM0' in _msg and '/dev/ttyACM1' in _msg, _msg)
+lp.comports = lambda: []
+_msg, _ = _exit(ns['device_port'])
+ok('no device explains how to connect', _msg is not None and 'No ChameleonMini' in _msg, _msg)
+sys.argv = ['chameleon.py', '/dev/ttyUSB7']
+ok('an explicit port is used as given', _exit(ns['device_port']) == (None, '/dev/ttyUSB7'))
+sys.argv = _argv
+lp.comports = lambda: []
 
 print('%d checks failed' % bad if bad else 'all checks passed')
 sys.exit(1 if bad else 0)

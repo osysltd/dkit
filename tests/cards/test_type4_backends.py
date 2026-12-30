@@ -14,9 +14,9 @@ from unittest.mock import patch
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from lib import session
-from lib.cards import apdu, capture, chameleon_slots, pcsc_ownership, type4, nfc_read, nfc_reader
+from lib.cards import apdu, capture, chameleon_slots, pcsc_ownership, type4, read as card_read, reader as card_reader
 from pcsc_fixture import Factory
-spec = importlib.util.spec_from_file_location('nfc_backends', ROOT / 'tools/apps/cards/nfc.py')
+spec = importlib.util.spec_from_file_location('nfc_backends', ROOT / 'tools/apps/cards/cards.py')
 nfc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nfc)
 
@@ -87,12 +87,12 @@ class Backends(unittest.TestCase):
             def __exit__(self, *args): self.close()
         for item in (patch.dict(sys.modules, modules), patch.object(nfc, 'OUT', str(self.root)),
                      patch.object(nfc, 'Gio', object()), patch.object(nfc, 'GLib', object()),
-                     patch.object(nfc, 'power', side_effect=AssertionError('unexpected phone RF')),
-                     patch.object(nfc, 'identity', side_effect=AssertionError('unexpected nfcd lookup')),
+                     patch.object(nfc.nfcd_transport, 'power', side_effect=AssertionError('unexpected phone RF')),
+                     patch.object(nfc.nfcd_transport, 'identity', side_effect=AssertionError('unexpected nfcd lookup')),
                      patch.object(pcsc_ownership, 'inventory', side_effect=self.native_connection.inventory),
                      patch.object(pcsc_ownership, 'recover', side_effect=self.native_connection.recover),
                      patch.object(pcsc_ownership, 'Connection', side_effect=self.native_connection),
-                     patch.object(nfc_reader.nfc_lifecycle, 'ScreenInhibitor', side_effect=lambda *args: Screen())):
+                     patch.object(card_reader.nfc_lifecycle, 'ScreenInhibitor', side_effect=lambda *args: Screen())):
             item.start()
             self.addCleanup(item.stop)
 
@@ -131,7 +131,7 @@ class Backends(unittest.TestCase):
                  ('inspect', ['--access-file', str(access)]),
                  ('inspect', ['--groups', '1']),
                  ('read', ['--allow-sensitive-read', '--access-file', str(access), '--groups', '3'])]
-        with patch.object(nfc_reader, 'prepare', side_effect=AssertionError('hardware before validation')):
+        with patch.object(card_reader, 'prepare', side_effect=AssertionError('hardware before validation')):
             for operation, extra in cases:
                 code, output = self.run_cli(operation=operation, profile='document', extra=[*extra, '--json'])
                 self.assertEqual(code, 2, output)
@@ -143,7 +143,7 @@ class Backends(unittest.TestCase):
         access = self.root / 'access.json'
         access.write_text('{"method":"can","can":"123456"}')
         access.chmod(0o644)
-        with patch.object(nfc_reader, 'prepare', side_effect=AssertionError('hardware before file validation')):
+        with patch.object(card_reader, 'prepare', side_effect=AssertionError('hardware before file validation')):
             code, output = self.run_cli(profile='document', extra=[
                 '--allow-sensitive-read', '--access-file', str(access), '--json'])
         self.assertEqual(code, 2, output)
@@ -172,9 +172,10 @@ class Backends(unittest.TestCase):
             self.assertEqual(can, '123456')
             class Safe:
                 access_info = {'method': 'PACE', 'credential_source': 'CAN'}
+                mapping = card_security = None
                 def __call__(self, command): return send(command)
             return Safe(), 'PACE'
-        with patch.object(nfc_read.document_read.passport, 'open_card', side_effect=opened):
+        with patch.object(card_read.document_read.passport, 'open_card', side_effect=opened):
             code, output = self.run_cli(profile='document', extra=['--allow-sensitive-read', '--access-file', str(access)])
         self.assertEqual(code, 0, output)
         summary = json.loads(output)
@@ -203,8 +204,8 @@ class Backends(unittest.TestCase):
             self.application_send = self.public_document
             module, manager, card = self.chameleon()
             with self.subTest(backend=backend), \
-                 patch.object(nfc_reader.chameleon_transport, 'load', return_value=module), \
-                 patch.object(nfc_reader.chameleon_transport.iso_dep, 'Card', card):
+                 patch.object(card_reader.chameleon_transport, 'load', return_value=module), \
+                 patch.object(card_reader.chameleon_transport.iso_dep, 'Card', card):
                 code, output = self.run_cli(backend, operation='inspect', profile='document')
             self.assertEqual(code, 0, output)
             summary = json.loads(output)
@@ -215,7 +216,7 @@ class Backends(unittest.TestCase):
                 self.assertIn(('disconnect',), self.events)
             else:
                 self.assertEqual(self.slot, 2)
-                self.assertEqual(self.configs, {1: 'ISO14443A_READER', 2: 'USER_CARD'})
+                self.assertEqual(self.configs, {1: 'HF_READER', 2: 'USER_CARD'})
                 self.assertEqual(manager.depth, 0)
 
     def test_application_partial_capture_survives_cleanup_failure(self):
@@ -253,7 +254,7 @@ class Backends(unittest.TestCase):
         self.fail_close = True
         # A native exception is now a typed transport outcome; inject this
         # application failure above that process boundary instead.
-        with patch.object(nfc_read.application_read, 'read_emv', side_effect=RuntimeError('primary failure')):
+        with patch.object(card_read.application_read, 'read_emv', side_effect=RuntimeError('primary failure')):
             code, output = self.run_cli(profile='emv', extra=['--allow-state-change'])
         summary = json.loads(output)
         self.assertEqual(code, 1, output)
@@ -290,14 +291,14 @@ class Backends(unittest.TestCase):
         self.assertEqual(json.loads(output)['status'], 'completed')
 
     def test_final_result_is_emitted_after_reader_screen_and_record_cleanup(self):
-        original = nfc_read.emit
+        original = card_read.emit
         def emitted(summary):
             self.assertFalse(self.awake)
             self.assertIn(('disconnect',), self.events)
             self.assertIn(('release',), self.events)
             self.assertEqual(session.summaries(str(self.root))[0]['cleanup'], 'restored')
             return original(summary)
-        with patch.object(nfc_read, 'emit', side_effect=emitted):
+        with patch.object(card_read, 'emit', side_effect=emitted):
             code, output = self.run_cli()
         self.assertEqual(code, 0, output)
 
@@ -376,7 +377,7 @@ class Backends(unittest.TestCase):
 
     def test_primary_failure_survives_reader_cleanup_failure(self):
         self.fail_close = True
-        with patch.object(nfc_read, 'exchange', side_effect=ValueError('private primary')):
+        with patch.object(card_read, 'exchange', side_effect=ValueError('private primary')):
             code, output = self.run_cli(extra=['--json'])
         self.assertEqual(code, 2, output)
         reply = json.loads(output)
@@ -403,8 +404,8 @@ class Backends(unittest.TestCase):
             def close(self):
                 outer.awake = False
                 raise RuntimeError('private desktop detail')
-        with patch.object(nfc_reader.nfc_lifecycle, 'ScreenInhibitor', return_value=Screen()), \
-             patch.object(nfc_read, 'exchange', side_effect=KeyboardInterrupt()):
+        with patch.object(card_reader.nfc_lifecycle, 'ScreenInhibitor', return_value=Screen()), \
+             patch.object(card_read, 'exchange', side_effect=KeyboardInterrupt()):
             code, output = self.run_cli(extra=['--json'])
         self.assertEqual(code, 130, output)
         reply = json.loads(output)
@@ -424,7 +425,7 @@ class Backends(unittest.TestCase):
         self.assertEqual(code, 0)
         empty = capture.load(json.loads(output)['capture'])
         self.assertEqual((empty['discovered'], empty['read']), (['ndef'], ['ndef']))
-        with patch.object(nfc_read.type4_reader, 'read', return_value=(None, nfc.ndef.Problem('read_interrupted', 0, 'not read'))):
+        with patch.object(card_read.type4_reader, 'read', return_value=(None, nfc.ndef.Problem('read_interrupted', 0, 'not read'))):
             code, output = self.run_cli()
         self.assertEqual(code, 1)
         unavailable = capture.load(json.loads(output)['capture'])
@@ -447,9 +448,9 @@ class Backends(unittest.TestCase):
             data, status = self.tag.process(*apdu.parse(command.hex()))
             return data + status.to_bytes(2, 'big')
         output = io.StringIO()
-        with patch.object(nfc, 'identity', return_value='fixture'), patch.object(nfc, 'power', side_effect=switched), \
-             patch.object(nfc, 'nfc', side_effect=request), patch.object(nfc, 'here', return_value=(True, ['tag'])), \
-             patch.object(nfc, 'sender', return_value=send), patch.object(nfc.nfc_lifecycle, 'Lease', side_effect=lease), \
+        with patch.object(nfc.nfcd_transport, 'identity', return_value='fixture'), patch.object(nfc.nfcd_transport, 'power', side_effect=switched), \
+             patch.object(nfc.nfcd_transport, 'call', side_effect=request), patch.object(nfc, 'here', return_value=(True, ['tag'])), \
+             patch.object(nfc.nfcd_transport, 'sender', return_value=send), patch.object(nfc.nfc_lifecycle, 'Lease', side_effect=lease), \
              patch.object(nfc, 'GLib', types.SimpleNamespace(Variant=lambda signature, value: value)), \
              contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
             code = nfc.entry(['read', '--backend', 'nfcd', '--profile', 'type4', '--json'])
@@ -463,7 +464,7 @@ class Backends(unittest.TestCase):
     def test_late_connect_reply_is_rejected_before_apdu(self):
         now = [0]
         self.connect_hook = lambda: now.__setitem__(0, 121)
-        with patch.object(nfc_read.time, 'monotonic', side_effect=lambda: now[0]):
+        with patch.object(card_read.time, 'monotonic', side_effect=lambda: now[0]):
             code, output = self.run_cli()
         self.assertEqual(code, 1, output)
         self.assertFalse(any(event[0] == 'apdu' for event in self.events))
@@ -484,14 +485,14 @@ class Backends(unittest.TestCase):
         self.assertEqual(self.events, [])
         class NoDesktop:
             def __enter__(self): raise RuntimeError('desktop unavailable')
-        with patch.object(nfc_reader.nfc_lifecycle, 'ScreenInhibitor', return_value=NoDesktop()):
+        with patch.object(card_reader.nfc_lifecycle, 'ScreenInhibitor', return_value=NoDesktop()):
             code, _ = self.run_cli()
         self.assertEqual(code, 1)
         self.assertEqual(self.events, [])
 
     def chameleon(self):
         outer = self
-        self.slot, self.configs = 2, {1: 'ISO14443A_READER', 2: 'USER_CARD'}
+        self.slot, self.configs = 2, {1: 'HF_READER', 2: 'USER_CARD'}
         class Failure(Exception): pass
         def command(text):
             outer.events.append((outer.slot, text))
@@ -530,13 +531,13 @@ class Backends(unittest.TestCase):
 
     def test_chameleon_preserves_saved_slots_and_restores_selection(self):
         module, manager, card = self.chameleon()
-        with patch.object(nfc_reader.chameleon_transport, 'load', return_value=module), \
-             patch.object(nfc_reader.chameleon_transport.iso_dep, 'Card', card):
+        with patch.object(card_reader.chameleon_transport, 'load', return_value=module), \
+             patch.object(card_reader.chameleon_transport.iso_dep, 'Card', card):
             code, output = self.run_cli('chameleon')
         self.assertEqual(code, 0, output)
         self.assertEqual(self.captures()[-1]['backend']['id'], 'chameleon')
         self.assertEqual(self.slot, 2)
-        self.assertEqual(self.configs, {1: 'ISO14443A_READER', 2: 'USER_CARD'})
+        self.assertEqual(self.configs, {1: 'HF_READER', 2: 'USER_CARD'})
         self.assertEqual(manager.depth, 0)
         self.assertFalse(any(event[0] == 2 and event[1].startswith('CONFIG=') for event in self.events if len(event) == 2 and isinstance(event[0], int)))
 
@@ -547,14 +548,14 @@ class Backends(unittest.TestCase):
             module, manager, _ = self.chameleon()
             module.select_card = lambda: reason != 'rf_lost'
             module.frame = lambda command: b'\x03\x00'  # ATS length does not match its bytes.
-            with self.subTest(reason=reason), patch.object(nfc_reader.chameleon_transport, 'load', return_value=module):
+            with self.subTest(reason=reason), patch.object(card_reader.chameleon_transport, 'load', return_value=module):
                 code, output = self.run_cli('chameleon', operation='inspect', extra=['--full', '--json'])
             self.assertEqual(code, 1, output)
             self.assertEqual(json.loads(output)['reason'], reason)
             if cleanup_failed:
                 self.assertEqual(json.loads(output)['cleanup'], 'failed')
             self.assertEqual(self.slot, 2)
-            self.assertEqual(self.configs, {1: 'ISO14443A_READER', 2: 'USER_CARD'})
+            self.assertEqual(self.configs, {1: 'HF_READER', 2: 'USER_CARD'})
             self.assertEqual(manager.depth, 0)
             self.assertIn(('serial-close',), self.events)
             self.assertFalse(self.awake)
@@ -572,8 +573,8 @@ class Backends(unittest.TestCase):
             with tempfile.TemporaryFile() as source:
                 source.write(b'00A40000\n'); source.seek(0)
                 with patch.object(sys, 'stdin', source), \
-                     patch.object(nfc_reader.chameleon_transport, 'load', return_value=module), \
-                     patch.object(nfc_reader.chameleon_transport.iso_dep, 'Card', card), \
+                     patch.object(card_reader.chameleon_transport, 'load', return_value=module), \
+                     patch.object(card_reader.chameleon_transport.iso_dep, 'Card', card), \
                      contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
                     code = nfc.entry(['apdu', '--backend', 'chameleon', '--port', '/dev/fixture',
                                       '--allow-state-change', '--json'])
@@ -586,7 +587,7 @@ class Backends(unittest.TestCase):
         module, manager, card = self.chameleon()
         competitor = chameleon_slots.Slots(module.command, None, None, str(self.root), module.Failed,
                                             lock_path=manager.lock_path)
-        with competitor.lease(), patch.object(nfc_reader.chameleon_transport, 'load', return_value=module):
+        with competitor.lease(), patch.object(card_reader.chameleon_transport, 'load', return_value=module):
             code, output = self.run_cli('chameleon', extra=['--json'])
         self.assertEqual(code, 4, output)
         self.assertEqual(self.events, [])

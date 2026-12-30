@@ -193,7 +193,7 @@ Copy the repository to the phone, without the images, and run this in Droidian:
 
 ```sh
 sudo bash tools/install.sh              # all tools
-sudo bash tools/install.sh nmap nfc     # only these
+sudo bash tools/install.sh nmap cards     # only these
 sudo bash tools/install.sh --remove     # removes the icons
 ```
 
@@ -204,7 +204,8 @@ With `sudo bash tools/install.sh --nfc-emulation on` the NFC chip can also be a 
 It adds the USB Wi-Fi drivers and the command `dkit` (device kit), and puts the icons into
 the folder **Tools** of the app list:
 
-- Wi-Fi: Airodump, Horst, Kismet, Termshark, hcxdumptool, OneShot, Reaver, Wifite
+- Wi-Fi: Airodump, Horst, Kismet, Termshark, hcxdumptool, OneShot, Reaver, Wifite,
+  word lists
 - network: Nmap, Zenmap, mitmproxy, Bettercap
 - Bluetooth: a table of the devices around, tests of your own devices, a pairing demo, the nRF52840
   dongle
@@ -282,6 +283,7 @@ To remove Droidian, delete its entry in Volla Boot Manager.
   the phone, and the code they share. `tools/lib/cards` also owns the private
   OpenSC provider, its native source/library and build-input record; see the
   [host build instructions](build/README.md#private-opensc-provider).
+- [`docs/commands.md`](docs/commands.md) – all `dkit` commands in short
 - [`docs/qualification.md`](docs/qualification.md) – what was tested, and on which hardware
 - `tests/run.sh` – the tests, they run on a PC with Linux or WSL and need no phone. All of them,
   one (`bash tests/run.sh doctor`) or a group (`bash tests/run.sh --group cards`)

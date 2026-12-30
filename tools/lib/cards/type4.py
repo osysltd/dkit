@@ -22,7 +22,7 @@ def options(arguments):
     class Record(argparse.Action):
         def __call__(self, parser, namespace, value, option_string=None):
             namespace.records = [*namespace.records, (option_string, value)]
-    parser = argparse.ArgumentParser(prog='dkit nfc emulate', description='A bounded Type 4 tag; Type A hardware qualification is recorded separately.')
+    parser = argparse.ArgumentParser(prog='dkit cards emulate', description='A bounded Type 4 tag; Type A hardware qualification is recorded separately.')
     parser.set_defaults(records=[])
     for name in ('url', 'text', 'vcard'):
         parser.add_argument('--' + name, action=Record, metavar='FILE' if name == 'vcard' else 'VALUE')

@@ -203,25 +203,27 @@ with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.Stri
     repo = types.ModuleType('gi.repository')
     repo.Gio = types.SimpleNamespace()
     repo.GLib = types.SimpleNamespace(Error=type('Error', (Exception,), {}), Variant=lambda kind, value: value)
-    nfc_src = ROOT / 'tools/apps/cards/nfc.py'
+    nfc_src = ROOT / 'tools/apps/cards/cards.py'
     nfc_ns = {'__name__': 'nfc_apdu_test', '__file__': str(nfc_src)}
     with mock.patch.dict(sys.modules, {'gi': gi, 'gi.repository': repo}):
         exec(compile(nfc_src.read_text(), str(nfc_src), 'exec'), nfc_ns)
+    transport = nfc_ns['nfcd_transport']  # the adapter is a cached module; bind its fake GI directly
+    transport.Gio, transport.GLib = repo.Gio, repo.GLib
     replies = iter(((b'ab', 0x61, 2), (b'cd', 0x90, 0)))
-    nfc_ns['nfc'] = lambda *a: next(replies)
+    transport.call = lambda *a: next(replies)
     with apdu.Run(None, 'nfcd', folder) as phone:
-        ok('nfcd chained reply unchanged', nfc_ns['sender']('tag')(bytes.fromhex('00A4040001AA00')) == b'abcd\x90\0')
+        ok('nfcd chained reply unchanged', transport.sender('tag')(bytes.fromhex('00A4040001AA00')) == b'abcd\x90\0')
     value, events = read(phone)
     ok('nfcd journals each wire APDU', len(value['steps']) == 2 and events[3]['command'] == '00C0000002')
 
     nfc_ns['OUT'] = folder
     nfc_ns['here'] = lambda: (True, ['tag'])
-    nfc_ns['nfc'] = lambda *a: (b'', 0x90, 0)
+    transport.call = lambda *a: (b'', 0x90, 0)
     def describe(tag, s):
-        nfc_ns['transmit'](tag, 0, 0xA4, 4, 0)
+        transport.transmit(tag, 0, 0xA4, 4, 0)
         return []
     nfc_ns['describe'] = describe
-    nfc_ns['talk'] = lambda tag, names, desfire, s, trust_store=None: nfc_ns['transmit'](tag, 0, 0xB0, 0, 0)
+    nfc_ns['talk'] = lambda tag, names, desfire, s, trust_store=None: transport.transmit(tag, 0, 0xB0, 0, 0)
     before = set(pathlib.Path(folder).glob('nfc-apdu-*.result.json'))
     nfc_ns['main'](full=True)
     made = set(pathlib.Path(folder).glob('nfc-apdu-*.result.json')) - before

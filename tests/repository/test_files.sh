@@ -37,9 +37,9 @@ layout() { # folder with tools and tests: prints what is in the wrong place
 				[ -n "$(find "$path" -name __pycache__ -prune -o -type f -print -quit)" ] || echo "$path is empty"
 			elif [ "$kind" != f ]; then echo "$path is a link or no normal file"
 			elif [[ "$path" =~ ^$apps/([a-z0-9][a-z0-9-]*)\.(sh|py|c|so)$ ]]; then
-				[ "${BASH_REMATCH[2]}" != mon ] || echo "$path has the name of a command"
+				[[ "${BASH_REMATCH[2]}" != @(mon|lists) ]] || echo "$path has the name of a command"
 				[ -f "${path%.*}.sh" ] || echo "$path belongs to no tool"
-			elif [[ "$path" =~ ^tools/lib/(apps|common|device|wifi)\.sh$|^tools/lib/(__init__|session|store)\.py$ ]]; then :
+			elif [[ "$path" =~ ^tools/lib/(apps|common|completion|device|wifi)\.sh$|^tools/lib/(__init__|session|store)\.py$ ]]; then :
 			elif [[ "$path" =~ ^$libs/[a-z_][a-z0-9_]*\.py$|^tools/lib/cards/[a-z_][a-z0-9_]*\.(c|so|source-manifest\.json)$|^tools/lib/installer/[a-z_]+\.(sh|py)$|^tools/devices/[a-z0-9_]+\.sh$ ]]; then :
 			elif [[ "$path" =~ ^tools/(install\.sh|dkit\.sh|README\.md)$|^tests/run\.sh$ ]]; then :
 			elif [[ "$path" =~ ^$groups/[a-z0-9_]+\.(sh|py)$ ]]; then :

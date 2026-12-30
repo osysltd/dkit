@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'tools'))
-from lib.cards import capture, nfc_capabilities, nfc_profiles as catalog, profile
+from lib.cards import capture, capabilities as card_capabilities, type4_profiles as catalog, profile
 
 
 class Catalog(unittest.TestCase):
@@ -19,7 +19,7 @@ class Catalog(unittest.TestCase):
         self.path, self.value = catalog.create(self.root, ['--text', 'Synthetic profile'])
 
     def capabilities(self):
-        value = nfc_capabilities.collect(lambda *args: (_ for _ in ()).throw(RuntimeError()))
+        value = card_capabilities.collect(lambda *args: (_ for _ in ()).throw(RuntimeError()))
         for item in value['capabilities']:
             if item['id'] in self.value['requires']:
                 item['status'] = 'supported'
@@ -94,7 +94,7 @@ class Catalog(unittest.TestCase):
         self.assertEqual(active.intent_path, path)
 
     def test_compatibility_and_duration_checked_before_activation(self):
-        caps = nfc_capabilities.collect(lambda *args: (_ for _ in ()).throw(RuntimeError()))
+        caps = card_capabilities.collect(lambda *args: (_ for _ in ()).throw(RuntimeError()))
         with self.assertRaisesRegex(ValueError, 'requirements'):
             catalog.activation(self.root, self.value['id'], caps)
         for seconds in (0, 1801, True, 1.5):

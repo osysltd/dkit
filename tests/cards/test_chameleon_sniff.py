@@ -27,6 +27,20 @@ ns = {'__name__': 'chameleon_sniff_test', '__file__': str(SRC)}
 with mock.patch.dict(sys.modules, {'serial': serial, 'serial.tools': serial_tools, 'serial.tools.list_ports': ports}):
     exec(compile(source, str(SRC), 'exec'), ns)
 
+class _Proxy(ns['Device']):  # the standalone sniffer reads whatever command, port and OUT the test injects into ns
+    @property
+    def port(self): return ns.get('port')
+    @port.setter
+    def port(self, value): pass
+    @property
+    def OUT(self): return ns.get('OUT')
+    @OUT.setter
+    def OUT(self, value): pass
+    def command(self, t): return ns['command'](t)
+    def send(self, t, d): return ns['send'](t, d)
+    def receive(self, t): return ns['receive'](t)
+ns['device'] = _Proxy()
+
 bad = checks = 0
 
 def ok(what, good):
@@ -39,7 +53,7 @@ def ok(what, good):
 def run(failure=None, after=False, stop=KeyboardInterrupt, restore_failure=False, stream_failure=0, records=None):
     state = {'CONFIG': 'NONE', 'LOGMODE': 'MEMORY'}
     active = [4]
-    config = {1: 'ISO14443A_READER', 4: 'NONE'}
+    config = {1: 'HF_READER', 4: 'NONE'}
     logmode = {1: 'MEMORY', 4: 'MEMORY'}
     calls, opened, kept = [], [], []
     failed = False
@@ -101,7 +115,7 @@ def run(failure=None, after=False, stop=KeyboardInterrupt, restore_failure=False
         except BaseException as e:
             error = e
     state.update(CONFIG=config[4], LOGMODE=logmode[4])
-    assert active[0] == 4 and config[1] == 'ISO14443A_READER'
+    assert active[0] == 4 and config[1] == 'HF_READER'
     return state, calls, opened, session, error, output.getvalue(), kept
 
 for failure in ('CONFIG=ISO14443A_SNIFF', 'LOGMODE=LIVE'):
@@ -110,7 +124,7 @@ for failure in ('CONFIG=ISO14443A_SNIFF', 'LOGMODE=LIVE'):
         label = '%s, applied=%s' % (failure, after)
         ok(label + ': original error propagates', isinstance(error, ns['Failed']))
         ok(label + ': settings restored', state == {'CONFIG': 'NONE', 'LOGMODE': 'MEMORY'})
-        ok(label + ': both restorations attempted', 'LOGMODE=MEMORY' in calls and 'CONFIG=ISO14443A_READER' in calls)
+        ok(label + ': both restorations attempted', 'LOGMODE=MEMORY' in calls and 'CONFIG=HF_READER' in calls)
         ok(label + ': cleanup recorded', session.cleanup == 'restored')
         ok(label + ': no output opened', not opened)
 
@@ -131,7 +145,7 @@ for stream_failure in (1, 2):
 
 state, calls, opened, session, error, output, _ = run('LOGMODE=LIVE', after=True, restore_failure=True)
 ok('cleanup failure does not hide startup error', isinstance(error, ns['Failed']))
-ok('cleanup failure still restores CONFIG', 'CONFIG=ISO14443A_READER' in calls and state['CONFIG'] == 'NONE')
+ok('cleanup failure still restores CONFIG', 'CONFIG=HF_READER' in calls and state['CONFIG'] == 'NONE')
 ok('cleanup failure recorded and reported', session.cleanup == 'failed' and 'Not set back' in output)
 
 class TerminalFailure(Exception):
@@ -139,7 +153,7 @@ class TerminalFailure(Exception):
 
 state, calls, opened, session, error, output, _ = run('LOGMODE=LIVE', after=True, restore_failure=TerminalFailure)
 ok('low-level cleanup failure preserves startup error', isinstance(error, ns['Failed']))
-ok('low-level cleanup failure attempts remaining settings', 'CONFIG=ISO14443A_READER' in calls and state['CONFIG'] == 'NONE')
+ok('low-level cleanup failure attempts remaining settings', 'CONFIG=HF_READER' in calls and state['CONFIG'] == 'NONE')
 ok('low-level cleanup failure is recorded', session.cleanup == 'failed' and 'Not set back' in output)
 
 def record(code, body, tick=1):

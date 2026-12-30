@@ -22,7 +22,7 @@ is "path" "$(st app_path "$R" two-2)" "0 $R/apps/cards/two-2.sh"; is "folder" "$
 is "there" "$(st app_exists "$R" one)" "0 "; is "not there" "$(st app_exists "$R" none)$(cat "$T/err")" "1 "
 is "no path of a tool that is not there" "$(st app_path "$R" none)$(st app_dir "$R" none)" "1 1 "
 is "the start of a name is not the name" "$(st app_exists "$R" two)" "1 "
-for n in "" mon ../wifi/one wifi/one 'o*' 'on?' '[o]ne' -one One 'one two' $'one\ntwo' one.sh; do is "refused name '$n'" "$(st app_path "$R" "$n")" "2 "; done
+for n in "" mon lists ../wifi/one wifi/one 'o*' 'on?' '[o]ne' -one One 'one two' $'one\ntwo' one.sh; do is "refused name '$n'" "$(st app_path "$R" "$n")" "2 "; done
 is "a folder that is no absolute path" "$(st app_list tools)$(st app_path tools nmap)" "2 2 "
 is "no such folder" "$(st app_list "$T/none")$(st app_exists "$T/none" one)" "1 1 "
 rm -r "${R:?}/apps"; is "nothing installed yet" "$(st app_list "$R")$(st app_exists "$R" one)" "0 1 "
@@ -65,4 +65,24 @@ fresh; mkdir "$R/lib"; cp tools/dkit.sh "$R/"; cp tools/lib/{apps,common,device,
 sed -i '/^run/d' "$R/apps/wifi/one.sh"; printf 'run() { echo "got $*"; return "${1:-5}"; }\n' >> "$R/apps/wifi/one.sh"
 is "the exit code of a tool" "$(st bash "$R/dkit.sh" one < /dev/null)" "5 got "
 for code in 0 3 130; do is "the exit code $code with arguments" "$(st bash "$R/dkit.sh" one $code x < /dev/null)" "$code got $code x"; done
+
+# --- short aliases; the full names keep working
+for pair in pm:proxmark ch:chameleon sc:smart-card km:kismet bt:bluetooth bcap:bettercap bcap-sw:bettercap-switch; do
+	short="${pair%:*}"; full="${pair#*:}"
+	printf 'NAME=n COMMENT="is %s" COLOR=c ICON=i ORDER=9 PACKAGES= ROOT=no\nrun() { echo "got %s $*"; return "${1:-0}"; }\n' "$full" "$full" > "$R/apps/cards/$full.sh"
+	is "alias $short runs $full" "$(st bash "$R/dkit.sh" "$short" 7 z < /dev/null)" "7 got $full 7 z"
+	rm -f "$R/apps/cards/$full.sh"
+done
+
+# --- dkit lists update runs both updates, also if the first one fails, and only of the tools that are there
+is "lists without update" "$(st bash "$R/dkit.sh" lists < /dev/null | grep -c 'dkit lists update')" 1
+for pair in keys:21 wordlists:22; do
+	name="${pair%:*}"
+	printf 'NAME=n COMMENT=c COLOR=c ICON=i ORDER=%s PACKAGES= ROOT=no\nrun() { echo "%s $*"; return "${CODE_%s:-0}"; }\n' "${pair#*:}" "$name" "$name" > "$R/apps/cards/$name.sh"
+done
+is "both updates" "$(st bash "$R/dkit.sh" lists update < /dev/null)" "0 keys update wordlists update"
+is "the second one after a failure" "$(CODE_keys=1 st bash "$R/dkit.sh" lists update < /dev/null)" "1 keys update wordlists update"
+is "a failure of the second one" "$(CODE_wordlists=1 st bash "$R/dkit.sh" lists update < /dev/null)" "1 keys update wordlists update"
+rm "$R/apps/cards/wordlists.sh"
+is "only the tool that is there" "$(st bash "$R/dkit.sh" lists update < /dev/null)" "0 keys update"
 exit $FAILED

@@ -69,6 +69,13 @@ ok('settle another tool is refused', raises(session.settle, D, 'other', 'failed'
 ok('unrelated cleanup stays pending', session.details(D, s.id)[0]['cleanup'] == 'pending')
 session.settle(D, 'later', 'restored', owner, [s.id]); session.settle(D, 'later', 'failed', owner, [s.id])
 m = session.details(D, s.id)[0]; ok('settle', m['cleanup'] == 'restored' and m['execution'] == 'completed' and 'state' not in json.load(open(path(s.id))))
+# A session's tool may differ from the hardware resource it owns: the unified Cards sessions are
+# tool 'cards' but own the 'nfc' controller. Settlement keys on the owned resource, not the tool.
+with Session('cards', 'cards', D) as cs:
+    cs.cleanup = 'pending'; cs.manifest['ownership'] = {'resource': 'nfc', 'id': owner}
+ok('wrong resource refused for a cards-tool record', raises(session.settle, D, 'cards', 'failed', owner, [cs.id]))
+session.settle(D, 'nfc', 'failed', owner, [cs.id])
+ok('nfc resource settles a cards-tool record', session.details(D, cs.id)[0]['cleanup'] == 'failed')
 
 # --- interrupted while writing: never complete
 for name in ('hardware.json', 'observations.json', 'manifest.json'):

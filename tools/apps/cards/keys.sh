@@ -1,5 +1,7 @@
-# The newest lists of known keys for MIFARE and other cards, from the project Proxmark3.
-# The icons NFC and Chameleon use them. Always the current version, so nothing is pinned here.
+# The newest lists of known keys for MIFARE and other cards, and of the public root keys of
+# payment systems, from the project Proxmark3, and lists with the keys that only MifareClassicTool,
+# Flipper Zero, its firmwares Unleashed and Momentum, or the collection of UberGuidoZ have. The icons Cards, Chameleon, Proxmark3 and Smart card use them. Always the
+# current version, so nothing is pinned here.
 
 NAME="Key lists"
 COMMENT="Update the lists of known card keys"
@@ -12,7 +14,15 @@ ROOT=no
 setup() {
 	local home
 	home="$(getent passwd "$OWNER" | cut -d: -f6)" &&
-		runuser -u "$OWNER" -- env "OUT=$home/dkit-data" python3 - < "$APP_DIR/keys.py"
+		runuser -u "$OWNER" -- env "OUT=$home/dkit-data" python3 - update < "$APP_DIR/keys.py"
 }
 
-run() { OUT="$OUT" python3 "$APP_DIR/keys.py"; }
+run() { # the lists belong to the user, also with sudo
+	case "$#:${1:-}" in
+	0:) owned env "OUT=$OUT" python3 "$APP_DIR/keys.py"
+	    [ "$(ask "Type u to download or update them, Enter ends: ")" = u ] || return 0;;
+	1:update) ;;
+	*) echo "use: dkit keys [update]" >&2; return 2;;
+	esac
+	owned env "OUT=$OUT" python3 "$APP_DIR/keys.py" update
+}

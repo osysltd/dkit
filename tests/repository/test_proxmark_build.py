@@ -89,6 +89,8 @@ p=pathlib.Path(sys.argv[2]);p.mkdir()
 for name in ['cmdscripts','lualibs','luascripts','resources','dictionaries']:
  (p/'client'/name).mkdir(parents=True)
 (p/'client/resources/test').write_text('resource')
+(p/'client/resources/capk.txt').write_text('root keys')
+(p/'client/dictionaries/mfc_default_keys.dic').write_text('keys')
 (p.parent/'source.json').write_text(json.dumps({'source':{'commit':'fixture'},'source_date_epoch':1234567890}))
 print('Iceman/dkit/fixture')
 print('2026-01-01 00:00:00')
@@ -102,7 +104,14 @@ print('2026-01-01 00:00:00')
         self.script('git', '''case "$*" in *worktree*) exit 95;; *--format=%ct*) echo 1;; esac
 exit 0
 ''')
-        self.script('make', '''case "$*" in *bootrom*|*fullimage*) exit 96;; esac
+        self.script('make', '''case "$*" in *bootrom*|*fullimage*)
+ echo "$*" >> "$PM3_BUILD_ROOT/firmware-options"
+ [ "${FAIL_FIRMWARE:-0}" = 0 ] || exit 96
+ mkdir -p "$2/armsrc/obj" "$2/bootrom/obj"
+ printf 'new firmware' > "$2/armsrc/obj/fullimage.elf"
+ printf 'new bootloader' > "$2/bootrom/obj/bootrom.elf"
+ exit 0;;
+esac
 [ "${FAIL_BUILD:-0}" = 0 ] || exit 97
 printf 'synthetic client' > "$2/client/proxmark3"
 ''')
@@ -122,11 +131,13 @@ printf 'synthetic client' > "$2/client/proxmark3"
         path.write_text('#!/bin/sh\n' + data)
         path.chmod(0o755)
 
-    def run_build(self, failure=False):
-        return subprocess.run(['bash', str(self.component / 'build/build.sh'), '--offline', '--client-only',
+    def run_build(self, failure=False, client_only=True, firmware_failure=False):
+        return subprocess.run(['bash', str(self.component / 'build/build.sh'), '--offline',
+                               *(['--client-only'] if client_only else []),
                                '--output', str(self.output)], text=True, capture_output=True, timeout=30,
                               env={**os.environ, 'PATH': str(self.bin) + ':' + os.environ['PATH'],
-                                   'PM3_BUILD_ROOT': str(self.work), 'FAIL_BUILD': '1' if failure else '0'})
+                                   'PM3_BUILD_ROOT': str(self.work), 'FAIL_BUILD': '1' if failure else '0',
+                                   'FAIL_FIRMWARE': '1' if firmware_failure else '0'})
 
     def test_client_only_preserves_firmware_and_creates_provenance(self):
         result = self.run_build()
@@ -134,11 +145,15 @@ printf 'synthetic client' > "$2/client/proxmark3"
         for name, value in self.firmware.items():
             self.assertEqual((self.output / name).read_bytes(), value)
         self.assertFalse(any(self.work.glob('build.*/firmware')))
+        self.assertFalse((self.work / 'firmware-options').exists())
         self.assertTrue((self.output / 'proxmark3-arm64.tar.xz').is_file())
         import tarfile
         with tarfile.open(self.output / 'proxmark3-arm64.tar.xz') as archive:
             value = json.load(archive.extractfile('share/proxmark3/dkit-build.json'))
             self.assertTrue(all(item.mtime == 1234567890 for item in archive.getmembers()))
+            names = archive.getnames()
+        self.assertIn('share/proxmark3/resources/test', names)
+        self.assertFalse([name for name in names if 'dictionaries' in name or name.endswith('capk.txt')])
         self.assertEqual(value['source']['commit'], 'fixture')
         self.assertIn('SKIPQT=1', value['client_options'])
 
@@ -146,6 +161,24 @@ printf 'synthetic client' > "$2/client/proxmark3"
         artifact = self.output / 'proxmark3-arm64.tar.xz'
         artifact.write_bytes(b'previous client')
         result = self.run_build(True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(artifact.read_bytes(), b'previous client')
+        for name, value in self.firmware.items():
+            self.assertEqual((self.output / name).read_bytes(), value)
+
+    def test_firmware_uses_the_chosen_platform_and_standalone_mode(self):
+        result = self.run_build(client_only=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        options = (self.work / 'firmware-options').read_text().split()
+        for option in ('PLATFORM=PM3GENERIC', 'STANDALONE=HF_UNISNIFF', 'bootrom', 'fullimage'):
+            self.assertIn(option, options)
+        self.assertEqual((self.output / 'fullimage.elf').read_bytes(), b'new firmware')
+        self.assertEqual((self.output / 'bootrom.elf').read_bytes(), b'new bootloader')
+
+    def test_failed_firmware_preserves_every_previous_file(self):
+        artifact = self.output / 'proxmark3-arm64.tar.xz'
+        artifact.write_bytes(b'previous client')
+        result = self.run_build(client_only=False, firmware_failure=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(artifact.read_bytes(), b'previous client')
         for name, value in self.firmware.items():

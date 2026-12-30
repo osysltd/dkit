@@ -7,6 +7,8 @@ def sender(card, *, logical=True):
     t0 = card.getProtocol() == CardConnection.T0_protocol
     def exact(command):
         wire = list(command)
+        if t0 and len(wire) > 5 and not wire[4]:
+            raise apdu.Unsupported('T=0 has no extended APDUs')
         if t0 and len(wire) > 5 and len(wire) == 6 + wire[4]:
             wire.pop()  # T=0 carries no Le after command data.
         def transmit():

@@ -1,0 +1,620 @@
+--- a/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
++++ b/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
+@@ -74,17 +74,18 @@
+ 				-DCONFIG_MF_CLASSIC_4K_SUPPORT      \
+ 				-DCONFIG_MF_CLASSIC_4K_7B_SUPPORT   \
+ 				-DCONFIG_MF_ULTRALIGHT_SUPPORT      \
+ 				-DCONFIG_NTAG215_SUPPORT            \
+ 				-DCONFIG_ISO14443A_SNIFF_SUPPORT    \
+ 				-DCONFIG_ISO14443A_READER_SUPPORT    \
+ 				-DCONFIG_EMV_REPLAY_SUPPORT         \
+ 				-DCONFIG_ISO15693_SUPPORT           \
+-				-DCONFIG_ICLASS_SUPPORT
++				-DCONFIG_ICLASS_SUPPORT             \
++				-DCONFIG_VICINITY_SNIFF_SUPPORT
+ mifare-desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1 -finline-small-functions
+ mifare-desfire: TARGET_CUSTOM_BUILD_NAME:=MifareDESFire
+ mifare-desfire: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+ mifare-desfire: custom-build
+ 
+ desfire-dev: FLASH_DATA_SIZE_CONST:=08000 # Four settings (save some space): 4 * 0x2000
+ desfire-dev: FLASH_DATA_SIZE:=0x$(FLASH_DATA_SIZE_CONST)
+ desfire-dev: FLASH_DATA_SIZE_UPPER_CONST:=20000
+--- a/Firmware/Chameleon-Mini/Codec/ISO15693.c
++++ b/Firmware/Chameleon-Mini/Codec/ISO15693.c
+@@ -25,16 +25,17 @@
+  *      The ISR will now be invoked every 32 carrier pulses (see ISO15693-2:2006, section 8.2), even when waiting for data.
+  */
+ 
+ #include "ISO15693.h"
+ #include "../System.h"
+ #include "../Application/Application.h"
+ #include "LEDHook.h"
+ #include "AntennaLevel.h"
++#include "Reader15693.h"
+ #include "Terminal/Terminal.h"
+ #include <avr/io.h>
+ 
+ 
+ #define SOC_1_OF_4_CODE         0x7B
+ #define SOC_1_OF_256_CODE       0x7E
+ #define EOC_CODE                0xDF
+ #define EOC_ALONE_CODE          0x7F // sampled from its own pause on
+@@ -96,17 +97,17 @@
+ 
+ static volatile DemodStateType DemodState;
+ static volatile uint8_t ShiftRegister;
+ static volatile uint8_t ByteCount;
+ static volatile uint16_t BitRate1;
+ static volatile uint16_t BitRate2;
+ static volatile uint16_t SampleDataCount;
+ static volatile uint8_t RequestFlags; /* kept for the answers to bare ends of frame */
+-static bool PicoPass;
++static bool PicoPass, Sniffing;
+ 
+ /* This function implements CODEC_DEMOD_IN_INT0_VECT interrupt vector.
+  * It is called when a pulse is detected in CODEC_DEMOD_IN_PORT (PORTB).
+  * The relevant interrupt vector was registered to CODEC_DEMOD_IN_MASK0 (PIN1) via:
+  * CODEC_DEMOD_IN_PORT.INT0MASK = CODEC_DEMOD_IN_MASK0;
+  * and unregistered writing the INT0MASK to 0
+  */
+ ISR_SHARED isr_ISO15693_CODEC_DEMOD_IN_INT0_VECT(void) {
+@@ -143,16 +144,21 @@
+     CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_OFF_gc;
+     /* Disable event action for CODEC_TIMER_SAMPLING (TCD0) - From 14.12.4 [8331F–AVR–04/2013] */
+     CODEC_TIMER_SAMPLING.CTRLD = TC_EVACT_OFF_gc;
+     /* Disable compare/capture interrupts on Channel C - From 14.12.7 [8331F–AVR–04/2013] */
+     CODEC_TIMER_SAMPLING.INTCTRLB = TC_CCCINTLVL_OFF_gc;
+     /* Clear Compare Channel C (CCC) interrupt Flags - From 14.12.10 [8331F–AVR–04/2013] */
+     CODEC_TIMER_SAMPLING.INTFLAGS = TC0_CCCIF_bm;
+ 
++    if (Sniffing) {
++        Reader15693SniffStart();
++        return;
++    }
++
+     /* Enable loadmodulation interrupt */
+     /* Disable the event action for TCE0 - From 14.12.4 [8331F–AVR–04/2013] */
+     CODEC_TIMER_LOADMOD.CTRLD = TC_EVACT_OFF_gc;
+     /* Enable compare/capture for high level interrupts on channel B for TCE0 - From 14.12.7 [8331F–AVR–04/2013] */
+     CODEC_TIMER_LOADMOD.INTCTRLB = TC_CCBINTLVL_HI_gc;
+     /* Clear TCE0 interrupt flags for Capture Channel B - From 14.12.10 [8331F–AVR–04/2013] */
+     CODEC_TIMER_LOADMOD.INTFLAGS = TC0_CCBIF_bm;
+     /* Set the BUFFERED PERIOD to Bitrate - 1 (because PERBUF is 0-based).
+@@ -518,16 +524,20 @@
+      */
+     CODEC_TIMER_SAMPLING.CTRLA = ISO15693_SAMPLE_CLK;
+     /* Set up TCD0 action/source:
+      *  - Event Action: Restart waveform period (reset PER register)
+      *  - Event Source Select: trigger on CODEC_TIMER_MODSTART_EVSEL = TC_EVSEL_CH0_gc = Event Channel 0
+      * From 14.12.4 [8331F–AVR–04/2013]
+      */
+     CODEC_TIMER_SAMPLING.CTRLD = TC_EVACT_RESTART_gc | CODEC_TIMER_MODSTART_EVSEL;
++    /* The sniffer uses this timer for the card as well */
++    CODEC_TIMER_SAMPLING.PER = ISO15693_SAMPLE_PERIOD - 1;
++    CODEC_TIMER_SAMPLING.CCC = ISO15693_SAMPLE_PERIOD / 2 - 14 - 1;
++    isr_func_TCD0_CCC_vect = &isr_ISO15693_CODEC_TIMER_SAMPLING_CCC_VECT;
+     /* Resets the sampling counter (TCD0) to 0 - From 14.12.12 [8331F–AVR–04/2013] */
+     CODEC_TIMER_SAMPLING.CNT = 0;
+ 
+     /* Set Clock Source for TCE0 to CODEC_TIMER_CARRIER_CLKSEL = TC_CLKSEL_EVCH6_gc = Event Channel 6 */
+     CODEC_TIMER_LOADMOD.CTRLA = CODEC_TIMER_CARRIER_CLKSEL;
+     /* Set up TCE0 action/source:
+      *  - Event Action: Restart waveform period (reset PER register)
+      *  - Event Source Select: trigger on CODEC_TIMER_MODSTART_EVSEL = TC_EVSEL_CH0_gc = Event Channel 0
+@@ -554,31 +564,24 @@
+  * All configured interrupts will still be disabled once this function is done, they'll be enabled one by one as the communication flow requires them.
+  */
+ static void CodecStart(void) {
+     CodecInitCommon();
+ 
+     /**************************************************
+      *    Register function handlers to shared ISR    *
+      **************************************************/
+-    /* Register isr_ISO15693_CODEC_TIMER_SAMPLING_CCC_VECT function to CODEC_TIMER_SAMPLING (TCD0)'s Counter Channel C (CCC) */
+-    isr_func_TCD0_CCC_vect = &isr_ISO15693_CODEC_TIMER_SAMPLING_CCC_VECT;
+     /* Register isr_ISO15693_CODEC_DEMOD_IN_INT0_VECT function to CODEC_DEMOD_IN_PORT (PORTB) interrupt 0 */
+     isr_func_CODEC_DEMOD_IN_INT0_VECT = &isr_ISO15693_CODEC_DEMOD_IN_INT0_VECT;
+     /* Register isr_ISO15693_CODEC_TIMER_LOADMOD_CCB_VECT function to CODEC_TIMER_LOADMOD (TCE0)'s Counter Channel B (CCB) */
+     isr_func_CODEC_TIMER_LOADMOD_CCB_VECT = &isr_ISO15693_CODEC_TIMER_LOADMOD_CCB_VECT;
+ 
+     /**************************************************
+      *           Configure demod interrupt            *
+      **************************************************/
+-    /* Configure sampling-timer free running and sync to first modulation-pause */
+-    /* Set the period for TCD0 to ISO15693_SAMPLE_PERIOD - 1 because PER is 0-based - From 14.12.14 [8331F–AVR–04/2013] */
+-    CODEC_TIMER_SAMPLING.PER = ISO15693_SAMPLE_PERIOD - 1;
+-    /* Set Compare Channel C (CCC) period to half bit period - 1. (- 14 to compensate ISR timing overhead) - From 14.12.16 [8331F–AVR–04/2013] */
+-    CODEC_TIMER_SAMPLING.CCC = ISO15693_SAMPLE_PERIOD / 2 - 14 - 1;
+     /* Temporarily disable Compare Channel C (CCC) interrupts.
+      * They'll be enabled later in isr_ISO15693_CODEC_DEMOD_IN_INT0_VECT once we sensed the reader is sending data and we're in sync with the pulses.
+      * From 14.12.7 [8331F–AVR–04/2013]
+      */
+     CODEC_TIMER_SAMPLING.INTCTRLB = TC_CCCINTLVL_OFF_gc;
+     /* Clear Compare Channel C (CCC) interrupt Flags - From 14.12.10 [8331F–AVR–04/2013] */
+     CODEC_TIMER_SAMPLING.INTFLAGS = TC0_CCCIF_bm;
+ 
+@@ -590,30 +593,66 @@
+ 
+     /* Activate Power for demodulator */
+     CodecSetDemodPower(true);
+ 
+     StartISO15693Demod();
+ }
+ 
+ void ISO15693CodecInit(void) {
+-    PicoPass = false;
++    PicoPass = Sniffing = false;
+     CodecStart();
+ }
+ 
+ void PicoPassCodecInit(void) {
+     PicoPass = true;
++    Sniffing = false;
+     CodecStart();
+ }
+ 
++void Sniff15693CodecInit(void) {
++    PicoPass = false;
++    Sniffing = true;
++    CodecStart();
++    DACB.CTRLC = DAC_REFSEL_INT1V_gc; /* like the converter that measures the signal */
++}
++
++/* A request is written down while the answer arrives. Bare ends of frame are only listened to. */
++static void SniffTask(void) {
++    static bool Listening;
++    if (Flags.DemodFinished) {
++        Flags.DemodFinished = 0;
++        Listening = ByteCount || Flags.SlotMarker;
++        if (ByteCount) {
++            LEDHook(LED_CODEC_RX, LED_PULSE);
++            LogEntry(LOG_INFO_CODEC_SNI_READER_DATA, CodecBuffer, ByteCount);
++        }
++        if (!Listening)
++            StartISO15693Demod();
++    } else if (Listening) {
++        int16_t Count = Reader15693SniffResult();
++        if (Count == READER15693_WAITING)
++            return;
++        Listening = false;
++        Reader15693SniffStop();
++        if (Count >= 0)
++            LogEntry(LOG_INFO_CODEC_SNI_CARD_DATA, CodecBuffer2, Count);
++        else if (Count == READER15693_DAMAGED)
++            LogEntry(LOG_INFO_GENERIC, "SNIFF C DAMAGED", 15);
++        StartISO15693Demod();
++    }
++}
++
+ uint8_t ISO15693CodecReceived(void) {
+     return StateRegister == LOADMOD_WAIT ? ByteCount : 0;
+ }
+ 
+ void ISO15693CodecDeInit(void) {
++    if (Sniffing)
++        Reader15693SniffStop();
+     /* Gracefully shutdown codec */
+     CODEC_DEMOD_IN_PORT.INT0MASK = 0;
+ 
+     /* Reset global variables to default values */
+     CodecBufferPtr = CodecBuffer;
+     Flags.DemodFinished = 0;
+     Flags.LoadmodFinished = 0;
+     Flags.SlotMarker = 0;
+@@ -646,16 +685,20 @@
+     CODEC_TIMER_LOADMOD.INTFLAGS = TC0_CCBIF_bm;
+ 
+     CodecSetSubcarrier(CODEC_SUBCARRIERMOD_OFF, 0);
+     CodecSetDemodPower(false);
+     CodecSetLoadmodState(false);
+ }
+ 
+ void ISO15693CodecTask(void) {
++    if (Sniffing) {
++        SniffTask();
++        return;
++    }
+     if (Flags.DemodFinished) {
+         Flags.DemodFinished = 0;
+ 
+         uint16_t DemodByteCount = ByteCount;
+         uint16_t AppReceivedByteCount = 0;
+         bool bDualSubcarrier = false;
+ 
+         if (DemodByteCount > 0 || Flags.SlotMarker) {
+--- a/Firmware/Chameleon-Mini/Codec/ISO15693.h
++++ b/Firmware/Chameleon-Mini/Codec/ISO15693.h
+@@ -12,16 +12,18 @@
+ 
+ #define ISO15693_APP_NO_RESPONSE        0x0000
+ #define ISO15693_APP_SOF_ONLY           0xFFFF /* PicoPass: a start of frame and nothing else */
+ 
+ /* Codec Interface */
+ void ISO15693CodecInit(void);
+ /* The same signals for PicoPass: always the high data rate, the application adds the checksum */
+ void PicoPassCodecInit(void);
++/* Only listens, to requests and answers of both kinds of cards */
++void Sniff15693CodecInit(void);
+ void ISO15693CodecDeInit(void);
+ void ISO15693CodecTask(void);
+ 
+ /* Application Interface */
+ void ISO15693CodecStart(void);
+ void ISO15693CodecReset(void);
+ /* Bytes of the request in CodecBuffer while it still arrives */
+ uint8_t ISO15693CodecReceived(void);
+--- a/Firmware/Chameleon-Mini/Codec/Reader15693.c
++++ b/Firmware/Chameleon-Mini/Codec/Reader15693.c
+@@ -11,47 +11,73 @@
+  */
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+ 
+ #include "Reader15693.h"
+ #include "Codec.h"
+ #include "../System.h"
+ #include "../Log.h"
+ #include "LEDHook.h"
++#include "AntennaLevel.h"
+ #include <util/delay.h>
+ 
+ #define SLOT_CYCLES     256  // 9.44 us, the length of a pause
+ #define HALF_CYCLES     512  // 18.88 us, 8 subcarrier periods or silence
+ #define SYNC_CYCLES     96   // no pulse for 1.5 periods: the burst of the start of frame is over
+ #define SAMPLE_CYCLE    16   // then half bits end at count 64; the rest is the way into the interrupt
+ #define SYNC_PULSES     16   // of 24
+ #define HALF_PULSES     4    // of 8
+ #define QUIET_SLOTS     21   // not listening for 207 us after the last pause, cards wait 311 us or more
+ #define NEXT_US         400  // a card listens again 309 us after its answer
+ #define REST_100US      100  // more than the longest answer
+ #define ANSWER_MS       30   // 20 ms for a card that writes
++#define SNIFF_CYCLES    40000 // 1.5 ms without a pulse: the card does not answer
+ 
+ #define PATTERN_SOF     0x7B // a slot per bit, the first one on top, 0 is a pause
+ #define PATTERN_EOF     0xDF // four slots, the field stays on after them
+ 
+ static volatile enum { PHASE_SEND, PHASE_LISTEN, PHASE_RECEIVE, PHASE_DONE } Phase;
+ static uint8_t *BufferPtr;
+ static uint8_t Pattern, Slots, Data;
+ static uint8_t HalfBits, HalfCount, Pulses;
+ static uint16_t Symbols, BitCount;
+-static bool Ended, Started, Complete;
++static bool Ended, Started, Complete, Sniffing, Quiet;
++static uint16_t Floor;       // the signal without an answer, sniffer only
+ 
+ static void ReceiveSync(void);
+ static void ReceiveHalf(void);
+ 
++/* The level of a foreign field is not known, so the sniffer starts right above the silence and follows
++ * the first pulses. Steps and inputs are those of the sniffer by ceres-c. */
++static void FollowPulses(void) {
++    if (CODEC_TIMER_LOADMOD.CCA == 1) {
++        DACB.CH0DATA = Floor + (Floor >> 2);
++        CODEC_TIMER_LOADMOD.CCA = 3;
++    } else {
++        DACB.CH0DATA = ADCA.CH1RES - ANTENNA_LEVEL_OFFSET;
++        CODEC_TIMER_LOADMOD.INTCTRLB = 0;
++    }
++}
++
++static void ExpectPulses(void) {
++    if (!Sniffing)
++        return;
++    DACB.CH0DATA = Floor + (Floor >> 3);
++    CODEC_TIMER_LOADMOD.CCA = 1;
++    CODEC_TIMER_LOADMOD.INTFLAGS = TC0_CCAIF_bm;
++    CODEC_TIMER_LOADMOD.INTCTRLB = TC_CCAINTLVL_HI_gc;
++}
++
+ static void Listen(void) {
+     CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_OFF_gc;
++    ExpectPulses();
++    Quiet = false;
+     CODEC_TIMER_LOADMOD.CNT = 0;
+     CODEC_TIMER_SAMPLING.CTRLD = TC_EVACT_RESTART_gc | TC_EVSEL_CH0_gc;
+-    CODEC_TIMER_SAMPLING.PER = 0xFFFF;
++    CODEC_TIMER_SAMPLING.PER = SNIFF_CYCLES;
+     CODEC_TIMER_SAMPLING.CCC = SYNC_CYCLES;
+     CODEC_TIMER_SAMPLING.CNT = 0;
+     CODEC_TIMER_SAMPLING.INTFLAGS = TC0_CCCIF_bm;
+     isr_func_TCD0_CCC_vect = ReceiveSync;
+     Phase = PHASE_LISTEN;
+     CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_DIV1_gc;
+ }
+ 
+@@ -76,18 +102,30 @@
+         Listen();
+     }
+ }
+ 
+ /* The pulses paused: noise, or the end of the burst that starts a frame */
+ static void ReceiveSync(void) {
+     uint16_t Count = CODEC_TIMER_LOADMOD.CNT;
+     CODEC_TIMER_LOADMOD.CNT = 0;
+-    if (Count < SYNC_PULSES)
++    if (Count < SYNC_PULSES) {
++        if (Sniffing && !Count) { // at once, and again after 1.5 ms
++            if (Quiet) {
++                CODEC_TIMER_SAMPLING.INTCTRLB = 0;
++                BitCount = 0;
++                Complete = Started = false;
++                Phase = PHASE_DONE;
++            }
++            Quiet = true;
++        } else {
++            ExpectPulses();
++        }
+         return;
++    }
+     CODEC_TIMER_SAMPLING.CTRLD = 0;
+     CODEC_TIMER_SAMPLING.PER = HALF_CYCLES - 1;
+     CODEC_TIMER_SAMPLING.CCC = SAMPLE_CYCLE;
+     HalfCount = 0;
+     Pulses = 0;
+     BitCount = 0;
+     Started = false;
+     isr_func_TCD0_CCC_vect = ReceiveHalf;
+@@ -125,35 +163,86 @@
+         Complete = !(BitCount & 7);
+     } else {
+         Complete = BitCount == 0;
+     }
+     CODEC_TIMER_SAMPLING.INTCTRLB = 0;
+     Phase = PHASE_DONE;
+ }
+ 
++static int16_t Result(void) {
++    if (Phase != PHASE_DONE)
++        return READER15693_WAITING;
++    if (!Complete)
++        return Started ? READER15693_DAMAGED : READER15693_NO_DATA;
++    return BitCount / BITS_PER_BYTE;
++}
++
++/* TCE0 counts the pulses that comparator 1 sees */
++static void CountPulses(uint8_t Hysteresis) {
++    ACA.AC1CTRL = AC_HSMODE_bm | Hysteresis | AC_INTMODE_FALLING_gc | AC_ENABLE_bm;
++    EVSYS.CH0MUX = EVSYS_CHMUX_ACA_CH1_gc;
++    EVSYS.CH0CTRL = EVSYS_DIGFILT_1SAMPLE_gc;
++    CODEC_TIMER_LOADMOD.INTCTRLA = 0;
++    CODEC_TIMER_LOADMOD.INTCTRLB = 0;
++    CODEC_TIMER_LOADMOD.CTRLD = 0;
++    CODEC_TIMER_LOADMOD.PER = 0xFFFF;
++    CODEC_TIMER_LOADMOD.CTRLA = TC_CLKSEL_EVCH0_gc;
++}
++
++void Reader15693SniffStart(void) {
++    uint32_t Sum = 0;
++    ADCA.PRESCALER = ADC_PRESCALER_DIV4_gc;
++    ADCA.CTRLB |= ADC_FREERUN_bm;
++    ADCA.EVCTRL = ADC_SWEEP_012_gc;
++    ADCA.CH1.MUXCTRL = ADC_CH_MUXPOS_PIN2_gc;
++    ADCA.CH1.CTRL = ADC_CH_INPUTMODE_SINGLEENDED_gc;
++    ADCA.CH2.MUXCTRL = ADC_CH_MUXPOS_PIN7_gc;
++    ADCA.CH2.CTRL = ADC_CH_INPUTMODE_SINGLEENDED_gc;
++    CODEC_TIMER_LOADMOD.CTRLA = TC_CLKSEL_OFF_gc;
++    CountPulses(AC_HYSMODE_LARGE_gc);
++    isr_func_CODEC_TIMER_LOADMOD_CCA_VECT = FollowPulses;
++    for (uint8_t i = 0; i < 128; i++)
++        Sum += ADCA.CH2RES - ANTENNA_LEVEL_OFFSET;
++    Floor = Sum >> 7;
++    ADCA.EVCTRL = ADC_SWEEP_01_gc;
++    Sniffing = true;
++    BufferPtr = CodecBuffer2;
++    CODEC_TIMER_SAMPLING.INTCTRLB = TC_CCCINTLVL_HI_gc;
++    Listen();
++}
++
++int16_t Reader15693SniffResult(void) {
++    return Result();
++}
++
++void Reader15693SniffStop(void) {
++    CODEC_TIMER_SAMPLING.INTCTRLB = 0;
++    CODEC_TIMER_LOADMOD.INTCTRLB = 0;
++    ACA.AC1CTRL = CODEC_AC_DEMOD_SETTINGS;
++    EVSYS.CH0MUX = CODEC_DEMOD_IN_EVMUX0;
++    EVSYS.CH0CTRL = 0;
++    ADCA.PRESCALER = ADC_PRESCALER_DIV32_gc;
++    ADCA.CTRLB = ADC_RESOLUTION_12BIT_gc;
++    ADCA.EVCTRL = 0;
++}
++
+ int16_t Reader15693Exchange(uint8_t Count) {
+     CodecReaderFieldStart();
+     while (CodecIsReaderToBeRestarted() || !CodecIsReaderFieldReady());
+     _delay_us(NEXT_US);
+ 
+     LEDHook(LED_CODEC_TX, LED_PULSE);
+     LogEntry(LOG_INFO_CODEC_TX_DATA, CodecBuffer, Count);
+ 
+     ACA.AC0CTRL = 0;
+     CODEC_DEMOD_IN_PORT.INTCTRL = 0;
+-    ACA.AC1CTRL = AC_HSMODE_bm | AC_HYSMODE_NO_gc | AC_INTMODE_FALLING_gc | AC_ENABLE_bm;
+-    EVSYS.CH0MUX = EVSYS_CHMUX_ACA_CH1_gc;
+-    EVSYS.CH0CTRL = EVSYS_DIGFILT_1SAMPLE_gc;
+-    CODEC_TIMER_LOADMOD.INTCTRLA = 0;
+-    CODEC_TIMER_LOADMOD.INTCTRLB = 0;
+-    CODEC_TIMER_LOADMOD.CTRLD = 0;
+-    CODEC_TIMER_LOADMOD.PER = 0xFFFF;
+-    CODEC_TIMER_LOADMOD.CTRLA = TC_CLKSEL_EVCH0_gc;
++    CountPulses(AC_HYSMODE_NO_gc);
+ 
++    Sniffing = false;
+     BufferPtr = CodecBuffer;
+     Pattern = PATTERN_SOF;
+     Slots = 8;
+     Symbols = Count * 4;
+     Ended = false;
+     Phase = PHASE_SEND;
+     CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_OFF_gc;
+     CODEC_TIMER_SAMPLING.CTRLD = 0;
+@@ -169,19 +258,19 @@
+     while (Phase != PHASE_DONE) {
+         if (Phase == PHASE_SEND)
+             Since = SystemGetSysTick();
+         else if (Phase == PHASE_LISTEN && SYSTICK_DIFF(Since) > ANSWER_MS)
+             break;
+     }
+ 
+     CODEC_TIMER_SAMPLING.INTCTRLB = 0;
+-    int16_t Answer = READER15693_NO_DATA;
+-    if (Phase == PHASE_DONE)
+-        Answer = Complete ? BitCount / BITS_PER_BYTE : READER15693_DAMAGED;
++    int16_t Answer = Result();
++    if (Answer == READER15693_WAITING)
++        Answer = READER15693_NO_DATA;
+     // the rest of a damaged answer: the card does not listen before its end
+     for (uint8_t i = 0; Answer == READER15693_DAMAGED && i < REST_100US; i++) {
+         uint16_t Before = CODEC_TIMER_LOADMOD.CNT;
+         _delay_us(100);
+         if (CODEC_TIMER_LOADMOD.CNT == Before)
+             break;
+     }
+     ACA.AC1CTRL &= ~AC_ENABLE_bm;
+--- a/Firmware/Chameleon-Mini/Codec/Reader15693.h
++++ b/Firmware/Chameleon-Mini/Codec/Reader15693.h
+@@ -5,14 +5,21 @@
+ #include <stdint.h>
+ 
+ #define READER15693_SEND_MAX    64  // bytes of a request, its checksum included
+ #define READER15693_ANSWER_MAX  240 // bytes of an answer, fits one line of the terminal
+ 
+ #define READER15693_SOF_ONLY    0   // PicoPass answers ACTALL and HALT with a bare start of frame
+ #define READER15693_NO_DATA     -1
+ #define READER15693_DAMAGED     -2  // two cards at once, or the card left the field
++#define READER15693_WAITING     -3  // only for the sniffer: the answer is not there yet
+ 
+ /* Sends the request in CodecBuffer as it is. Bytes of the answer in CodecBuffer2, or a value from above.
+  * The field is switched on when needed and stays on. */
+ int16_t Reader15693Exchange(uint8_t Count);
+ 
++/* The sniffer hears the answer to the request of another reader: starts right after the request, then
++ * gives a value from above or the bytes in CodecBuffer2. Stop returns timers and converter. */
++void Reader15693SniffStart(void);
++int16_t Reader15693SniffResult(void);
++void Reader15693SniffStop(void);
++
+ #endif
+--- a/Firmware/Chameleon-Mini/Configuration.c
++++ b/Firmware/Chameleon-Mini/Configuration.c
+@@ -78,16 +78,19 @@
+     { .Id = CONFIG_EMV_REPLAY,                  .Text = "EMV_REPLAY" },
+ #endif
+ #ifdef CONFIG_ISO15693_SUPPORT
+     { .Id = CONFIG_ISO15693,                    .Text = "ISO15693" },
+ #endif
+ #ifdef CONFIG_ICLASS_SUPPORT
+     { .Id = CONFIG_ICLASS,                      .Text = "ICLASS" },
+ #endif
++#ifdef CONFIG_VICINITY_SNIFF_SUPPORT
++    { .Id = CONFIG_VICINITY_SNIFF,              .Text = "ISO15693_SNIFF" },
++#endif
+ };
+ 
+ /* Include all Codecs and Applications */
+ #include "Codec/Codec.h"
+ #include "Application/Application.h"
+ 
+ static void CodecInitDummy(void) { }
+ static void CodecDeInitDummy(void) { }
+@@ -571,16 +574,35 @@
+         .ApplicationGetUidFunc = PicoPassGetUid,
+         .ApplicationSetUidFunc = PicoPassSetUid,
+         .UidSize = 8,
+         .MemorySize = MEMORY_SIZE_PER_SETTING,
+         .ReadOnly = false,
+         .TagFamily = TAG_FAMILY_ISO15693
+     },
+ #endif
++#ifdef CONFIG_VICINITY_SNIFF_SUPPORT
++    [CONFIG_VICINITY_SNIFF] = {
++        .CodecInitFunc = Sniff15693CodecInit,
++        .CodecDeInitFunc = ISO15693CodecDeInit,
++        .CodecTaskFunc = ISO15693CodecTask,
++        .ApplicationInitFunc = ApplicationInitDummy,
++        .ApplicationInitRunOnceFunc = ApplicationInitDummy,
++        .ApplicationResetFunc = ApplicationResetDummy,
++        .ApplicationTaskFunc = ApplicationTaskDummy,
++        .ApplicationTickFunc = ApplicationTickDummy,
++        .ApplicationProcessFunc = ApplicationProcessDummy,
++        .ApplicationGetUidFunc = ApplicationGetUidDummy,
++        .ApplicationSetUidFunc = ApplicationSetUidDummy,
++        .UidSize = 0,
++        .MemorySize = 0,
++        .ReadOnly = true,
++        .TagFamily = TAG_FAMILY_NONE
++    },
++#endif
+ };
+ 
+ ConfigurationType ActiveConfiguration;
+ 
+ void ConfigurationInit(void) {
+     memcpy_P(&ActiveConfiguration,
+              &ConfigurationTable[CONFIG_NONE], sizeof(ConfigurationType));
+ 
+--- a/Firmware/Chameleon-Mini/Configuration.h
++++ b/Firmware/Chameleon-Mini/Configuration.h
+@@ -79,16 +79,19 @@
+ #ifdef CONFIG_EMV_REPLAY_SUPPORT
+     CONFIG_EMV_REPLAY,
+ #endif
+ #ifdef CONFIG_ISO15693_SUPPORT
+     CONFIG_ISO15693,
+ #endif
+ #ifdef CONFIG_ICLASS_SUPPORT
+     CONFIG_ICLASS,
++#endif
++#ifdef CONFIG_VICINITY_SNIFF_SUPPORT
++    CONFIG_VICINITY_SNIFF,
+ #endif
+     /* This HAS to be the last element */
+     CONFIG_COUNT
+ } ConfigurationEnum;
+ 
+ /** Tag Family definitions **/
+ #define TAG_FAMILY_NONE      0
+ #define TAG_FAMILY_ISO14443A 1
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -226,18 +226,17 @@
+ 		Terminal/XModem.c \
+ 		Terminal/CommandLine.c
+ SRC         +=  Codec/Codec.c \
+ 		Codec/ISO14443-2A.c \
+ 		Codec/Reader14443-2A.c \
+ 		Codec/Reader15693.c \
+ 		Codec/SniffISO14443-2A.c \
+ 		Codec/Reader14443-ISR.S \
+-		Codec/ISO15693.c \
+-		Codec/SniffISO15693.c
++		Codec/ISO15693.c
+ SRC         +=  Application/MifareUltralight.c \
+ 		Application/MifareClassic.c \
+ 		Application/ISO14443-3A.c \
+ 		Application/Crypto1.c \
+ 		Application/Reader14443A.c \
+ 		Application/StandaloneClone.c \
+ 		Application/Sniff14443A.c \
+ 		Application/CryptoTDEA-HWAccelerated.S \
+@@ -249,18 +248,17 @@
+ SRC         +=  Application/EMVReplay/EMVReplay.c
+ SRC         +=  Application/ISO15693Tag.c \
+ 		Application/PicoPass.c
+ SRC         +=  Application/Vicinity.c \
+ 		Application/Sl2s2002.c \
+ 		Application/TITagitstandard.c \
+ 		Application/TITagitplus.c \
+ 		Application/ISO15693-A.c \
+-		Application/EM4233.c \
+-		Application/Sniff15693.c
++		Application/EM4233.c
+ SRC         +=  $(wildcard Application/DESFireCard/*.c)
+ SRC         +=  Tests/CryptoTests.c \
+ 		Tests/ChameleonTerminal.c
+ LUFA_SRC     =  $(LUFA_SRC_USB) \
+ 		$(LUFA_SRC_USBCLASS)
+ LUFA_PATH    =  ../LUFA
+ CC_FLAGS     =  -g0 \
+ 		-DUSE_LUFA_CONFIG_HEADER \

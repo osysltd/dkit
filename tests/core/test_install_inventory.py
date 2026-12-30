@@ -37,6 +37,19 @@ class Effects(unittest.TestCase):
         self.assertEqual(original.stat().st_mode & 0o777, 0o640)
         self.assertFalse((self.root / 'new').exists())
 
+    def test_new_parents_go_also_if_the_file_is_already_gone(self):
+        empty, added = self.root / 'empty', self.root / 'empty/new/parent/link'
+        empty.mkdir()
+        effects.begin(self.work, self.installed)
+        effects.remember(self.work, 'one', 'path', str(added))
+        added.parent.mkdir(parents=True)
+        effects.rollback(self.work)
+        self.assertEqual(list(empty.iterdir()), [])
+        added.parent.mkdir(parents=True)
+        (added.parent / 'other').write_text('somebody else')
+        effects.rollback(self.work)
+        self.assertEqual((added.parent / 'other').read_text(), 'somebody else')
+
     def test_update_keeps_original_baseline_and_respects_user_change(self):
         setting = self.root / 'configuration'
         setting.write_text('original')

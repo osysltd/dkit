@@ -52,7 +52,7 @@ class Access(unittest.TestCase):
         self.assertEqual(result.access_info['selected']['cipher'], 'AES-128')
         self.assertEqual(result.access_info['selected']['curve'], 'brainpoolP256r1')
         self.assertEqual(result.access_info['implementation'], 'project')
-        self.assertEqual(result.access_info['chip_authentication'], 'not_performed')
+        self.assertNotIn('chip_authentication', result.access_info)
 
     def test_bac_without_pace_is_explicit(self):
         safe = types.SimpleNamespace()

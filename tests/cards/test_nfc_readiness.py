@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('nfc_readiness', ROOT / 'tools/apps/cards/nfc.py')
+spec = importlib.util.spec_from_file_location('nfc_readiness', ROOT / 'tools/apps/cards/cards.py')
 nfc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nfc)
 
@@ -79,17 +79,17 @@ class Readiness(unittest.TestCase):
                 writes.append(value)
             lease = nfc.nfc_lifecycle.Lease(lambda: powered[0], set_power, 'fixture', root,
                                             str(pathlib.Path(root) / 'lock'))
-            with patch.object(nfc, 'bus', runtime.bus), patch.object(nfc, 'GLib', runtime.glib), \
-                 patch.object(nfc, 'Gio', runtime.gio), patch.object(nfc, 'nfc', side_effect=runtime.call), \
+            with patch.object(nfc.nfcd_transport, 'bus', runtime.bus), patch.object(nfc.nfcd_transport, 'GLib', runtime.glib), \
+                 patch.object(nfc.nfcd_transport, 'Gio', runtime.gio), patch.object(nfc.nfcd_transport, 'call', side_effect=runtime.call), \
                  patch.object(nfc.time, 'monotonic', side_effect=lambda: runtime.now), \
                  patch.object(nfc.nfc_lifecycle.session, 'settle'):
                 if error:
                     with self.assertRaisesRegex(RuntimeError, error):
                         with lease:
-                            nfc.host_mode(lease)
+                            nfc.nfcd_transport.host_mode(lease)
                 else:
                     with lease:
-                        nfc.host_mode(lease)
+                        nfc.nfcd_transport.host_mode(lease)
             self.assertEqual(writes, [True, False])
             self.assertFalse(powered[0])
             self.assertFalse(pathlib.Path(lease.state_path).exists())
@@ -185,8 +185,8 @@ class Readiness(unittest.TestCase):
         connection = types.SimpleNamespace(call_sync=lambda *args: calls.append(args) or
                                             types.SimpleNamespace(unpack=lambda: adapter(True, 8)))
         calls = []
-        with patch.object(nfc, 'bus', connection), patch.object(nfc.apdu, 'remaining_ms', return_value=30000):
-            self.assertEqual(nfc.nfc('/nfc0', 'Adapter', 'GetAll', timeout_ms=123), adapter(True, 8))
+        with patch.object(nfc.nfcd_transport, 'bus', connection), patch.object(nfc.apdu, 'remaining_ms', return_value=30000):
+            self.assertEqual(nfc.nfcd_transport.call('/nfc0', 'Adapter', 'GetAll', timeout_ms=123), adapter(True, 8))
         self.assertEqual(calls[0][-2], 123)
 
 

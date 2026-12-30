@@ -1,7 +1,7 @@
 """The common dispatcher's EMV and open DESFire read scopes, never emulation."""
 import copy
 import json
-from lib.cards import apdu, capture, chameleon_capture, desfire, emv, nfc_capture
+from lib.cards import apdu, capture, chameleon_capture, desfire, emv, emv_keys, acquisition
 
 
 class Refused(RuntimeError):
@@ -37,11 +37,13 @@ def finish(options, folder, result, state, status, reason=None):
         discovery = state.setdefault('directory', {'names': [], 'responses': [], 'issues': [], 'coverage': 'unavailable'})
         if status != 'completed':
             discovery['issues'].append({'reason': reason or 'read_incomplete'})
-        path = nfc_capture.payment(folder, state.get('apps', []), discovery, result,
+        apps = state.get('apps', [])
+        emv_keys.inspect(apps, folder, result)
+        path = acquisition.payment(folder, apps, discovery, result,
                                    backend=options.backend, capture_directory=True,
                                    directory_only=options.operation == 'inspect', scope_failure=reason if status != 'completed' else None,
                                    parameters={**parameters, 'directory': options.directory})
-        count = len(discovery['names']) if options.operation == 'inspect' else len(state.get('apps', []))
+        count = len(discovery['names']) if options.operation == 'inspect' else len(apps)
     else:
         value = copy.deepcopy(state)
         responses = value.pop('responses', [])
@@ -62,7 +64,7 @@ def finish(options, folder, result, state, status, reason=None):
             artifacts.append(('application_data', evidence_bytes(value), 'application/json'))
             marker = capture.item('unprojected_metadata', value={'applications': count, 'metadata_nodes_at_least': nodes},
                                   coverage='partial', reason='metadata_unprojected', scope='open_' + options.operation)
-            path = nfc_capture.publish(folder, 'desfire', [marker], artifacts=artifacts, session=result,
+            path = acquisition.publish(folder, 'desfire', [marker], artifacts=artifacts, session=result,
                                        backend=options.backend, parameters=parameters)
             status, reason = 'partial' if status == 'completed' else status, reason or 'metadata_unprojected'
         else:
@@ -71,6 +73,8 @@ def finish(options, folder, result, state, status, reason=None):
                 backend=options.backend, scope='open_' + options.operation, parameters=parameters, artifacts=artifacts)
     summary = {'status': status, 'operation': options.operation, 'backend': options.backend,
                'profile': options.profile, 'capture': path, 'applications': count}
+    if options.profile == 'emv' and apps:
+        summary['rsa_keys'] = emv_keys.summary(apps)
     if reason:
         summary['reason'] = reason
     result.observe('application.profile', options.profile)

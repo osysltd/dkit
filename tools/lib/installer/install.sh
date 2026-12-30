@@ -2,6 +2,7 @@
 
 APPS=/usr/local/share/applications
 ICONS=/usr/local/share/icons/dkit
+COMPLETIONS=/usr/local/share/bash-completion/completions # of the Tab key in bash
 HELPERS="$(dirname "${BASH_SOURCE[0]}")"
 
 say() { echo "-- $*"; }

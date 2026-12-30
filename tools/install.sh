@@ -3,7 +3,7 @@
 # Run it there, with internet:
 #
 #   sudo bash install.sh               install all tools and their icons
-#   sudo bash install.sh nmap nfc      only these. Others that are there get their new
+#   sudo bash install.sh nmap cards     only these. Others that are there get their new
 #                                      version, but no new packages
 #   sudo bash install.sh --remove      remove the icons and commands, the
 #                                      packages and drivers stay
@@ -36,6 +36,8 @@
 #   mon on [channel]   monitor mode, on the USB adapter if one is plugged in,
 #                      otherwise on the built-in Wi-Fi if its driver can do that
 #   mon off            normal Wi-Fi again
+#
+# The Tab key completes the commands in a new terminal: lib/completion.sh.
 #
 # The built-in Wi-Fi only listens. Reaver, Wifite and hcxdumptool send their own frames
 # and need a USB Wi-Fi adapter. The drivers come from this repository: if the folder
@@ -118,12 +120,16 @@ for t in $THERE; do
 	fi
 done
 
+# The Cards tool replaces the old "nfc" tool. An in-place update would silently drop it, so an
+# installation from before that change must be removed and installed again, not updated over.
+among nfc "$THERE" && die "this installation still has the old \"nfc\" tool, which the Cards tool replaces. An in-place update is not supported for this change. Remove the tools first with \"sudo bash $0 --remove\", then install again. See \"An installation that cannot be updated\" in tools/README.md"
+
 # --- packages
 
 prepare_deploy "$TOOLS" "$KEPT" "$GONE"
 say "Installing the packages"
 apt-get -q update || say "the package lists were not updated, trying with the old ones"
-install_packages iw $(for t in $TOOLS; do (app_load "$SRC" "$t" && echo "$PACKAGES"); done) || die "the packages were not installed"
+install_packages bash-completion iw $(for t in $TOOLS; do (app_load "$SRC" "$t" && echo "$PACKAGES"); done) || die "the packages were not installed"
 
 # --- commands and icons
 

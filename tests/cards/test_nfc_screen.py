@@ -150,7 +150,7 @@ class Screen(unittest.TestCase):
         self.assertEqual(sum(method == 'Uninhibit' for _, method, _ in desktop.calls), 1)
 
     def test_ordinary_operation_records_dependency_and_fails_before_rf(self):
-        spec = importlib.util.spec_from_file_location('nfc_screen_cli', ROOT / 'tools/apps/cards/nfc.py')
+        spec = importlib.util.spec_from_file_location('nfc_screen_cli', ROOT / 'tools/apps/cards/cards.py')
         nfc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(nfc)
         for outcome in ('success', 'failure', 'cancel', 'locked', 'acquisition', 'cleanup'):

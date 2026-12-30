@@ -10,8 +10,8 @@ repo.GLib = types.SimpleNamespace(Error=type('Error', (Exception,), {'message': 
 sys.modules.update({'gi': gi, 'gi.repository': repo})
 T = tempfile.TemporaryDirectory()
 os.environ['OUT'] = T.name
-import mfdread, nfc
-from lib.cards import carddump, cipher, desfire, emv, ndef, passport as p, type4_reader
+import mfdread, cards as nfc
+from lib.cards import carddump, cipher, desfire, document_chip, emv, ndef, passport as p, type4_reader
 H, R = bytes.fromhex, random.Random(9)
 k = bad = 0
 def ok(what, good):
@@ -69,6 +69,10 @@ def signed(groups):
     return p.do(0x77, seq(p.do(6, H('2A864886F70D010702')), p.do(0xA0, seq(p.do(2, b'\3'), p.do(0x31, b''), seq(p.do(6, H('678108010101')), p.do(0xA0, p.do(4, inner)))))))
 def offer(kind, size, curve): return seq(p.do(6, p.PACE + bytes([kind, size])), p.do(2, b'\2'), p.do(2, bytes([curve])))
 
+CHIP_KEY, CHIP_CURVE = 0x1234567, cipher.Curve('brainpoolP256r1')
+KEY_INFO = seq(p.do(6, document_chip.KEY), seq(seq(p.do(6, document_chip.STANDARD), p.do(2, b'\x0d')), p.do(3, b'\0' + CHIP_CURVE.encode(CHIP_CURVE.multiply(CHIP_KEY, CHIP_CURVE.g)))))
+SECURITY = seq(p.do(6, H('2A864886F70D010702')), p.do(0xA0, seq(p.do(2, b'\3'), p.do(0x31, b''), seq(p.do(6, H('04007F0007030201')), p.do(0xA0, p.do(4, p.do(0x31, KEY_INFO)))), p.do(0x31, seq(p.do(2, b'\1'))))))
+
 class Passport: # the side of the card
     def __init__(self, access=b'', can=b'123456', damage=None):
         self.files = {0x100 + n: d for n, d in DG.items()}
@@ -95,7 +99,8 @@ class Passport: # the side of the card
         if ins == 0xA4 and c[2] == 0: self.app = False; return H('9000')
         if ins == 0xA4:
             n = int.from_bytes(data, 'big')
-            self.file = self.access if n == p.CARD_ACCESS and not self.app else self.files.get(n) if self.app and self.safe else None
+            self.file = (self.files.get(n) if self.app and self.safe else None if self.app else
+                         self.access if n == p.CARD_ACCESS else SECURITY if n == p.CARD_SECURITY and self.safe else None)
             return H('9000') if self.file else H('6A82')
         if ins == 0xB0:
             at = c[2] << 8 | c[3]
@@ -121,6 +126,8 @@ class Passport: # the side of the card
         def token(mac, point):
             d = p.do(0x7F49, p.do(6, self.oid) + p.do(0x86, curve.encode(point)))
             return cipher.cmac(mac, d)[:8] if aes else cipher.retail_mac(mac, p.pad(d, 8))
+        if 0x81 in t and self.oid[8] == 4:
+            self.base = p.integrated(curve, self.nonce, t[0x81], aes); return out(0x82, b'') + H('9000')
         if 0x81 in t:
             self.x = R.randrange(1, curve.n); self.base = curve.add(curve.multiply(int.from_bytes(self.nonce, 'big'), curve.g), curve.multiply(self.x, curve.decode(t[0x81])))
             return out(0x82, curve.encode(curve.multiply(self.x, curve.g))) + H('9000')
@@ -131,8 +138,12 @@ class Passport: # the side of the card
         if 0x85 in t:
             enc, mac = p.derive(self.shared, 1, size), p.derive(self.shared, 2, size)
             if token(mac, self.ours) != t[0x85]: return H('6300')
-            self.later = p.Secure(None, enc, mac, bytes(16 if aes else 8)); return self.finish(out(0x86, token(mac, self.theirs)))
-        self.nonce = R.randbytes(16)
+            self.later = p.Secure(None, enc, mac, bytes(16 if aes else 8)); answer = p.do(0x86, token(mac, self.theirs))
+            if self.oid[8] == 6: # the proof of the key in SECURITY
+                proof = (self.x * pow(CHIP_KEY, -1, curve.n) % curve.n).to_bytes(curve.size, 'big')
+                answer += p.do(0x8A, cipher.cbc(enc, p.pad(proof, 16), True, cipher.block(enc, b'\xff' * 16, True)))
+            return self.finish(p.do(0x7C, answer))
+        self.nonce = R.randbytes(32 if self.oid[8] == 4 and size > 16 else 16)
         return out(0x80, cipher.cbc(p.derive(self.secret, 3, size), self.nonce, True, bytes(16 if aes else 8))) + H('9000')
 
 def check(card, *secret):
@@ -142,10 +153,14 @@ def check(card, *secret):
     return how, doc
 how, doc = check(Passport(), info)
 ok('BAC', how == 'BAC' and p.compare(doc) == ([1, 2, 11], [], [], []))
-for kind, size, curve in ((2, 2, 13), (2, 2, 12), (2, 1, 12), (2, 3, 16), (2, 4, 15), (6, 2, 13), (2, 4, 18)):
+for kind, size, curve in ((2, 2, 13), (2, 2, 12), (2, 1, 12), (2, 3, 16), (2, 4, 15), (6, 2, 13), (2, 4, 18), (4, 1, 12), (4, 2, 13), (4, 4, 18)):
     access = p.do(0x31, offer(3, 2, 13) + offer(kind, size, curve))
     ok('PACE %d %d %d' % (kind, size, curve), check(Passport(access), info)[0] == 'PACE')
 ok('PACE with the CAN', check(Passport(p.do(0x31, offer(2, 2, 12))), None, '123456')[0] == 'PACE')
+safe, _ = p.open_card(Passport(p.do(0x31, offer(2, 2, 13) + offer(6, 2, 13))), info); doc = p.read_all(safe)
+ok('the mapping that proves the chip comes first', safe.access_info['selected']['mapping'] == 'ECDH-CAM' and doc.files[1] == DG[1])
+ok('PACE proves the chip', document_chip.perform(safe, doc, {}) == {'chip_authentication': {'status': 'valid', 'method': 'PACE-CAM', 'key_source': 'card_security'},
+    'active_authentication': {'status': 'unavailable', 'reason': 'not_offered'}} and doc.card_security == SECURITY)
 ok('PACE with two curves', check(Passport(p.do(0x31, offer(2, 2, 13) + offer(2, 2, 12))), info)[0] == 'PACE')
 wrong = p.printed('L898902D', '690806', '940623')
 ok('wrong number, BAC', 'number or a date is wrong' in refused(p.open_card, Passport(), wrong))
@@ -271,26 +286,26 @@ class Tag:
         return [4]
     def text(self): return ndef.find(b''.join(self.p[4:4 + self.p[3][2] * 2])).message
 for count, shown in ((16, 16), (20, 20), (41, 41), (45, 45), (48, 44), (135, 135), (231, 231), (135, 30), (45, 5), (45, 6), (45, 7)):
-    nfc.nfc = tag = Tag(count, shown); ok('all pages of %d, %d' % (count, shown), nfc.read_tag(nfc.Type2('t0')) == tag.p[:shown])
-nfc.nfc = tag = Tag(135); tag.p[40:43] = tag.p[:3]; tag.p[57] = tag.p[0]
+    nfc.nfcd_transport.call = tag = Tag(count, shown); ok('all pages of %d, %d' % (count, shown), nfc.read_tag(nfc.Type2('t0')) == tag.p[:shown])
+nfc.nfcd_transport.call = tag = Tag(135); tag.p[40:43] = tag.p[:3]; tag.p[57] = tag.p[0]
 ok('a copy of the UID is not the end', nfc.read_tag(nfc.Type2('t0'))[:39] == tag.p[:39])
 for before in (H('0300FE00'), H('00000300'), H('0103A00C')):
     for n in (1, 3, 40, 100, 300):
-        nfc.nfc = tag = Tag(135); tag.p[4] = before; tag.p[5] = H('340300FE') if before[0] == 1 else tag.p[5]
+        nfc.nfcd_transport.call = tag = Tag(135); tag.p[4] = before; tag.p[5] = H('340300FE') if before[0] == 1 else tag.p[5]
         record = ndef.text('y' * n); old = list(tag.p); nfc.write_ndef(nfc.Type2('t0'), nfc.read_tag(nfc.Type2('t0')), record)
         ok('written', tag.text() == ndef.message(*record) and tag.p[:4] == old[:4] and tag.p[131:] == old[131:])
         for stop in range(tag.writes): # taken away too early: the old, the new or no data, never a mix
-            nfc.nfc = tag = Tag(135, stop=stop); tag.p[4] = H('0300FE00')
+            nfc.nfcd_transport.call = tag = Tag(135, stop=stop); tag.p[4] = H('0300FE00')
             refused(nfc.write_ndef, nfc.Type2('t0'), nfc.read_tag(nfc.Type2('t0')), record, kind=repo.GLib.Error)
             ok('stopped after %d' % stop, not tag.text() or tag.text() == ndef.message(*record))
             if n > 40 and stop > 3: break
 for n in range(60):
-    nfc.nfc = tag = Tag(135); tag.faults = .05; t = nfc.Type2('t0'); old = nfc.read_tag(t)
+    nfc.nfcd_transport.call = tag = Tag(135); tag.faults = .05; t = nfc.Type2('t0'); old = nfc.read_tag(t)
     nfc.write_ndef(t, old, ndef.text('q' * n))
     ok('a bad connection', old == Tag(135).p and tag.text() == ndef.message(*ndef.text('q' * n)) and tag.p[60:] == old[60:])
-nfc.nfc = tag = Tag(45, fixed=(5,)); ok('locked page', 'may be locked' in refused(nfc.write_ndef, nfc.Type2('t0'), nfc.read_tag(nfc.Type2('t0')), ndef.text('hello world')))
-nfc.nfc = tag = Tag(16); ok('too long', 'it needs' in refused(nfc.write_ndef, nfc.Type2('t0'), nfc.read_tag(nfc.Type2('t0')), ndef.text('z' * 60)) and tag.writes == 0)
-nfc.nfc = tag = Tag(45); before = saved()
+nfc.nfcd_transport.call = tag = Tag(45, fixed=(5,)); ok('locked page', 'may be locked' in refused(nfc.write_ndef, nfc.Type2('t0'), nfc.read_tag(nfc.Type2('t0')), ndef.text('hello world')))
+nfc.nfcd_transport.call = tag = Tag(16); ok('too long', 'it needs' in refused(nfc.write_ndef, nfc.Type2('t0'), nfc.read_tag(nfc.Type2('t0')), ndef.text('z' * 60)) and tag.writes == 0)
+nfc.nfcd_transport.call = tag = Tag(45); before = saved()
 out = with_input(['w', '1', 'example.com', 'y', 'w', '1', 'other.com', 'n', ''], nfc.tag_menu, nfc.Type2('t0'))
 ok('menu', 'Written and checked.' in out and ndef.describe(ndef.records(tag.text())[0][0]) == ['Link: https://example.com'])
 new = [n for n in saved() if n not in before]
@@ -308,7 +323,7 @@ def stopping(tag, page): # it is gone for good when this page is asked for
     return call
 def lost_menu(page, area):
     tag = Tag(45); data = area.ljust((len(area) + 3) // 4 * 4, b'\0'); tag.p[4:4 + len(data) // 4] = [data[i:i + 4] for i in range(0, len(data), 4)]
-    nfc.nfc = stopping(tag, page); out = io.StringIO(); before = saved(); end = None
+    nfc.nfcd_transport.call = stopping(tag, page); out = io.StringIO(); before = saved(); end = None
     with contextlib.redirect_stdout(out):
         try: nfc.tag_menu(nfc.Type2('t0'))
         except repo.GLib.Error: end = 'lost'
@@ -317,8 +332,8 @@ def lost_menu(page, area):
     ok('partial capture saved', nfc.capture.load(manifest)['coverage'] == 'partial' and end == 'lost'); return out.getvalue()
 out = lost_menu(9, ndef.field(two + bytes(60))); ok('interrupted tag', 'stopped after 10 pages' in out and 'https://a.b' in out and 'WARNING: the NFC data' in out and 'empty' not in out)
 out = lost_menu(9, bytes(100)); ok('interrupted before a field', 'the rest of the tag was not read' in out and 'There is no field' not in out and 'empty' not in out)
-nfc.nfc = tag = Tag(45); tag.p[3] = H('E1401200'); ok('unknown format', 'format 4.0' in with_input([], nfc.tag_menu, nfc.Type2('t0')))
-nfc.nfc = tag = Tag(45); tag.p[4] = H('FE000000'); ok('no field on a tag', 'There is no field' in with_input([''], nfc.tag_menu, nfc.Type2('t0')))
+nfc.nfcd_transport.call = tag = Tag(45); tag.p[3] = H('E1401200'); ok('unknown format', 'format 4.0' in with_input([], nfc.tag_menu, nfc.Type2('t0')))
+nfc.nfcd_transport.call = tag = Tag(45); tag.p[4] = H('FE000000'); ok('no field on a tag', 'There is no field' in with_input([''], nfc.tag_menu, nfc.Type2('t0')))
 
 # a card with an NDEF application
 MESSAGE = ndef.message(*ndef.text('w' * 600))
@@ -348,8 +363,8 @@ ok('type 4, descriptor after another TLV', type4(MESSAGE, '001220003B00340501AA0
 ok('type 4, skip a protected file', type4(MESSAGE, '001720003B00340406E1050020FF000406E10404000000') == (MESSAGE, None))
 # answers in pieces
 answers = {'00A40400': (b'ab', 0x6102), '00C00000': (b'cd', 0x9000), '00B00000': (b'', 0x6C03)}
-nfc.transmit = lambda tag, *c: answers[bytes(c[:4]).hex().upper()] if c[5] != 3 else (b'xyz', 0x9000)
-ok('pieces', nfc.sender('t')(H('00A4040001AA00')) == b'abcd\x90\0' and nfc.sender('t')(H('00B0000000')) == b'xyz\x90\0')
+nfc.nfcd_transport.transmit = lambda tag, *c: answers[bytes(c[:4]).hex().upper()] if c[5] != 3 else (b'xyz', 0x9000)
+ok('pieces', nfc.nfcd_transport.sender('t')(H('00A4040001AA00')) == b'abcd\x90\0' and nfc.nfcd_transport.sender('t')(H('00B0000000')) == b'xyz\x90\0')
 # the login to a DESFire card with AES, against the other side of it
 def desfire_card(good):
     state = {}
@@ -360,7 +375,7 @@ def desfire_card(good):
 # types that are recognized, but not read: said as that, not as a fault of the card
 for kind, code, words in ((1, 'type_1', 'cannot read this type'), (4, 'type_3_felica', 'cannot read this type'), (32, 'nfc_device', 'does not understand APDUs'), (99, None, 'does not understand APDUs')):
     seen = types.SimpleNamespace(observe=lambda *a, **kw: seen.got.append((a, kw)), got=[])
-    nfc.nfc = lambda path, interface, method, args=None, kind=kind: [['org.sailfishos.nfc.Tag']] if method == 'GetInterfaces' else [kind]
+    nfc.nfcd_transport.call = lambda path, interface, method, args=None, kind=kind: [['org.sailfishos.nfc.Tag']] if method == 'GetInterfaces' else [kind]
     text = with_input([], nfc.describe, 't0', seen); ok('type %d' % kind, words in text and seen.got[0][0] == ('card.type', code) and seen.got[0][1].get('coverage') == (None if code else 'unsupported'))
 card = desfire.Card(desfire_card(bytes(range(16))))
 ok('DESFire login', card.login(0xAA, 0, bytes(range(16))) and not card.login(0xAA, 0, bytes(16)))

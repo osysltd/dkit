@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 from lib import store
-from lib.cards import capture, nfc_capabilities
+from lib.cards import capture, capabilities as card_capabilities
 
 FORMAT, VERSION = 'dkit-nfc-profile', 1
 
@@ -99,7 +99,7 @@ def synthetic(kind, objects, *, commands, requires):
 
 def compatibility(value, capabilities):
     check(value)
-    nfc_capabilities.check(capabilities)
+    card_capabilities.check(capabilities)
     available = {item['id']: item for item in capabilities['capabilities']}
     unsupported, unknown, unqualified = [], [], []
     for requirement in value['requires']:

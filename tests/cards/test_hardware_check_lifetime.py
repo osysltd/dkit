@@ -26,7 +26,7 @@ class PhoneLifetime(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = pathlib.Path(temporary.name)
         self.events, self.powered, self.mode_error, self.release_error = [], False, False, False
-        self.ns = helper.load_app(ROOT / 'tools/apps/cards/nfc.py')
+        self.ns = helper.load_app(ROOT / 'tools/apps/cards/cards.py')
         self.ns['OUT'] = str(self.root)
         self.ns['power'] = self.power
         self.ns['identity'] = lambda: 'synthetic-nfc-owners'
@@ -144,11 +144,11 @@ class ChameleonLifetime(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = pathlib.Path(temporary.name)
         self.events, self.current = [], 3
-        self.configs = {1: 'ISO14443A_READER', 2: 'USER_CARD', 3: 'OTHER_CARD'}
+        self.configs = {1: 'HF_READER', 2: 'USER_CARD', 3: 'OTHER_CARD'}
         class Failure(Exception): pass
         self.manager = chameleon_slots.Slots(self.command, None, None, str(self.root / 'dkit-data'), Failure)
         self.ns = {'OUT': '', 'slot_manager': lambda: self.manager, 'command': self.command,
-                   'slots': lambda: [1, 2, 3], 'Failed': Failure}
+                   'slots': lambda: [1, 2, 3], 'Failed': Failure, 'Device': lambda *a: S(port=None)}
         outer = self
         class Serial:
             def __init__(self, *args, **kwargs):
@@ -184,7 +184,7 @@ class ChameleonLifetime(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()): helper.main()
         self.assertEqual(self.current, 3)
         self.assertEqual(self.manager.depth, 0)
-        self.assertEqual(self.configs, {1: 'ISO14443A_READER', 2: 'USER_CARD', 3: 'OTHER_CARD'})
+        self.assertEqual(self.configs, {1: 'HF_READER', 2: 'USER_CARD', 3: 'OTHER_CARD'})
         self.assertLess(self.events.index('SETTING=3'), self.events.index('serial-close'))
 
     def test_inventory_labels_unconfigured_slots_without_false_reader_or_client_claim(self):

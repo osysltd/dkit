@@ -1,0 +1,442 @@
+--- a/Firmware/Chameleon-Mini/Codec/Reader14443-2A.c
++++ b/Firmware/Chameleon-Mini/Codec/Reader14443-2A.c
+@@ -42,33 +42,39 @@
+ #define BitCountUp		GPIOR7
+ #define CodecBufferIdx	GPIOR8
+ #define CodecBufferPtr	CodecPtrRegister2
+ 
+ #define READER_BUFFER_BITS (BITS_PER_BYTE * CODEC_BUFFER_SIZE)
+ 
+ #define UINT8DIFF(a,b) ((uint8_t) (a-b))
+ 
++/* The bit timer as this codec leaves it between frames; the ISO 15693 reader borrows it */
++void Reader14443ACodecTimer(void) {
++    CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_OFF_gc;
++    CODEC_TIMER_SAMPLING.INTCTRLA = 0;
++    CODEC_TIMER_SAMPLING.INTCTRLB = 0;
++    CODEC_TIMER_SAMPLING.CTRLD = 0;
++    CODEC_TIMER_SAMPLING.PER = SAMPLE_RATE_SYSTEM_CYCLES - 1;
++    CODEC_TIMER_SAMPLING.CCB = 0;
++    CODEC_TIMER_SAMPLING.CCC = 0;
++    isr_func_TCD0_CCC_vect = &isr_Reader14443_2A_TCD0_CCC_vect;
++    CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_DIV1_gc;
++}
++
+ void Reader14443ACodecInit(void) {
+     /* Initialize common peripherals and start listening
+      * for incoming data. */
+     CodecInitCommon();
+     /* Register shared interrupt handlers */
+-    isr_func_TCD0_CCC_vect = &isr_Reader14443_2A_TCD0_CCC_vect;
+     isr_func_CODEC_TIMER_LOADMOD_CCA_VECT = &isr_Reader14443_2A_CODEC_TIMER_LOADMOD_CCA_VECT;
+     isr_func_CODEC_TIMER_TIMESTAMPS_CCA_VECT = &isr_Reader14443_2A_CODEC_TIMER_TIMESTAMPS_CCA_VECT;
+     CodecSetDemodPower(true);
+ 
+-    CODEC_TIMER_SAMPLING.PER = SAMPLE_RATE_SYSTEM_CYCLES - 1;
+-    CODEC_TIMER_SAMPLING.CCB = 0;
+-    CODEC_TIMER_SAMPLING.CCC = 0;
+-    CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_OFF_gc;
+-    CODEC_TIMER_SAMPLING.INTCTRLA = 0;
+-    CODEC_TIMER_SAMPLING.INTCTRLB = TC_CCBINTLVL_OFF_gc;
+-    CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_DIV1_gc;
++    Reader14443ACodecTimer();
+ 
+     CODEC_TIMER_LOADMOD.CTRLA = 0;
+     State = STATE_IDLE;
+ 
+     Flags.Start = false;
+     Flags.RxPending = false;
+     Flags.RxDone = false;
+     Flags.Overflow = false;
+--- a/Firmware/Chameleon-Mini/Codec/Reader14443-2A.h
++++ b/Firmware/Chameleon-Mini/Codec/Reader14443-2A.h
+@@ -8,16 +8,17 @@
+ #ifndef READER14443_2A_H_
+ #define READER14443_2A_H_
+ 
+ #include "Codec.h"
+ #include "Terminal/CommandLine.h"
+ 
+ /* Codec Interface */
+ void Reader14443ACodecInit(void);
++void Reader14443ACodecTimer(void);
+ void Reader14443ACodecDeInit(void);
+ void Reader14443ACodecTask(void);
+ 
+ /* Application Interface */
+ void Reader14443ACodecStart(void);
+ void Reader14443ACodecReset(void);
+ void Reader14443AMillerEOC(void);
+ 
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Codec/Reader15693.c
+@@ -0,0 +1,199 @@
++/*
++ * Reader side of ISO 15693. PicoPass cards (HID iCLASS) use the same signals with other commands
++ * and checksums, so the caller builds the whole request and checks the answer.
++ *
++ * Request: 100% modulation, one of four positions. Answer: one subcarrier and the high data rate,
++ * which ISO 15693 requests ask for with the flags xxxxxx10. Our field clocks the card and this
++ * controller alike, so the answer needs no resynchronization after its start of frame.
++ *
++ * TCD0 paces the slots of the request and the half bits of the answer. TCE0 counts the subcarrier
++ * periods that analog comparator 1 sees. Both are given back to the ISO 14443A codec afterwards.
++ */
++#ifdef CONFIG_ISO14443A_READER_SUPPORT
++
++#include "Reader15693.h"
++#include "Codec.h"
++#include "../System.h"
++#include "../Log.h"
++#include "LEDHook.h"
++#include <util/delay.h>
++
++#define SLOT_CYCLES     256  // 9.44 us, the length of a pause
++#define HALF_CYCLES     512  // 18.88 us, 8 subcarrier periods or silence
++#define SYNC_CYCLES     96   // no pulse for 1.5 periods: the burst of the start of frame is over
++#define SAMPLE_CYCLE    16   // then half bits end at count 64; the rest is the way into the interrupt
++#define SYNC_PULSES     16   // of 24
++#define HALF_PULSES     4    // of 8
++#define QUIET_SLOTS     21   // not listening for 207 us after the last pause, cards wait 311 us or more
++#define NEXT_US         400  // a card listens again 309 us after its answer
++#define REST_100US      100  // more than the longest answer
++#define ANSWER_MS       30   // 20 ms for a card that writes
++
++#define PATTERN_SOF     0x7B // a slot per bit, the first one on top, 0 is a pause
++#define PATTERN_EOF     0xDF // four slots, the field stays on after them
++
++static volatile enum { PHASE_SEND, PHASE_LISTEN, PHASE_RECEIVE, PHASE_DONE } Phase;
++static uint8_t *BufferPtr;
++static uint8_t Pattern, Slots, Data;
++static uint8_t HalfBits, HalfCount, Pulses;
++static uint16_t Symbols, BitCount;
++static bool Ended, Started, Complete;
++
++static void ReceiveSync(void);
++static void ReceiveHalf(void);
++
++static void Listen(void) {
++    CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_OFF_gc;
++    CODEC_TIMER_LOADMOD.CNT = 0;
++    CODEC_TIMER_SAMPLING.CTRLD = TC_EVACT_RESTART_gc | TC_EVSEL_CH0_gc;
++    CODEC_TIMER_SAMPLING.PER = 0xFFFF;
++    CODEC_TIMER_SAMPLING.CCC = SYNC_CYCLES;
++    CODEC_TIMER_SAMPLING.CNT = 0;
++    CODEC_TIMER_SAMPLING.INTFLAGS = TC0_CCCIF_bm;
++    isr_func_TCD0_CCC_vect = ReceiveSync;
++    Phase = PHASE_LISTEN;
++    CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_DIV1_gc;
++}
++
++/* Once per slot of the request */
++static void SendSlot(void) {
++    AWEXC.OUTOVEN = (Pattern & 0x80) ? CODEC_READER_MASK : 0;
++    Pattern = (Pattern << 1) | 1;
++    if (--Slots)
++        return;
++    if (Symbols) {
++        if (!(Symbols-- & 3))
++            Data = *BufferPtr++;
++        Pattern = ~(0x40 >> (2 * (Data & 3)));
++        Data >>= 2;
++        Slots = 8;
++    } else if (!Ended) {
++        Ended = true;
++        Pattern = PATTERN_EOF;
++        Slots = 4 + QUIET_SLOTS;
++    } else {
++        BufferPtr = CodecBuffer2;
++        Listen();
++    }
++}
++
++/* The pulses paused: noise, or the end of the burst that starts a frame */
++static void ReceiveSync(void) {
++    uint16_t Count = CODEC_TIMER_LOADMOD.CNT;
++    CODEC_TIMER_LOADMOD.CNT = 0;
++    if (Count < SYNC_PULSES)
++        return;
++    CODEC_TIMER_SAMPLING.CTRLD = 0;
++    CODEC_TIMER_SAMPLING.PER = HALF_CYCLES - 1;
++    CODEC_TIMER_SAMPLING.CCC = SAMPLE_CYCLE;
++    HalfCount = 0;
++    Pulses = 0;
++    BitCount = 0;
++    Started = false;
++    isr_func_TCD0_CCC_vect = ReceiveHalf;
++    Phase = PHASE_RECEIVE;
++}
++
++/* Once per half bit. Silence then pulses is 1, pulses then silence is 0. */
++static void ReceiveHalf(void) {
++    uint8_t Now = CODEC_TIMER_LOADMOD.CNTL;
++    HalfBits = (HalfBits << 1) | ((uint8_t)(Now - Pulses) >= HALF_PULSES);
++    Pulses = Now;
++    if (++HalfCount & 1)
++        return;
++    HalfBits &= 3;
++    if (!Started) { // the start of frame ends like a 1
++        if (HalfBits == 1)
++            Started = true;
++        else
++            Listen();
++        return;
++    }
++    if (HalfBits == 1 || HalfBits == 2) {
++        Data >>= 1;
++        if (HalfBits == 1)
++            Data |= 0x80;
++        if (++BitCount & 7)
++            return;
++        if (BitCount <= READER15693_ANSWER_MAX * BITS_PER_BYTE) {
++            *BufferPtr++ = Data;
++            return;
++        }
++        Complete = false;
++    } else if (HalfBits == 3) { // the end of frame is a 0 and then only pulses
++        BitCount--;
++        Complete = !(BitCount & 7);
++    } else {
++        Complete = BitCount == 0;
++    }
++    CODEC_TIMER_SAMPLING.INTCTRLB = 0;
++    Phase = PHASE_DONE;
++}
++
++int16_t Reader15693Exchange(uint8_t Count) {
++    CodecReaderFieldStart();
++    while (CodecIsReaderToBeRestarted() || !CodecIsReaderFieldReady());
++    _delay_us(NEXT_US);
++
++    LEDHook(LED_CODEC_TX, LED_PULSE);
++    LogEntry(LOG_INFO_CODEC_TX_DATA, CodecBuffer, Count);
++
++    ACA.AC0CTRL = 0;
++    CODEC_DEMOD_IN_PORT.INTCTRL = 0;
++    ACA.AC1CTRL = AC_HSMODE_bm | AC_HYSMODE_NO_gc | AC_INTMODE_FALLING_gc | AC_ENABLE_bm;
++    EVSYS.CH0MUX = EVSYS_CHMUX_ACA_CH1_gc;
++    EVSYS.CH0CTRL = EVSYS_DIGFILT_1SAMPLE_gc;
++    CODEC_TIMER_LOADMOD.INTCTRLA = 0;
++    CODEC_TIMER_LOADMOD.INTCTRLB = 0;
++    CODEC_TIMER_LOADMOD.CTRLD = 0;
++    CODEC_TIMER_LOADMOD.PER = 0xFFFF;
++    CODEC_TIMER_LOADMOD.CTRLA = TC_CLKSEL_EVCH0_gc;
++
++    BufferPtr = CodecBuffer;
++    Pattern = PATTERN_SOF;
++    Slots = 8;
++    Symbols = Count * 4;
++    Ended = false;
++    Phase = PHASE_SEND;
++    CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_OFF_gc;
++    CODEC_TIMER_SAMPLING.CTRLD = 0;
++    CODEC_TIMER_SAMPLING.PER = SLOT_CYCLES - 1;
++    CODEC_TIMER_SAMPLING.CCC = 0;
++    CODEC_TIMER_SAMPLING.CNT = 1;
++    CODEC_TIMER_SAMPLING.INTFLAGS = TC0_CCCIF_bm;
++    isr_func_TCD0_CCC_vect = SendSlot;
++    CODEC_TIMER_SAMPLING.INTCTRLB = TC_CCCINTLVL_HI_gc;
++    CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_DIV1_gc;
++
++    uint16_t Since = SystemGetSysTick();
++    while (Phase != PHASE_DONE) {
++        if (Phase == PHASE_SEND)
++            Since = SystemGetSysTick();
++        else if (Phase == PHASE_LISTEN && SYSTICK_DIFF(Since) > ANSWER_MS)
++            break;
++    }
++
++    CODEC_TIMER_SAMPLING.INTCTRLB = 0;
++    int16_t Answer = READER15693_NO_DATA;
++    if (Phase == PHASE_DONE)
++        Answer = Complete ? BitCount / BITS_PER_BYTE : READER15693_DAMAGED;
++    // the rest of a damaged answer: the card does not listen before its end
++    for (uint8_t i = 0; Answer == READER15693_DAMAGED && i < REST_100US; i++) {
++        uint16_t Before = CODEC_TIMER_LOADMOD.CNT;
++        _delay_us(100);
++        if (CODEC_TIMER_LOADMOD.CNT == Before)
++            break;
++    }
++    ACA.AC1CTRL &= ~AC_ENABLE_bm;
++    CODEC_TIMER_LOADMOD.CTRLA = TC_CLKSEL_OFF_gc;
++    CODEC_TIMER_LOADMOD.CNT = 0xFFFF; // the frame delay of the ISO 14443A codec is over
++    Reader14443ACodecTimer();
++
++    if (Answer > 0) {
++        LEDHook(LED_CODEC_RX, LED_PULSE);
++        LogEntry(LOG_INFO_CODEC_RX_DATA, CodecBuffer2, Answer);
++    }
++    return Answer;
++}
++
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Codec/Reader15693.h
+@@ -0,0 +1,18 @@
++/* Reader side of ISO 15693 and PicoPass (iCLASS), one exchange at a time. */
++#ifndef READER15693_H_
++#define READER15693_H_
++
++#include <stdint.h>
++
++#define READER15693_SEND_MAX    64  // bytes of a request, its checksum included
++#define READER15693_ANSWER_MAX  240 // bytes of an answer, fits one line of the terminal
++
++#define READER15693_SOF_ONLY    0   // PicoPass answers ACTALL and HALT with a bare start of frame
++#define READER15693_NO_DATA     -1
++#define READER15693_DAMAGED     -2  // two cards at once, or the card left the field
++
++/* Sends the request in CodecBuffer as it is. Bytes of the answer in CodecBuffer2, or a value from above.
++ * The field is switched on when needed and stays on. */
++int16_t Reader15693Exchange(uint8_t Count);
++
++#endif
+--- a/Firmware/Chameleon-Mini/Configuration.c
++++ b/Firmware/Chameleon-Mini/Configuration.c
+@@ -40,17 +40,17 @@
+ #endif
+ #ifdef CONFIG_MF_CLASSIC_4K_7B_SUPPORT
+     { .Id = CONFIG_MF_CLASSIC_4K_7B, 	        .Text = "MF_CLASSIC_4K_7B" },
+ #endif
+ #ifdef CONFIG_ISO14443A_SNIFF_SUPPORT
+     { .Id = CONFIG_ISO14443A_SNIFF,	        .Text = "ISO14443A_SNIFF" },
+ #endif
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+-    { .Id = CONFIG_ISO14443A_READER,	        .Text = "ISO14443A_READER" },
++    { .Id = CONFIG_ISO14443A_READER,	        .Text = "HF_READER" },
+ #endif
+ #ifdef CONFIG_NTAG215_SUPPORT
+     { .Id = CONFIG_NTAG215,	                  .Text = "NTAG215" },
+ #endif
+ #ifdef CONFIG_VICINITY_SUPPORT
+     { .Id = CONFIG_VICINITY,	                  .Text = "VICINITY" },
+ #endif
+ #ifdef CONFIG_ISO15693_SNIFF_SUPPORT
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -223,16 +223,17 @@
+ 		AntennaLevel.c
+ SRC         +=  Terminal/Terminal.c \
+ 		Terminal/Commands.c \
+ 		Terminal/XModem.c \
+ 		Terminal/CommandLine.c
+ SRC         +=  Codec/Codec.c \
+ 		Codec/ISO14443-2A.c \
+ 		Codec/Reader14443-2A.c \
++		Codec/Reader15693.c \
+ 		Codec/SniffISO14443-2A.c \
+ 		Codec/Reader14443-ISR.S \
+ 		Codec/ISO15693.c \
+ 		Codec/SniffISO15693.c
+ SRC         +=  Application/MifareUltralight.c \
+ 		Application/MifareClassic.c \
+ 		Application/ISO14443-3A.c \
+ 		Application/Crypto1.c \
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -263,16 +263,23 @@
+     },
+     {
+         .Command	= COMMAND_SEND,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = CommandExecParamSend,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
++    {
++        .Command	= COMMAND_SEND_15693,
++        .ExecFunc 	= NO_FUNCTION,
++        .ExecParamFunc = CommandExecParamSend15693,
++        .SetFunc 	= NO_FUNCTION,
++        .GetFunc 	= NO_FUNCTION
++    },
+     {
+         .Command	= COMMAND_CHECK_KEYS,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = CommandExecParamCheckKeys,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.c
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.c
+@@ -10,16 +10,17 @@
+ #include "../Configuration.h"
+ #include "../Random.h"
+ #include "../Memory.h"
+ #include "../System.h"
+ #include "../Button.h"
+ #include "../AntennaLevel.h"
+ #include "../Battery.h"
+ #include "../Codec/Codec.h"
++#include "../Codec/Reader15693.h"
+ #include "../Application/Reader14443A.h"
+ #include "../Application/Sniff15693.h"
+ 
+ #ifdef CONFIG_ISO15693_SNIFF_SUPPORT
+ #include "../Codec/SniffISO15693.h"
+ #endif /*#ifdef CONFIG_ISO15693_SNIFF_SUPPORT*/
+ 
+ extern Reader14443Command Reader14443CurrentCommand;
+@@ -511,16 +512,39 @@
+ 
+     CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
+     Reader14443ACodecStart();
+ 
+     return TIMEOUT_COMMAND;
+ #endif
+ }
+ 
++/* SEND_15693 260100F60A: one request of an ISO 15693 or PicoPass reader with its checksum. Answers with
++ * the bytes of the card, SOF for a bare start of frame, DAMAGED or NO DATA. The field stays on until FIELD=0. */
++CommandStatusIdType CommandExecParamSend15693(char *OutMessage, const char *InParams) {
++#ifndef CONFIG_ISO14443A_READER_SUPPORT
++    return COMMAND_ERR_INVALID_USAGE_ID;
++#else
++    uint16_t Length = strlen(InParams);
++    if (GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER)
++        return COMMAND_ERR_INVALID_USAGE_ID;
++    if (!Length || (Length & 1) || Length > 2 * READER15693_SEND_MAX ||
++            HexStringToBuffer(CodecBuffer, READER15693_SEND_MAX, InParams) != Length / 2)
++        return COMMAND_ERR_INVALID_PARAM_ID;
++    ApplicationReset();
++    int16_t Count = Reader15693Exchange(Length / 2);
++    if (Count > 0)
++        BufferToHexString(OutMessage, TERMINAL_BUFFER_SIZE, CodecBuffer2, Count);
++    else
++        strcpy_P(OutMessage, Count == READER15693_SOF_ONLY ? PSTR("SOF") :
++                 Count == READER15693_DAMAGED ? PSTR("DAMAGED") : PSTR("NO DATA"));
++    return COMMAND_INFO_OK_WITH_TEXT_ID;
++#endif
++}
++
+ CommandStatusIdType CommandExecDumpMFU(char *OutMessage) {
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+ #else
+     if (GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER){
+         return COMMAND_ERR_INVALID_USAGE_ID;
+     }
+     ApplicationReset();
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.h
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.h
+@@ -160,16 +160,19 @@
+ CommandStatusIdType CommandGetSysTick(char *OutParam);
+ 
+ #define COMMAND_SEND_RAW	     "SEND_RAW"
+ CommandStatusIdType CommandExecParamSendRaw(char *OutMessage, const char *InParams);
+ 
+ #define COMMAND_SEND		"SEND"
+ CommandStatusIdType CommandExecParamSend(char *OutMessage, const char *InParams);
+ 
++#define COMMAND_SEND_15693	"SEND_15693"
++CommandStatusIdType CommandExecParamSend15693(char *OutMessage, const char *InParams);
++
+ #define COMMAND_CHECK_KEYS	"CHECK_KEYS"
+ CommandStatusIdType CommandExecParamCheckKeys(char *OutMessage, const char *InParams);
+ 
+ #define COMMAND_READ_MF		"READ_MF"
+ CommandStatusIdType CommandExecParamReadMf(char *OutMessage, const char *InParams);
+ 
+ #define COMMAND_WRITE_MF       "WRITE_MF"
+ CommandStatusIdType CommandExecParamWriteMf(char *OutMessage, const char *InParams);

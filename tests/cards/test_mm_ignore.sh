@@ -43,7 +43,8 @@ is "Chameleon reloads before it triggers" "$(order "$LOG" && echo yes)" yes
 
 # --- Proxmark3: three ids, firmware present (stubbed), rule written and applied for each id
 LOG="$T/pm3.log"; RULE_OUT="$T/pm3.rule"; FW="$T/fw"; PM3_OUT="$T/pm3"; : > "$LOG"
-mkdir -p "$FW" "$T/client/bin"
+mkdir -p "$FW" "$T/client/bin" "$T/client/share/proxmark3/resources" "$T/home/dkit-data/keys"
+echo FFFFFFFFFFFF > "$T/home/dkit-data/keys/mfc_default_keys.dic"; echo root > "$T/home/dkit-data/keys/capk.txt"
 printf '#!/bin/sh\nexit 0\n' > "$T/client/bin/proxmark3"
 chmod +x "$T/client/bin/proxmark3"
 tar -cJf "$FW/proxmark3-arm64.tar.xz" -C "$T/client" .
@@ -53,6 +54,8 @@ tar -cJf "$FW/proxmark3-arm64.tar.xz" -C "$T/client" .
 	PATH="$T/bin:$PATH"
 	folder() { echo "$FW"; }
 	say() { :; }
+	getent() { echo "tester:x:1000:1000::$T/home:/bin/sh"; } # the key lists are there, so none are downloaded
+	OWNER=tester
 	# shellcheck disable=SC1091
 	. tools/apps/cards/proxmark.sh
 	RULE="$RULE_OUT"; PM3="$PM3_OUT"

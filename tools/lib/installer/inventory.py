@@ -230,19 +230,28 @@ def remember(folder, owner, kind, target):
     write(folder, state)
 
 
+def drop_parents(item, which):
+    """Remove the folders that were not there, either, as long as they are empty."""
+    for name in item.get(which + '_parents', []):
+        try:
+            pathlib.Path(name).rmdir()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            break
+
+
 def restore(folder, item, which):
     kind, target = item['kind'], item['target']
     wanted = item[which]
     if value(kind, target) == wanted:
+        if wanted is None:  # put_back() of the installer may have removed only the file
+            drop_parents(item, which)
         return
     if kind in ('path', 'external'):
         replace_path(folder / item[which + '_copy'] if wanted is not None else None, target, wanted)
         if wanted is None:
-            for name in item.get(which + '_parents', []):
-                try:
-                    pathlib.Path(name).rmdir()
-                except OSError:
-                    break
+            drop_parents(item, which)
     elif kind == 'setting':
         if not wanted['available']:
             raise ValueError('setting was unavailable before the change: ' + target)

@@ -90,6 +90,17 @@ class Curve:
             k >>= 1
         return out
 
+    def point(self, number): # one of the curve out of any number, as in ICAO 9303 part 11, for p % 4 == 3
+        p, square = self.p, -number * number % self.p
+        if p % 4 != 3:
+            raise ValueError('no such mapping for this curve')
+        x = -self.b * pow(self.a, -1, p) * (1 + pow(square + square * square, -1, p)) % p
+        h = (x * x * x + self.a * x + self.b) % p
+        root = pow(h, p - 1 - (p + 1) // 4, p)
+        if root * root * h % p == 1:
+            return x, root * h % p
+        return square * x % p, root * pow(number, 3, p) * h % p
+
     def encode(self, point):
         return b'\x04' + b''.join(n.to_bytes(self.size, 'big') for n in point)
 

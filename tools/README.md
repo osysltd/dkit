@@ -14,7 +14,7 @@ internet:
 
 ```sh
 sudo bash tools/install.sh              # all tools
-sudo bash tools/install.sh nmap nfc     # only these
+sudo bash tools/install.sh nmap cards     # only these
 sudo bash tools/install.sh --remove     # removes the icons and commands
 ```
 
@@ -72,6 +72,12 @@ tested and what happens if something fails is in [`system/nfc`](../system/nfc/RE
 The installer has to know which tools are there, to keep them. If it cannot read that, for
 example because they are from a version that had all tools in one folder, it changes nothing and
 stops. Preserve the installation and note which tools you have (`dkit` lists them).
+
+The Cards tool replaces the earlier `nfc` tool. An installation that still has `nfc` is from
+before that change; the installer refuses to update it in place (an update would drop the renamed
+tool) and asks for a clean reinstall instead: `sudo bash tools/install.sh --remove`, then install
+again. Removal and `--recover` stay available for such an installation; recordings and user data
+are kept.
 Review its layout and resource ownership before an explicitly agreed migration or removal.
 An installation without the required ownership inventory cannot be safely removed by guessing
 which settings and files belong to dkit; `--remove` is not a workaround for that refusal.
@@ -85,7 +91,14 @@ shows the command that brings the former version back.
 
 ## Use
 
-Tap an icon, or type `dkit <name>` in a terminal. `dkit` alone lists the tools.
+All commands in short: [`docs/commands.md`](../docs/commands.md).
+
+Tap an icon, or type `dkit <name>` in a terminal. `dkit` alone lists the tools. Some also have
+a short name: `pm` for `proxmark`, `ch` for `chameleon`, `sc` for `smart-card`, `km` for `kismet`,
+`bt` for `bluetooth`, `bcap` for `bettercap`, `bcap-sw` for `bettercap-switch`.
+In bash the Tab key completes the full names, for example `dkit be`. The installer adds the package
+`bash-completion` for it. After the first installation open a new terminal. If Tab gives nothing, your
+`~/.bashrc` does not load that package: the lines for it are at the end of `/etc/skel/.bashrc`.
 Recordings and reports are saved in `~/dkit-data`, readable only for your user. A file that is
 there is never overwritten: the next one gets `-2` at its end. Below 2 GB of free space the
 tools warn, and they delete nothing by themselves.
@@ -103,15 +116,58 @@ uses the USB adapter if one is plugged in, otherwise the built-in Wi-Fi, on the 
 |---|---|---|
 | Airodump | `airodump` | Networks and clients. On one channel it also records, for example a handshake. |
 | Horst | `horst` | Live view of one channel or of all |
-| Kismet | `kismet` | Records Wi-Fi and Bluetooth devices. It comes from the package source of its project, and its web page opens only on the phone itself. |
+| Kismet | `kismet` | Records Wi-Fi and Bluetooth devices, also with a [CC2540 dongle](#cc2540-dongle). It comes from the package source of its project, and its web page opens only on the phone itself. |
 | Termshark | `termshark` | Opens a recording or shows live packets |
 | hcxdumptool | `hcxdumptool` | PMKID or handshake of your router. Needs a USB adapter. |
 | OneShot | `oneshot` | WPS test without monitor mode, also with the built-in Wi-Fi |
 | Reaver | `reaver` | WPS test. Needs a USB adapter. |
-| Wifite | `wifite` | Automatic Wi-Fi test. Needs a USB adapter. |
+| Wifite | `wifite` | Automatic Wi-Fi test. Needs a USB adapter. Asks which of the [word lists](#word-lists) to use. |
+| Word lists | `wordlists` | Shows the [word lists](#word-lists) and their sizes. `dkit wordlists update` downloads or updates them. |
 
 The built-in Wi-Fi only listens. The tools that need a USB adapter send their own
 frames; the adapters that work are listed in the [main README](../README.md#3-copy-to-the-phone).
+
+#### Word lists
+
+`dkit wordlists update` puts them where Kali has them, always in the current version:
+
+- [SecLists](https://github.com/danielmiessler/SecLists) in `/usr/share/seclists`: about 700 MB to
+  download, 2.7 GB on the SD card with `rockyou.txt`, which is unpacked beside its archive.
+- [wpa2-wordlists](https://github.com/kennyn510/wpa2-wordlists) in `/usr/share/wpa2-wordlists`: only its
+  folder `PlainText`, 20 MB to download and 70 MB on the SD card. The large sets in `Wordlists` are left
+  out: they are split into parts by letter, and the copy would need more than 3 GB.
+- `Top306Million-WPA-probable-v2.txt` of [Probable-Wordlists](https://github.com/berzerk0/Probable-Wordlists)
+  in `/usr/share/wordlists`: 306 million real passwords for WPA, the most frequent first, 764 MB to
+  download and 3.45 GB on the SD card. It comes by BitTorrent with `aria2`, only once because it never
+  changes. During the download others in the torrent see the address of your connection and get parts of
+  the file from the phone. After it nothing is shared. This list comes last: Ctrl+C stops it, the others
+  are ready then, and the next update goes on from there. Until then its part stays in
+  `/usr/share/wordlists/.torrent`.
+- The packages `dirb`, `wfuzz` and `john-data` of Debian, if their lists are missing.
+- Links to the others in `/usr/share/wordlists`: `rockyou.txt`, `seclists`, `wpa2-wordlists`, `dirb`,
+  `wfuzz` and `john.lst`.
+
+The first two are Git copies without the history, so later updates only fetch what has changed. The
+installer does not download any of them, only the programs `git`, `aria2` and `7zip`. The command stops if there is not enough free space. No
+package source of Kali is added. If one download fails, the others still run, the former lists stay and
+the command ends with an error. A folder or file with one of these names that was there before is not
+replaced. An update overwrites changes to the files of the copies, so keep your own lists somewhere
+else. The lists come over HTTPS from the current branch, without a fixed checksum. `--remove` keeps them.
+
+Wifite shows the lists that suit it with their number of entries and their size, and asks which one to
+use. Without a choice it takes the first one, rockyou.
+
+`dkit lists update` runs `dkit keys update` and `dkit wordlists update`. If one fails, the other still runs.
+
+#### CC2540 dongle
+
+Plug in a USB dongle with the chip CC2540 before you start Kismet, and it is recorded as one more
+source, `ticc2540-0`. It needs the sniffer firmware of TI: `dkit usb-ports` then shows it as
+`0451:16b3`. It only listens to the Bluetooth LE advertisements on the channels 37 to 39, so it does
+not follow connections; the [nRF52840](#bluetooth) does. The packets are in the `.kismet` and
+`.pcapng` files of the recording. If the dongle stops, take it out and plug it in again: its
+firmware sometimes hangs. If Kismet was installed before dkit knew this dongle,
+`sudo bash tools/install.sh kismet` adds the missing package.
 
 ### Network
 
@@ -244,11 +300,11 @@ The files can hold personal data, so only your user can read them.
 
 | Icon | Name | What it does |
 |---|---|---|
-| NFC | `nfc` | Uses the NFC chip of the phone. Reads and writes [NFC tags, reads bank cards and passports](#more-about-nfc), sends APDUs and checks a MIFARE DESFire card for known keys. Also offers passive capability inspection and explicit Type 4 emulation. |
-| Chameleon | `chameleon` | Card slots of a [ChameleonMini RevG](../firmware/chameleon-mini/README.md) or ChameleonTiny on USB: saves and loads cards, checks a MIFARE Classic card for known keys, sends commands |
-| Proxmark3 | `proxmark` | Recognizes cards with a [Proxmark3](../firmware/proxmark3/README.md) on USB, finds the keys of a MIFARE Classic, saves the card, opens the console and writes the firmware |
-| Key lists | `keys` | Downloads the newest lists of known keys from the project Proxmark3, for NFC and Chameleon |
-| Smart card | `smart-card` | Reads a chip card in a USB reader (CCID): the kind of card, the applications of a bank card, the certificates of a card for signing in. If such a card has a PIN, you can type it to see what the card shows only then; the tries that are left are shown, and it is not saved. The PIN of a bank card is never asked for, because it would show nothing more. It also works over SSH: `dkit smart-card`. |
+| Cards | `cards` | Uses the NFC chip of the phone. Reads and writes [NFC tags, reads bank cards and passports](#more-about-cards), sends APDUs and checks a MIFARE DESFire card for known keys. Also offers passive capability inspection and explicit Type 4 emulation. |
+| Chameleon | `chameleon` | Card slots of a [ChameleonMini RevG](../firmware/chameleon-mini/README.md) or ChameleonTiny on USB: saves and loads cards, checks a MIFARE Classic card for known keys, [changes the UID of a magic card](#a-new-uid-for-a-magic-card), sends commands |
+| Proxmark3 | `proxmark` | Recognizes cards with a [Proxmark3](../firmware/proxmark3/README.md) on USB, finds the keys of a MIFARE Classic, saves the card, [reads bank cards](../firmware/proxmark3/README.md#bank-cards-emv), opens the console and writes the firmware |
+| Key lists | `keys` | Shows the lists of known keys. `dkit keys update` downloads the newest ones from the project Proxmark3, for Cards, Chameleon and Proxmark3. Keys that only MifareClassicTool, Flipper Zero, Unleashed, Momentum or the collection of UberGuidoZ have go to `mfc_more.dic`, `mfulc_more.dic`, `mfulaes_more.dic` and `mfp_more.dic`. It also gets the list of the public root keys of payment systems for the [check of bank cards](#rsa-keys-of-bank-cards) |
+| Smart card | `smart-card` | Reads a chip card in a USB reader (CCID): the kind of card and the certificates of a card for signing in. For a bank card it lists the payment directory only; it sends no GPO and reads no records, and points to the Cards tool (`dkit cards --backend pcsc --profile emv`) for an explicit read. If a sign-in card has a PIN, you can type it to see what the card shows only then; the tries that are left are shown, and it is not saved. It also works over SSH: `dkit smart-card`. |
 | Card dumps | `mfdread` | Shows a saved card without a reader: UID, SAK, keys, the rights of each block, values and text. It lists what NFC, Chameleon and Proxmark3 saved in `~/dkit-data`; `dkit mfdread file.bin` shows any other file. |
 
 For public MIFARE Plus version inventory, or an explicitly configured block read:
@@ -287,6 +343,13 @@ reader, preserves available data and uses supported native emulators only when t
 is complete enough. Existing key-list reading, recording and sniffing remain available;
 missing dictionaries do not stop unrelated open-data reads. The existing per-card consent
 and delay handling for protected reads remain in force.
+
+MIFARE Ultralight, Ultralight C, Ultralight EV1 and NTAG215 are saved with all readable pages
+and get a slot of their own type. NTAG213, NTAG216, NTAG210 and NTAG212 are saved on the phone
+only: the firmware has no such card. For an Ultralight C the keys of the list `mfulc` are tried;
+this card does not count wrong logins. With the right key the protected pages are read and the
+key is added to the dump. Passwords of Ultralight EV1 and NTAG are not tried, because such a card
+can lock itself after a few wrong ones. Pages that stay closed are reported as unread.
 
 A confirmed free slot 2 or above is preferred. Replacement is limited to an unchanged
 capture with a verified per-device commit history; unknown or externally changed cards
@@ -337,15 +400,34 @@ A saved MIFARE Classic has a second file, `.meta.json`. It says which bytes the 
 were calculated, which come from the key search and which could not be read. **Card dumps**
 marks them, so a zero that was never read does not look like a zero of the card.
 
-#### More about NFC
+##### A new UID for a magic card
 
-`dkit nfc` opens a menu without activating the controller. It shows the backend and
-offers passive capabilities, reader operations, saved captures, profiles and explicit
-listener activation. Starting an operation is a separate choice. Ctrl+C stops it;
-profile activation also has a finite duration. `dkit nfc read` opens the existing
-interactive card/APDU workflow.
+The menu item **change the UID of a magic MIFARE Classic card** writes block 0 of your own card,
+if it is of a kind that allows this:
 
-`dkit nfc capabilities --json` passively queries advertised capabilities without powering
+- **Gen1a** opens with two special frames and needs no key.
+- **Gen2 (CUID)** needs a key of sector 0 from the key lists and a firmware with `WRITE_MF`.
+
+Enter a UID with 8 hex digits: SAK, ATQA and the rest of block 0 stay as they are and the check
+byte is calculated. Or enter a whole block 0 with 32 digits. The tool shows the old and the new
+UID and asks before it writes. The old block 0 is saved in `~/dkit-data/chameleon-block0-<date>.txt`,
+so you can write it back in the same way. Afterwards block 0 is read again and the card must show
+the new UID; anything else is reported as an error. An ordinary card stays as it is.
+
+Hold the card still until the end. A UID of 7 bytes is not implemented. Only offline tests with a
+simulated card exist so far; see the [table of checks](../docs/qualification.md).
+
+#### More about Cards
+
+`dkit cards` opens a passive menu without activating any reader. It shows the current state and
+offers eight actions: read a card, inspect a card, write an NFC tag (phone Type 2 only), saved
+cards, emulation, APDU diagnostics, readers and capabilities, and recovery. Enter at the root
+exits; an empty choice at a sub-prompt steps back; starting an operation is a separate, confirmed
+choice. Ctrl+C stops it; the listener and profile emulation have a finite duration. One parser and
+one dispatcher serve the menu and the command line. `dkit cards read` (automatic, phone) opens the
+existing interactive card/APDU workflow, which also writes a Type 2 tag.
+
+`dkit cards capabilities --json` passively queries advertised capabilities without powering
 the chip or starting the daemon. Missing access or dependencies produce an unknown result.
 `dkit reports capabilities` keeps these live advertisements separate from the software's
 format catalog; neither proves interoperability with an untested reader.
@@ -369,13 +451,13 @@ Bounded noninteractive Type 4 discovery and acquisition use the phone NFC chip,
 an explicitly selected PC/SC reader or a Chameleon reader:
 
 ```sh
-dkit nfc inspect --backend nfcd --profile type4 --seconds 30 --json
-dkit nfc read --backend nfcd --profile type4 --seconds 30 --json
-dkit nfc read --backend nfcd --profile type4 --seconds 30 --full --json
-dkit nfc read --backend pcsc --reader "exact PC/SC reader name" --profile type4 --json
-dkit nfc inspect --backend chameleon --port /dev/ttyACM0 --profile type4 --json
-dkit nfc diagnose --full
-dkit nfc captures
+dkit cards inspect --backend nfcd --profile type4 --seconds 30 --json
+dkit cards read --backend nfcd --profile type4 --seconds 30 --json
+dkit cards read --backend nfcd --profile type4 --seconds 30 --full --json
+dkit cards read --backend pcsc --reader "exact PC/SC reader name" --profile type4 --json
+dkit cards inspect --backend chameleon --port /dev/ttyACM0 --profile type4 --json
+dkit cards diagnose --full
+dkit cards captures
 ```
 
 The timeout is 1..120 seconds, default 30. `inspect` selects the declared NDEF application;
@@ -396,10 +478,10 @@ Other application and backend workflows remain in the interactive reader or thei
 The same reader selection also supports `--profile emv` and `--profile desfire`:
 
 ```sh
-dkit nfc inspect --backend pcsc --reader "exact PC/SC reader name" --profile emv --directory pse --json
-dkit nfc read --backend nfcd --profile emv --allow-state-change --json
-dkit nfc inspect --backend chameleon --port /dev/ttyACM0 --profile desfire --json
-dkit nfc read --backend nfcd --profile desfire --json
+dkit cards inspect --backend pcsc --reader "exact PC/SC reader name" --profile emv --directory pse --json
+dkit cards read --backend nfcd --profile emv --allow-state-change --json
+dkit cards inspect --backend chameleon --port /dev/ttyACM0 --profile desfire --json
+dkit cards read --backend nfcd --profile desfire --json
 ```
 
 EMV inspection reads only the selected directory (`ppse` by default, or `pse`).
@@ -407,6 +489,34 @@ EMV reading also selects applications and sends GPO, which may change card count
 it therefore requires `--allow-state-change` before the reader is opened. The
 new common read command omits optional transaction-history and GET DATA queries;
 the existing dedicated card tools retain those operations.
+
+##### RSA keys of bank cards
+
+After each EMV read — the Cards phone loop, `dkit cards read --profile emv` on any backend, and
+the Chameleon auto workflow — the RSA public keys of the card are checked. (The Smart card tool
+lists the payment directory only and sends no GPO, so it performs no such read.) This is
+calculated on the phone from the records that were read anyway: no further command goes to the
+card, and no private key is derived. The card holds
+certificates in which the payment system signs the key of the issuer, and the issuer the key
+of the card. With the root key of the payment system the keys are recovered and checked for:
+
+- the fingerprint of ROCA (CVE-2017-15361), a fault of a library for chips. The private key of
+  such a key may be computable;
+- a small factor, or a factor shared with another key of the same card;
+- fewer than 1024 bits, or an exponent other than 3 and 65537.
+
+"No known weakness" means only that these checks found nothing. A key whose certificate does
+not fit the card number and the records is still checked and marked as not confirmed.
+
+The root keys are in `~/dkit-data/keys/capk.txt`. The icon **Key lists** or
+`dkit keys update` downloads the current list together with the others, and only lines that fit their own checksum
+are used. On 2026-12-30 it had keys of Visa and Mastercard and test keys. For another payment
+system the result is "no root key". Many cards, above all of Visa, give no certificates
+without contact; the chip in a USB reader may still show them.
+
+The recovered keys identify the card, so they are saved only in the private capture. The
+screen, the log and the reports show the length of a key, the result and the reason if
+something was not checked. The JSON result has the same counts in `rsa_keys`.
 
 DESFire inspection reads the available version, application and file metadata.
 DESFire reading adds openly accessible file contents. These commands do not attempt
@@ -416,8 +526,8 @@ reads remain explicit in the private capture, including any data already receive
 Document inspection and reading use `--profile document` with the same three backends:
 
 ```sh
-dkit nfc inspect --backend nfcd --profile document --json
-dkit nfc read --backend pcsc --reader "exact PC/SC reader name" --profile document --access-file access.json --groups 1,2 --allow-sensitive-read --trust-store ROOTS.pem --json
+dkit cards inspect --backend nfcd --profile document --json
+dkit cards read --backend pcsc --reader "exact PC/SC reader name" --profile document --access-file access.json --groups 1,2 --allow-sensitive-read --trust-store ROOTS.pem --json
 ```
 
 Inspection reads public ICAO application/access metadata without authentication.
@@ -436,11 +546,15 @@ of shell history. The accepted JSON shapes are shown with synthetic values:
 The file is bounded to 4 KiB and must be an owned regular file, without symbolic links,
 duplicate or additional fields. Dates use `YYMMDD`. The default requested groups
 are 1 and 2; `--groups` accepts a distinct subset of 1, 2, 11 and 12. SOD is also
-requested for Passive Authentication. Restricted groups are not read. Access data
+requested for Passive Authentication. After them the public keys of the chip in the groups
+14 and 15 are read, if there are any, and the chip has to prove that it has their private
+keys. Restricted groups are not read. Access data
 and its filename are not copied into captures or ordinary reports.
 
-The existing BAC/PACE implementations are reused without silent fallback from an
-unsupported advertised PACE variant. The current reader supports files up to
+PACE works with the generic, integrated and chip authentication mapping on all curves of the
+standard (the integrated one not on secp224r1). The old variants without curves are reported as
+unavailable. There is no silent fallback from an unsupported advertised PACE variant to BAC.
+The current reader supports files up to
 32 KiB and preserves partial results when a file cannot be completed. Acquisition
 coverage and the SOD structure, hashes, signature and trust results are separate.
 A completed read does not establish issuer trust; without an explicit trusted
@@ -458,15 +572,15 @@ confirmation before opening the reader; declining performs no card operation.
 Profiles are managed independently of captures and run results:
 
 ```sh
-dkit nfc profiles create --text "Example"
-dkit nfc profiles create --url https://example.org
-dkit nfc profiles create --capture CAPTURE.json
-dkit nfc profiles list
-dkit nfc profiles show ID@1
-dkit nfc profiles import PROFILE.json
-dkit nfc profiles export ID@1 EXPORTED.json
-dkit nfc emulate --backend nfcd --profile ID@1 --duration 120
-dkit nfc emulate --backend nfcd --profile ID@1 --duration 120 --allow-write
+dkit cards profiles create --text "Example"
+dkit cards profiles create --url https://example.org
+dkit cards profiles create --capture CAPTURE.json
+dkit cards profiles list
+dkit cards profiles show ID@1
+dkit cards profiles import PROFILE.json
+dkit cards profiles export ID@1 EXPORTED.json
+dkit cards emulate --backend nfcd --profile ID@1 --duration 120
+dkit cards emulate --backend nfcd --profile ID@1 --duration 120 --allow-write
 ```
 
 Replace `ID` with the opaque identifier returned by creation or listing; omitting `@1`
@@ -484,9 +598,9 @@ has the separate result mapping described below, including 2 for an unverifiable
 With the required NFC stack installed, Type 4 profiles can be offered explicitly:
 
 ```sh
-dkit nfc emulate --backend nfcd --url https://example.org --duration 120
-dkit nfc emulate --backend nfcd --text "Example" --vcard contact.vcf
-dkit nfc emulate --backend nfcd --ndef message.ndef --writable
+dkit cards emulate --backend nfcd --url https://example.org --duration 120
+dkit cards emulate --backend nfcd --text "Example" --vcard contact.vcf
+dkit cards emulate --backend nfcd --ndef message.ndef --writable
 ```
 
 URL, text and vCard options may be repeated in order; an NDEF file is an alternative input.
@@ -509,11 +623,11 @@ not change screen timeout, lock or power settings. Manual locking remains availa
 continued NFC operation after a manual lock is not qualified. Missing desktop services
 or an initially locked screen stop the operation before RF activation.
 
-For a live public Type 4/NDEF source on a Chameleon reader, install both `nfc` and
+For a live public Type 4/NDEF source on a Chameleon reader, install both `cards` and
 `chameleon`, then explicitly select its USB port and consent to private logs:
 
 ```sh
-dkit nfc relay --chameleon /dev/ttyACM0 --duration 120 --private-log
+dkit cards relay --chameleon /dev/ttyACM0 --duration 120 --private-log
 ```
 
 Only a port identified as USB `16d0:04b2` is accepted. The runtime reserves slot 1
@@ -545,20 +659,25 @@ hardware check.
   digits on the front of an identity card (CAN). The tool preserves partial reads and reports
   unread files. It compares available files with their SOD hashes. With an explicit trust
   bundle it can also verify the SOD signature and certificate chain. Fingerprints stay closed.
+  Chip Authentication, also as a part of PACE, and Active Authentication show if the chip has the
+  private keys that belong to its signed files. A copy of the files does not have them. Only
+  together with matching hashes, a valid signature and a trusted signer does this mean that it is
+  the original chip. Nothing on the chip is changed. An RSA key of 2048 bits or more for Active
+  Authentication needs a USB reader or the Chameleon, because `nfcd` cannot send the long command.
 
 Saved document captures can be checked without NFC or GI:
 
 ```sh
-dkit nfc verify-document CAPTURE_DIR --trust-store ROOTS.pem --json
+dkit cards verify-document CAPTURE_DIR --trust-store ROOTS.pem --json
 ```
 
 OpenSSL 3 or later is required for signature and trust checks. Status 0 means matching
 hashes, a valid SOD signature and a valid chain to the explicit bundle; 1 means malformed
 data, a mismatch or a bad signature; 2 means unverifiable. No bundle means unverifiable
 trust. No system or network roots are selected automatically. The record identifies the
-bundle by hash and records verification time; revocation, Active Authentication and Chip
-Authentication are not checked, and this does not prove possession of the original chip.
-For a live read, `dkit nfc --trust-store ROOTS.pem` uses the same checks after `p`;
+bundle by hash and records verification time; revocation is not checked. The proofs of the chip
+need the document itself and are not repeated for a saved capture.
+For a live read, `dkit cards --trust-store ROOTS.pem` uses the same checks after `p`;
 authentication results are saved only with the existing explicit dump consent.
 
 NFC security keys can be inspected through an explicitly selected PC/SC reader:
@@ -596,10 +715,11 @@ OpenSC stdout and stderr are each limited to 1 MiB.
 
 Bank cards and passports are saved only if you say yes, readable only for your user. MIFARE
 Classic does not work with the chip of the phone, use the Chameleon or the Proxmark3. The login
-to passports was tested with the examples of the standard (ICAO 9303) and a simulated chip.
+to passports was tested with the examples of the standard (ICAO 9303) and a simulated chip, the
+chip proofs with keys of OpenSSL, a simulated chip and recordings of five real documents.
 
 **APDU journals.** NFC interactive reading and Chameleon auto mode default to summary
-diagnostics. Use `dkit nfc diagnose --full`, the bounded `read`/`inspect` option `--full`, or
+diagnostics. Use `dkit cards diagnose --full`, the bounded `read`/`inspect` option `--full`, or
 Chameleon's explicit full-diagnostics menu item to record raw APDUs. The journals are saved
 in `~/dkit-data` for NFC and `~/dkit-data/auto` for Chameleon. Required private capture data
 is retained independently of this diagnostic choice. Names start with `nfc-apdu-` or `chameleon-apdu-`, followed by the
@@ -618,15 +738,15 @@ download above decodes it instead.
 
 Reader sessions use one owner per NFC controller. The owning invocation restores
 its initial power state and requested reader mode and settles only its own session
-records. `dkit nfc recover --backend nfcd` handles abandoned state only when the user, boot, data
+records. `dkit cards recover --backend nfcd` handles abandoned state only when the user, boot, data
 folder and daemon identity match; a live owner reports busy.
 
 Bounded manual APDUs use the same explicit backend and reader selection:
 
 ```sh
-dkit nfc apdu --backend nfcd --allow-state-change --json
-dkit nfc apdu --backend pcsc --reader "exact PC/SC reader name" --allow-state-change --json
-dkit nfc apdu --backend chameleon --port /dev/ttyACM0 --allow-state-change --logical --full --json
+dkit cards apdu --backend nfcd --allow-state-change --json
+dkit cards apdu --backend pcsc --reader "exact PC/SC reader name" --allow-state-change --json
+dkit cards apdu --backend chameleon --port /dev/ttyACM0 --allow-state-change --logical --full --json
 ```
 
 Enter one short APDU in hex per line; a blank line ends input. Terminal input is
@@ -641,13 +761,13 @@ summary contains counts, response lengths and status words; `--full` adds the
 private raw journal described above. Arbitrary APDUs can change a card, so this
 command requires `--allow-state-change`.
 
-`dkit nfc recover --backend pcsc --reader "exact PC/SC reader name"` inspects the
+`dkit cards recover --backend pcsc --reader "exact PC/SC reader name"` inspects the
 selected reader's ownership record without connecting to a card. Pending state
 requires `--allow-state-change`: recovery refuses a live owner, then probes the
 exact reader with exclusive access and `SCARD_LEAVE_CARD`, without APDUs, and
 clears only a verified abandoned record. `--inventory` replaces `--reader` when
 recovering a failed PC/SC inventory worker. Chameleon recovery uses an explicit port with
-`dkit nfc recover --backend chameleon --port PORT` and inspects the existing
+`dkit cards recover --backend chameleon --port PORT` and inspects the existing
 recovery ledger without selecting a card. A pending restoration requires
 `--allow-state-change` and passes the ledger's device and saved-state checks
 before writing. A live owner remains busy.

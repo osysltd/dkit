@@ -1,0 +1,77 @@
+--- a/armsrc/Standalone/hf_unisniff.c
++++ b/armsrc/Standalone/hf_unisniff.c
+@@ -130,13 +130,14 @@
+-#define HF_UNISNIFF_PROTOCOL            "14a"
++// Without flash there is no config file, so the button has to offer every protocol.
++#define HF_UNISNIFF_PROTOCOL            "user"
+ #define HF_UNISNIFF_LOGFILE             "hf_unisniff"
+ #define HF_UNISNIFF_LOGEXT              ".trace"
+ #define HF_UNISNIFF_CONFIG              "hf_unisniff.conf"
+ #define HF_UNISNIFF_CONFIG_SIZE         128
+ 
+ // The logic requires USER be last.
+ #define HF_UNISNIFF_PROTO_14A           0
+ #define HF_UNISNIFF_PROTO_14B           1
+ #define HF_UNISNIFF_PROTO_15            2
+ #define HF_UNISNIFF_PROTO_ICLASS        3
+ #define HF_UNISNIFF_PROTO_FELICA        4
+ #define HF_UNISNIFF_PROTO_USER          5
+@@ -284,55 +285,57 @@
+     if (sniff_protocol >= HF_UNISNIFF_PROTO_USER) {
+ 
+         Dbprintf("Protocol undefined, going to prompt loop");
+-        sniff_protocol = default_sniff_protocol;      // Default to compile-time setting.
++        // Default to compile-time setting, "user" itself is no protocol to sniff.
++        sniff_protocol = (default_sniff_protocol < HF_UNISNIFF_PROTO_USER) ? default_sniff_protocol : HF_UNISNIFF_PROTO_14A;
++        WAIT_BUTTON_RELEASED();     // the press that started this mode selects nothing
+ 
+         for (;;) {
+ 
+             WDT_HIT();
+             if (data_available()) {
+                 BigBuf_free();
+                 return;
+             }
+ 
+             if (GetTickCount() & 0x80) {
+                 LED(sniff_protocol + 1, 0);
+             } else {
+                 LEDsoff();
+             }
+ 
+             // Was our button held down or pressed?
+             int button_pressed = BUTTON_HELD(1000);
+ 
+             if (button_pressed == BUTTON_SINGLE_CLICK) {
+ 
+                 sniff_protocol++;
+ #ifndef WITH_FELICA
+                 if (sniff_protocol == HF_UNISNIFF_PROTO_FELICA) {
+                     sniff_protocol++;
+                 }
+ #endif // WITH_FELICA
+                 if (sniff_protocol >= HF_UNISNIFF_PROTO_USER) {
+                     sniff_protocol = HF_UNISNIFF_PROTO_14A;
+                 }
+ 
+                 SpinDelay(100);
+                 Dbprintf("Selected protocol.... " _YELLOW_("%s"), protocols[sniff_protocol]);
+             }
+ 
+             if (button_pressed == BUTTON_HOLD) {
+                 Dbprintf("Executing protocol... " _YELLOW_("%s"), protocols[sniff_protocol]);
+ 
+                 for (uint8_t i = 0; i < 4; i++) {
+                     LED(15, 0);
+                     SpinDelay(100);
+                     LEDsoff();
+                     SpinDelay(100);
+                 }
+ 
+                 WAIT_BUTTON_RELEASED();
+                 SpinDelay(300);
+                 LEDsoff();
+                 break;
+             }
+         }
+     }

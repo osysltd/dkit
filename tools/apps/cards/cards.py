@@ -1,20 +1,13 @@
-# The part of nfc.sh that talks to the NFC service nfcd: waits for a card, says what it is, reads
-# tags, bank cards and passports, sends APDUs
-import argparse, contextlib, glob, json, os, pathlib, re, signal, sys, time
+# The part of the Cards tool (cards.sh) that talks to the NFC service nfcd: waits for a card, says
+# what it is, reads tags, bank cards and passports, sends APDUs
+import argparse, contextlib, json, os, pathlib, re, signal, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
-try:
-    from gi.repository import Gio, GLib
-    DBusError = GLib.Error
-except ImportError:
-    Gio = GLib = None
-    class DBusError(Exception):
-        pass
 from lib import store
-from lib.cards import apdu, capture, chameleon_transport, desfire, document_auth, emv, ndef, nfc_capabilities, nfc_capture, nfc_host, nfc_lifecycle, nfc_menu, nfc_profiles, nfc_reader, nfc_apdu, nfc_commands, passport, plus, profile as profiles, type4, nfc_read, type4_reader, type4_relay, type4_relay_runtime
+from lib.cards import apdu, capture, chameleon_import, chameleon_transport, desfire, document_auth, document_chip, emv, emv_image, emv_keys, emv_replay, key_lists, ndef, capabilities as card_capabilities, acquisition, nfc_host, nfcd_transport, nfc_lifecycle, menu as card_menu, type4_profiles, reader as card_reader, apdu_commands, commands as card_commands, passport, plus, profile as profiles, type4, read as card_read, type4_reader, type4_relay, type4_relay_runtime
 from lib.cards.apdu import parse
+from lib.cards.nfcd_transport import Gio, GLib, DBusError
 from lib.session import Session, closed
 
-NFCD = 'org.sailfishos.nfc.daemon'
 OUT = os.environ.get('OUT') or os.path.expanduser('~/dkit-data')
 KINDS = {1: 'Type 1', 2: 'Type 2, for example NTAG or MIFARE Ultralight', 4: 'Type 3, FeliCa',
          8: 'ISO 14443-4, type A', 16: 'ISO 14443-4, type B', 32: 'another NFC device'}
@@ -28,32 +21,10 @@ STATUS = {0x9000: 'OK', 0x6700: 'wrong length', 0x6982: 'not allowed without aut
           0x6985: 'not allowed now', 0x6A80: 'wrong data', 0x6A81: 'not supported', 0x6A82: 'not found',
           0x6A86: 'wrong P1 or P2', 0x6B00: 'wrong P1 or P2', 0x6D00: 'unknown command', 0x6E00: 'unknown class'}
 
-bus = None
 power_owner = None
 
 class Unavailable(RuntimeError):
     pass
-
-def nfc(path, interface, method, args=None, *, timeout_ms=None):
-    global bus
-    bus = bus or Gio.bus_get_sync(Gio.BusType.SYSTEM)
-    timeout = apdu.remaining_ms()
-    if timeout_ms is not None:
-        timeout = min(timeout, max(1, timeout_ms))
-    return bus.call_sync(NFCD, path, 'org.sailfishos.nfc.' + interface, method, args, None, 0, timeout, None).unpack()
-
-def transmit(tag, cla, ins, p1, p2, data=b'', le=0):
-    def send():
-        reply, sw1, sw2 = nfc(tag, 'IsoDep', 'Transmit', GLib.Variant('(yyyyayu)', (cla, ins, p1, p2, data, le)))
-        return bytes(reply) + bytes((sw1, sw2))
-    response = apdu.exchange(apdu.encode(cla, ins, p1, p2, data, le), send)
-    return response[:-2], int.from_bytes(response[-2:], 'big')
-
-def sender(tag, *, logical=True): # for the libraries: one APDU, the answer with its two status bytes
-    def send(command):
-        reply, status = transmit(tag, *parse(command.hex()))
-        return reply + status.to_bytes(2, 'big')
-    return (lambda command: apdu.logical(command, send)) if logical else send
 
 def save(name, data): # a new file only for its owner, it can hold personal data
     return store.save(os.path.join(OUT, name), data)
@@ -65,7 +36,7 @@ def yes(question):
     return input(question + ' y/N: ').strip().lower() == 'y'
 
 def here():
-    state = nfc('/nfc0', 'Adapter', 'GetAll')
+    state = nfcd_transport.call('/nfc0', 'Adapter', 'GetAll')
     return state[5], state[6]
 
 # --- NTAG and MIFARE Ultralight
@@ -73,7 +44,7 @@ def here():
 class Type2: # a tag whose connection may break off: then it is found again by its serial number
     def __init__(self, path):
         self.path = path
-        self.serial = bytes(nfc(path, 'TagType2', 'GetSerial')[0])
+        self.serial = bytes(nfcd_transport.call(path, 'TagType2', 'GetSerial')[0])
 
     def find(self):
         end = time.time() + 2
@@ -81,7 +52,7 @@ class Type2: # a tag whose connection may break off: then it is found again by i
             time.sleep(0.1)
             try:
                 for path in here()[1]:
-                    if bytes(nfc(path, 'TagType2', 'GetSerial')[0]) == self.serial:
+                    if bytes(nfcd_transport.call(path, 'TagType2', 'GetSerial')[0]) == self.serial:
                         self.path = path
                         return
             except DBusError: # it was lost at this moment
@@ -90,7 +61,7 @@ class Type2: # a tag whose connection may break off: then it is found again by i
     def call(self, method, page, args): # the same command again is harmless
         for tries in range(5, -1, -1):
             try:
-                answer = nfc(self.path, 'TagType2', method, args)[0]
+                answer = nfcd_transport.call(self.path, 'TagType2', method, args)[0]
                 if (answer if method == 'Write' else len(answer)) == (4 if method == 'Write' else 16):
                     return answer
             except DBusError:
@@ -181,7 +152,7 @@ def tag_menu(tag, s=None):
         read_tag(tag, pages)
     except (DBusError, ValueError) as e:
         lost = e
-    path = nfc_capture.type2(OUT, pages, bool(lost), s)
+    path = acquisition.type2(OUT, pages, bool(lost), s)
     if lost: # its size would make the file look like another kind of tag
         print('WARNING: reading stopped after %d pages. The partial capture is saved: %s' % (len(pages), path))
     else:
@@ -231,6 +202,7 @@ def bank_card(send, s=None, discovery=None):
     if discovery is not None:
         for app in apps:
             app['discovery'] = {key: value for key, value in discovery.items() if key != 'names'}
+    emv_keys.inspect(apps, OUT, s)
     for app in apps:
         print('%s, card %s, valid until %s, %d records' % (ndef.clean(app['label']) or app['aid'], emv.masked(app['number']),
             app['expiry'][2:] + '/' + app['expiry'][:2] if app['expiry'] else '-', len(app['records'])))
@@ -242,12 +214,14 @@ def bank_card(send, s=None, discovery=None):
             print('  Payments: %d' % len(app['payments']))
             for line in app['payments']:
                 print('    ' + ndef.clean(', '.join('%s %s' % x for x in line.items())))
+        for line in emv_keys.lines(app['rsa_keys']):
+            print('  ' + line)
     if s:
         partial = (discovery is not None and (discovery['coverage'] == 'partial' or len(apps) != len(discovery['names']))) or any(app.get('coverage') == 'partial' for app in apps)
         s.observe('payment.applications', len(apps), 'applications', scope='card', source='card_reader',
                   **({'coverage': 'partial', 'reason': 'emv_read_incomplete'} if partial else {}))
     if apps and yes('Save everything, with the full card number?'):
-        path = nfc_capture.payment(OUT, apps, discovery, s)
+        path = acquisition.payment(OUT, apps, discovery, s)
         print('Saved: ' + path)
 
 def day(text): # as YYMMDD
@@ -270,11 +244,12 @@ def report_document(doc, result, s, authentication=None): # only summary outcome
     if authentication is None:
         s.observe('document.issuer_signature', None, scope='document', coverage='unavailable', evidence='unknown', reason='not_performed', source='document_summary')
     else:
-        for field, code in (('structure', 'sod_structure'), ('signature', 'issuer_signature'), ('trust', 'signer_trust')):
+        for field, code in (('structure', 'sod_structure'), ('signature', 'issuer_signature'), ('trust', 'signer_trust'),
+                            *((name, name) for name in document_auth.PROOFS)):
             value = authentication[field]
             s.observe('document.' + code, value['status'], scope='document', source='passive_authentication',
                       **({'coverage': 'unavailable', 'reason': value.get('reason', 'unverifiable')}
-                         if value['status'] in ('unavailable', 'unverifiable') else {}))
+                         if value['status'] in ('unavailable', 'unverifiable', 'not_performed') else {}))
         method = authentication['access']['method']
         s.observe('document.access_method', method.lower() if isinstance(method, str) else method,
                   scope='document', source='card_reader')
@@ -310,6 +285,7 @@ def read_passport(send, s=None, trust_store=None):
             last[0] = done * 10 // total
             print('  photo %d%%' % (done * 100 // total), flush=True)
     doc = passport.read_all(safe, progress, (DBusError,))
+    proofs = document_chip.perform(safe, doc, {}, (DBusError,))
     files = doc.files
     print('Opened with %s.' % how)
     lines = passport.mrz(files.get(1, b''))
@@ -319,7 +295,8 @@ def read_passport(send, s=None, trust_store=None):
         print('  %-16s%s' % (line[0], ndef.clean(line[1])))
     result = passport.compare(doc)
     authentication = document_auth.verify({n: value for n, value in files.items() if n not in doc.errors},
-                                          requested=doc.requested, trust_store=trust_store)
+                                          requested=doc.requested, trust_store=trust_store,
+                                          proofs=proofs, card_security=doc.card_security)
     authentication['access'] = safe.access_info
     authentication['read_errors'] = {str(n): reason for n, reason in doc.errors.items()}
     print('\n'.join(passport.explain(doc, result, authentication)))
@@ -332,14 +309,14 @@ def read_passport(send, s=None, trust_store=None):
         report_document(doc, result, s, authentication)
     picture = passport.photo(files.get(2, b''))
     if files and yes('Save the data%s?' % (' and the photo' if picture else '')):
-        path = nfc_capture.document(OUT, doc, authentication, picture, s)
+        path = acquisition.document(OUT, doc, authentication, picture, s)
         print('Private document capture saved: ' + path)
 
 # --- cards with APDUs
 
 def describe(tag, s=None): # None if it is no card with APDUs, otherwise the names of what was found
-    interfaces = nfc(tag, 'Tag', 'GetInterfaces')[0]
-    kind = nfc(tag, 'Tag', 'GetProtocol')[0]
+    interfaces = nfcd_transport.call(tag, 'Tag', 'GetInterfaces')[0]
+    kind = nfcd_transport.call(tag, 'Tag', 'GetProtocol')[0]
     print('\nCard: ' + KINDS.get(kind, 'unknown protocol %d' % kind))
     if s:
         s.observe('card.type', CODES.get(kind), scope='card', source='nfcd', **({} if kind in CODES else
@@ -359,19 +336,19 @@ def describe(tag, s=None): # None if it is no card with APDUs, otherwise the nam
     for name, aid in APPS:
         if name == 'payment card':
             continue # Bounded directory and configured discovery is shared with PC/SC below.
-        reply, sw = transmit(tag, 0, 0xA4, 4, 0, aid, 256)
+        reply, sw = nfcd_transport.transmit(tag, 0, 0xA4, 4, 0, aid, 256)
         if sw != 0x9000:
             continue
         names.append(name)
         print('Found: ' + name)
         if name == 'NDEF tag':
-            message, problem = type4_reader.read(sender(tag), select_application=False, interrupted=(DBusError,))
+            message, problem = type4_reader.read(nfcd_transport.sender(tag), select_application=False, interrupted=(DBusError,))
             item = capture.item('ndef', data=message, scope='ndef_file', stability='stable',
                                 coverage='partial' if problem and message is not None else 'unavailable' if message is None else 'complete',
                                 origin='unread' if message is None else 'read', reason=problem.code if problem else 'not_available' if message is None else None)
-            nfc_capture.publish(OUT, 'type4', [item], session=s, technology='iso14443_b' if kind == 16 else 'iso14443_a')
+            acquisition.publish(OUT, 'type4', [item], session=s, technology='iso14443_b' if kind == 16 else 'iso14443_a')
             show_ndef(message, problem, s)
-    discovery = emv.discover(sender(tag))
+    discovery = emv.discover(nfcd_transport.sender(tag))
     print('Payment discovery: %s (%s; directory %s).' % (discovery['status'], discovery['source'], discovery['directory']))
     if s:
         s.observe('payment.discovery', discovery['status'], scope='configured_or_directory_applications', source='card_reader',
@@ -380,22 +357,14 @@ def describe(tag, s=None): # None if it is no card with APDUs, otherwise the nam
         names.append('payment card')
         brands = [BRANDS.get(aid.hex().upper()[:10], aid.hex().upper()) for aid in discovery['names']]
         print('Found: payment card, ' + ', '.join(dict.fromkeys(brands)))
-        bank_card(sender(tag), s, discovery)
+        bank_card(nfcd_transport.sender(tag), s, discovery)
     return names
 
 def known_keys(kind): # every dkit key list for this card type (all Proxmark dicts) and your own, without repeats
-    found = {}
-    pats = ('my_%s.dic' % kind, 'my_%s_*.dic' % kind, '%s.dic' % kind, '%s_*.dic' % kind)
-    for path in sorted({p for pat in pats for p in glob.glob(OUT + '/keys/' + pat)}):
-        try:
-            with open(path, 'rb') as f:
-                found.update((bytes.fromhex(m[1].decode()), 0) for m in re.finditer(rb'^[ \t]*((?:[0-9A-Fa-f]{2})+)(?=\s|#|$)', f.read(), re.M))
-        except FileNotFoundError:
-            pass
-    return list(found)
+    return key_lists.known_keys(OUT, kind)
 
 def desfire_command(tag, ins, data=b''): # data and the status byte
-    reply, sw = transmit(tag, 0x90, ins, 0, 0, data, 256)
+    reply, sw = nfcd_transport.transmit(tag, 0x90, ins, 0, 0, data, 256)
     return (reply, sw & 255) if sw >> 8 == 0x91 else (b'', -1)
 
 def report_keys(results, s, reason=None):
@@ -443,7 +412,7 @@ def talk(tag, names, is_desfire, s, trust_store=None): # until an empty line
             return
         if text.lower() == 'k' and is_desfire or text.lower() == 'p' and 'passport or ID card' in names:
             try:
-                check_keys(tag, s) if text.lower() == 'k' else read_passport(sender(tag), s, trust_store)
+                check_keys(tag, s) if text.lower() == 'k' else read_passport(nfcd_transport.sender(tag), s, trust_store)
             except (ValueError, passport.Refused) as e:
                 print('Stopped: %s.' % e)
             continue
@@ -452,7 +421,7 @@ def talk(tag, names, is_desfire, s, trust_store=None): # until an empty line
         except ValueError as e:
             print('Not an APDU: %s' % e)
             continue
-        reply, sw = transmit(tag, *command)
+        reply, sw = nfcd_transport.transmit(tag, *command)
         if reply:
             print(reply.hex(' ').upper())
             print(''.join(chr(c) if 32 <= c < 127 else '.' for c in reply))
@@ -461,8 +430,9 @@ def talk(tag, names, is_desfire, s, trust_store=None): # until an empty line
         print('SW %04X %s' % (sw, note))
 
 def record(): # The invocation's lease settles only its own records after cleanup.
-    s = Session('nfc', 'nfc', OUT, interruptions=(DBusError,), required=True)
+    s = Session('cards', 'cards', OUT, interruptions=(DBusError,), required=True)
     s.know('adapter_model', 'built-in NFC', 'nfcd')
+    s.observe('reader.backend', 'nfcd')  # the unified Cards session records its backend independently
     if power_owner is not None:
         power_owner.track(s)
     return s
@@ -477,7 +447,7 @@ def operation(lease, *, apdu_log=None):
     try:
         result.observe('screen.dependency', 'unlocked_idle_inhibited')
         if apdu_log is not None:
-            logs.enter_context(nfc_reader.journal(apdu_log, result, OUT))
+            logs.enter_context(card_reader.journal(apdu_log, result, OUT))
         with nfc_lifecycle.ScreenInhibitor(Gio, GLib) as screen:
             if apdu.CURRENT_BUDGET.get():
                 apdu.CURRENT_BUDGET.get().check()
@@ -558,102 +528,6 @@ def main(trust_store=None, full=False):
             since = since or time.time()
         time.sleep(0.2)
 
-def power(value=None):
-    global bus
-    bus = bus or Gio.bus_get_sync(Gio.BusType.SYSTEM)
-    args = GLib.Variant('(ss)', ('org.neard.Adapter', 'Powered')) if value is None else GLib.Variant(
-        '(ssv)', ('org.neard.Adapter', 'Powered', GLib.Variant('b', value)))
-    answer = bus.call_sync('org.neard', '/nfc0', 'org.freedesktop.DBus.Properties',
-                           'Get' if value is None else 'Set', args, None, 0, apdu.remaining_ms(), None).unpack()
-    if value is None:
-        result = answer[0]
-        return result.unpack() if hasattr(result, 'unpack') else result
-
-def identity():
-    global bus
-    bus = bus or Gio.bus_get_sync(Gio.BusType.SYSTEM)
-    return '|'.join(bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
-                                 'org.freedesktop.DBus', 'GetNameOwner', GLib.Variant('(s)', (name,)),
-                                 None, 0, apdu.remaining_ms(), None).unpack()[0] for name in ('org.neard', NFCD))
-
-def host_application(tag, lease):
-    owner = bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
-                          'org.freedesktop.DBus', 'GetNameOwner', GLib.Variant('(s)', (NFCD,)),
-                          None, 0, 3000, None).unpack()[0]
-    application = nfc_host.Application(bus, owner, tag)
-    lease.defer(application.close)
-    return application
-
-def wait_host_ready():
-    # neard Powered is the requested value; this interface reports actual state.
-    deadline = time.monotonic() + 5
-    loop, connection = GLib.MainLoop(), bus
-    ready, failure, timer, subscription = False, None, None, None
-
-    def expired():
-        nonlocal failure, timer
-        timer = None
-        failure = RuntimeError('NFC adapter was not ready before the deadline')
-        loop.quit()
-        return False
-
-    def check(*unused):
-        nonlocal ready, failure
-        try:
-            remaining = int((deadline - time.monotonic()) * 1000)
-            if remaining <= 0:
-                raise RuntimeError('NFC adapter was not ready before the deadline')
-            state = nfc('/nfc0', 'Adapter', 'GetAll', timeout_ms=remaining)
-            if time.monotonic() >= deadline:
-                raise RuntimeError('NFC adapter was not ready before the deadline')
-            if len(state) < 5 or type(state[1]) is not bool or type(state[2]) is not bool or type(state[4]) is not int:
-                raise RuntimeError('NFC returned an invalid adapter state')
-            if not state[1]:
-                raise RuntimeError('NFC adapter is disabled')
-            ready = state[2] and state[4] == 8
-        except Exception as error:
-            failure = error
-        if ready or failure is not None:
-            loop.quit()
-
-    try:
-        subscription = connection.signal_subscribe(NFCD, 'org.sailfishos.nfc.Adapter', None,
-                                                   '/nfc0', None, Gio.DBusSignalFlags.NONE, check)
-        timer = GLib.timeout_add(5000, expired)
-        check()
-        if not ready and failure is None:
-            loop.run()
-    except BaseException as error:
-        failure = error
-    finally:
-        cleanup_errors = []
-        try:
-            if timer is not None:
-                GLib.source_remove(timer)
-        except Exception as error:
-            cleanup_errors.append('timer: ' + str(error))
-        try:
-            if subscription is not None:
-                connection.signal_unsubscribe(subscription)
-        except Exception as error:
-            cleanup_errors.append('subscription: ' + str(error))
-        if cleanup_errors:
-            print('NFC readiness cleanup failed: ' + '; '.join(cleanup_errors), file=sys.stderr)
-            if failure is None:
-                failure = RuntimeError('NFC readiness cleanup failed')
-    if failure is not None:
-        raise failure
-    if not ready:
-        raise RuntimeError('NFC adapter readiness wait ended before completion')
-
-
-def host_mode(lease):
-    mode = nfc('/', 'Daemon', 'RequestMode', GLib.Variant('(uu)', (8, 7)))[0]
-    lease.defer(lambda: nfc('/', 'Daemon', 'ReleaseMode', GLib.Variant('(u)', (mode,))))
-    technology = nfc('/', 'Daemon', 'RequestTechs', GLib.Variant('(uu)', (1, 6)))[0]
-    lease.defer(lambda: nfc('/', 'Daemon', 'ReleaseTechs', GLib.Variant('(u)', (technology,))))
-    wait_host_ready()
-
 def emulate(profile, lease):
     if hasattr(profile, 'intent'):
         intent, intent_path = profile.intent, profile.intent_path
@@ -666,12 +540,12 @@ def emulate(profile, lease):
     def commit(value):
         return save('nfc-type4-%s.ndef' % now(), value)
     tag = type4.Tag(profile.message, commit if profile.writable else None)
-    application = host_application(tag, lease)
+    application = nfcd_transport.host_application(tag, lease)
     with record() as result:
         result.keep(intent_path)
         try:
             application.start()
-            host_mode(lease)
+            nfcd_transport.host_mode(lease)
             print('Type 4 NFC-A application registered for up to %g seconds. Ctrl+C stops it.' % profile.duration)
             print('Reader routing remains unverified until this application receives requests.')
             print('Writable; accepted messages are saved privately.' if profile.writable else 'Read-only; the message stays unchanged.')
@@ -692,6 +566,34 @@ def emulate(profile, lease):
             print('Reader sessions: %d; delivered: %d; failed: %d; unconfirmed: %d.' % (
                 application.sessions, application.delivered, application.failed, len(application.pending)))
 
+def emulate_emv(profile, lease):
+    # Replay the captured static read phase on the phone host: the counterpart of the Chameleon
+    # EMV_REPLAY slot. Not a working payment card; it holds no keys and refuses every authorization
+    # or authentication command, so it cannot be accepted by a real terminal.
+    tag = emv_replay.Tag.from_image(profile.image)
+    application = nfcd_transport.host_application(tag, lease, aid=emv.PPSE, label='dkit EMV replay')
+    with record() as result:
+        try:
+            application.start()
+            nfcd_transport.host_mode(lease)
+            print('EMV read-phase replay registered for up to %g seconds. Ctrl+C stops it.' % profile.duration)
+            print('Static public records only (PAN, expiry, track 2). Not a working payment card:')
+            print('it holds no keys and cannot authorize a payment or answer a cryptogram challenge.')
+            application.run(profile.duration)
+        finally:
+            for name, value in (('sessions', application.sessions), ('selections', application.selections),
+                                ('commands', application.calls), ('responses_delivered', application.delivered),
+                                ('responses_failed', application.failed), ('responses_pending', len(application.pending))):
+                result.observe('emv_replay.' + name, value, 'count')
+            if application.pending:
+                result.warn('emv_replay_delivery_unconfirmed')
+            if not application.sessions:
+                result.warn('emv_replay_no_reader_observed')
+            elif not application.calls:
+                result.warn('emv_replay_no_apdu_observed')
+            print('Reader sessions: %d; delivered: %d; failed: %d; unconfirmed: %d.' % (
+                application.sessions, application.delivered, application.failed, len(application.pending)))
+
 def relay(options, lease, source_module):
     path = pathlib.Path(__file__).with_name('chameleon.py')
     with record() as result, apdu.Run(result, 'nfcd', OUT) as reader_log, apdu.Run(result, 'chameleon', OUT) as source_log:
@@ -700,10 +602,10 @@ def relay(options, lease, source_module):
         source_log.start()
         with type4_relay_runtime.source(path, options.chameleon, OUT, source_log, result, source_module) as source:
             tag = type4_relay.Tag(source, reader_log)
-            application = host_application(tag, lease)
+            application = nfcd_transport.host_application(tag, lease)
             try:
                 application.start()
-                host_mode(lease)
+                nfcd_transport.host_mode(lease)
                 print('Public Type 4/NDEF relay for up to %d seconds. Ctrl+C stops it.' % options.duration)
                 print('Only NDEF selection and bounded public reads are forwarded; private logs are enabled.')
                 application.run(options.duration)
@@ -720,59 +622,35 @@ def relay(options, lease, source_module):
                 print('Relay sessions: %d; forwarded: %d; denied: %d; delivered: %d; failed: %d.' % (
                     application.sessions, tag.forwarded, tag.denied, application.delivered, application.failed))
 
-def menu():
-    print('NFC: no active dkit operation. Backend: nfcd. External application state: unknown.')
-    print('1  capabilities (passive)\n2  inspect/read a card (reader)\n3  saved captures\n'
-          '4  emulation profiles\n5  activate a saved Type 4 profile (listener)\n6  manual APDU diagnostics (full private log)')
-    print('Active operations stop with Ctrl+C. Profile emulation has a finite duration.')
-    choice = input('Number, Enter = exit: ').strip()
-    if not choice:
-        return None
-    if choice == '1': return ['capabilities']
-    if choice == '2': return nfc_menu.read_arguments()
-    if choice == '6': return ['diagnose', '--full']
-    if choice == '3': return ['captures']
-    if choice == '4':
-        print('1 list\n2 show\n3 import\n4 export\n5 create a text profile\n6 create a URL profile')
-        operation = input('Number: ').strip()
-        if operation == '1': return ['profiles', 'list']
-        if operation == '2': return ['profiles', 'show', input('Profile ID[@revision]: ').strip()]
-        if operation == '3': return ['profiles', 'import', input('Profile file: ').strip()]
-        if operation == '4': return ['profiles', 'export', input('Profile ID[@revision]: ').strip(), input('New output file: ').strip()]
-        if operation in ('5', '6'):
-            return ['profiles', 'create', '--text' if operation == '5' else '--url', input('Value: ')]
-        raise ValueError('unknown profile operation')
-    if choice == '5':
-        return ['emulate', '--backend', 'nfcd', '--profile', input('Profile ID[@revision]: ').strip(), '--duration',
-                input('Duration in seconds, Enter = 120: ').strip() or '120']
-    raise ValueError('unknown NFC operation')
+menu = card_menu.menu  # the interactive Cards menu builds arguments for this one dispatcher
 
 def execute(arguments):
     global power_owner
     if arguments in (['help'], ['-h'], ['--help']):
-        print('dkit nfc: interactive menu\n'
-              'dkit nfc capabilities [--backend nfcd|pcsc|chameleon] [--json]\n'
-              'dkit nfc read | captures\n'
-              'dkit nfc read|inspect --backend nfcd|pcsc|chameleon --profile type4|emv|desfire|document [--reader NAME|--port PORT] [--seconds N] [--max-exchanges N] [--full]\n'
+        print('dkit cards: interactive menu\n'
+              'dkit cards capabilities [--backend nfcd|pcsc|chameleon] [--json]\n'
+              'dkit cards read | captures\n'
+              'dkit cards read|inspect --backend nfcd|pcsc|chameleon --profile type4|emv|desfire|document [--reader NAME|--port PORT] [--seconds N] [--max-exchanges N] [--full]\n'
               'EMV inspect reads only the directory; EMV read requires --allow-state-change and saves private data. [--directory ppse|pse]\n'
               'Document inspect is public; read requires --allow-sensitive-read --access-file FILE [--groups 1,2,11,12] [--trust-store FILE]. Full logs include sensitive wire APDUs.\n'
               'Read/inspect save private captures; --full separately enables raw APDU diagnostics.\n'
-              'dkit nfc diagnose [--full]\n'
-              'dkit nfc profiles list | show ID[@REV] | create OPTIONS | import FILE | export ID[@REV] FILE\n'
-              'dkit nfc emulate --backend nfcd --profile ID[@REV] [--duration SECONDS] [--allow-write]\n'
-              'dkit nfc emulate --backend nfcd --url URL | --text TEXT | --vcard FILE | --ndef FILE\n'
-              'dkit nfc relay --chameleon PORT --private-log [--duration SECONDS]\n'
-              'dkit nfc verify-document CAPTURE [--trust-store FILE] [--json]\n'
-              'dkit nfc recover --backend nfcd|pcsc|chameleon [--reader NAME|--port PORT] [--allow-state-change]\n'
-              'dkit nfc recover --backend pcsc --inventory [--allow-state-change]\n'
-              'dkit nfc apdu --backend ID --allow-state-change [--reader NAME|--port PORT] [--logical] [--seconds N] [--max-exchanges N] [--full]')
+              'dkit cards diagnose [--full]\n'
+              'dkit cards profiles list | show ID[@REV] | create OPTIONS | import FILE | export ID[@REV] FILE\n'
+              'dkit cards emulate --backend nfcd --profile ID[@REV] [--duration SECONDS] [--allow-write]\n'
+              'dkit cards emulate --backend nfcd --url URL | --text TEXT | --vcard FILE | --ndef FILE\n'
+              'dkit cards emulate --backend nfcd --emv-image FILE [--duration SECONDS]  (static read-phase replay; not a working payment card)\n'
+              'dkit cards relay --chameleon PORT --private-log [--duration SECONDS]\n'
+              'dkit cards verify-document CAPTURE [--trust-store FILE] [--json]\n'
+              'dkit cards recover --backend nfcd|pcsc|chameleon [--reader NAME|--port PORT] [--allow-state-change]\n'
+              'dkit cards recover --backend pcsc --inventory [--allow-state-change]\n'
+              'dkit cards apdu --backend ID --allow-state-change [--reader NAME|--port PORT] [--logical] [--seconds N] [--max-exchanges N] [--full]')
         return 0
     if not arguments:
         arguments = menu()
         if arguments is None:
             return 0
     if arguments[:1] == ['profiles']:
-        return nfc_profiles.manage(arguments[1:], OUT)
+        return type4_profiles.manage(arguments[1:], OUT)
     if arguments == ['captures']:
         files = sorted(pathlib.Path(OUT, 'captures').glob('*/capture.json'))
         if len(files) > 1024:
@@ -784,39 +662,39 @@ def execute(arguments):
         return 0
     backend_options = None
     if arguments[:1] in (['emulate'], ['recover']):
-        backend_options, rest = nfc_commands.backend(arguments[1:], arguments[0])
+        backend_options, rest = card_commands.backend(arguments[1:], arguments[0])
         arguments = [arguments[0], *rest]
         if arguments == ['recover'] and backend_options.backend != 'nfcd':
             prepared = ({'reader': backend_options.reader} if backend_options.backend == 'pcsc' else
-                        nfc_reader.prepare(backend_options, pathlib.Path(__file__).with_name('chameleon.py')))
-            return nfc_read.emit(nfc_commands.recover(backend_options, prepared, OUT))
+                        card_reader.prepare(backend_options, pathlib.Path(__file__).with_name('chameleon.py')))
+            return card_read.emit(card_commands.recover(backend_options, prepared, OUT))
     apdu_options = None
     if arguments[:1] == ['apdu']:
-        apdu_options = nfc_apdu.options(arguments[1:])
-        batch = nfc_apdu.commands(apdu_options)
+        apdu_options = apdu_commands.options(arguments[1:])
+        batch = apdu_commands.commands(apdu_options)
         if apdu_options.backend != 'nfcd':
-            prepared = nfc_reader.prepare(apdu_options, pathlib.Path(__file__).with_name('chameleon.py'))
+            prepared = card_reader.prepare(apdu_options, pathlib.Path(__file__).with_name('chameleon.py'))
             if Gio is None:
                 raise Unavailable('active NFC readers need python3-gi and an unlocked desktop')
-            return nfc_read.emit(nfc_apdu.external(apdu_options, batch, prepared, OUT, Gio, GLib))
+            return card_read.emit(apdu_commands.external(apdu_options, batch, prepared, OUT, Gio, GLib))
     full = False
     if arguments[:1] == ['diagnose']:
         if arguments[1:] not in ([], ['--full']):
-            raise ValueError('use dkit nfc diagnose [--full]')
+            raise ValueError('use dkit cards diagnose [--full]')
         full = '--full' in arguments
         arguments = []
     read_options = None
     if arguments[:1] in (['read'], ['inspect']) and len(arguments) > 1:
-        read_options = nfc_read.options(arguments[1:], arguments[0])
+        read_options = card_read.options(arguments[1:], arguments[0])
         if read_options.backend != 'nfcd':
-            prepared = nfc_reader.prepare(read_options, pathlib.Path(__file__).with_name('chameleon.py'))
+            prepared = card_reader.prepare(read_options, pathlib.Path(__file__).with_name('chameleon.py'))
             if Gio is None:
                 raise Unavailable('active NFC readers need python3-gi and an unlocked desktop')
-            return nfc_read.emit(nfc_read.external(read_options, prepared, OUT, Gio, GLib))
+            return card_read.emit(card_read.external(read_options, prepared, OUT, Gio, GLib))
     if arguments == ['read']:
         arguments = []
     if arguments[:1] == ['verify-document']:
-        parser = argparse.ArgumentParser(prog='dkit nfc verify-document')
+        parser = argparse.ArgumentParser(prog='dkit cards verify-document')
         parser.add_argument('directory')
         parser.add_argument('--trust-store')
         parser.add_argument('--json', action='store_true')
@@ -829,25 +707,36 @@ def execute(arguments):
     trust_store = None
     if arguments[:1] == ['--trust-store']:
         if len(arguments) != 2:
-            raise ValueError('use dkit nfc --trust-store ROOTS.pem')
+            raise ValueError('use dkit cards --trust-store ROOTS.pem')
         trust_store, arguments = arguments[1], []
     if arguments[:1] == ['capabilities']:
-        parser = argparse.ArgumentParser(prog='dkit nfc capabilities')
+        parser = argparse.ArgumentParser(prog='dkit cards capabilities')
         parser.add_argument('--backend', choices=['nfcd', 'pcsc', 'chameleon'], default='nfcd')
         parser.add_argument('--json', action='store_true')
         options = parser.parse_args(arguments[1:])
-        capabilities = nfc_capabilities.collect(backend=options.backend)
-        print(json.dumps(capabilities, indent=2)) if options.json else nfc_capabilities.show(capabilities)
+        capabilities = card_capabilities.collect(backend=options.backend)
+        print(json.dumps(capabilities, indent=2)) if options.json else card_capabilities.show(capabilities)
         return
     capabilities = None
-    if arguments[:1] == ['emulate'] and '--profile' in arguments:
-        parser = argparse.ArgumentParser(prog='dkit nfc emulate --backend nfcd --profile')
+    emv_profile = None
+    if arguments[:1] == ['emulate'] and '--emv-image' in arguments:
+        parser = argparse.ArgumentParser(prog='dkit cards emulate --backend nfcd --emv-image')
+        parser.add_argument('--emv-image', required=True)
+        parser.add_argument('--duration', type=int, default=120)
+        options = parser.parse_args(arguments[1:])
+        if not 1 <= options.duration <= 1800:
+            raise ValueError('duration must be 1..1800 seconds')
+        image, _ = chameleon_import.load(options.emv_image, 'EMV_REPLAY', emv_image.MEMORY_SIZE)
+        emv_profile = argparse.Namespace(image=image, duration=options.duration)
+        profile = None
+    elif arguments[:1] == ['emulate'] and '--profile' in arguments:
+        parser = argparse.ArgumentParser(prog='dkit cards emulate --backend nfcd --profile')
         parser.add_argument('--profile', required=True)
         parser.add_argument('--duration', type=int, default=120)
         parser.add_argument('--allow-write', action='store_true')
         options = parser.parse_args(arguments[1:])
-        capabilities = nfc_capabilities.collect()
-        profile = nfc_profiles.activation(OUT, options.profile, capabilities, options.duration, options.allow_write)
+        capabilities = card_capabilities.collect()
+        profile = type4_profiles.activation(OUT, options.profile, capabilities, options.duration, options.allow_write)
     else:
         profile = type4.options(arguments[1:]) if arguments[:1] == ['emulate'] else None
     relay_options = type4_relay_runtime.options(arguments[1:]) if arguments[:1] == ['relay'] else None
@@ -855,8 +744,8 @@ def execute(arguments):
                         relay_options.chameleon) if relay_options else None
     if Gio is None:
         raise Unavailable('NFC needs python3-gi; capability inspection remains available')
-    if profile or relay_options:
-        capabilities = capabilities or nfc_capabilities.collect()
+    if profile or relay_options or emv_profile:
+        capabilities = capabilities or card_capabilities.collect()
         ready = next(item for item in capabilities['capabilities'] if item['id'] == 'card_emulation')
         if ready['status'] != 'supported' or not (capabilities['supported_technologies'] or 0) & 1:
             raise Unavailable('nfcd does not advertise the required Type 4 NFC-A host interface')
@@ -868,30 +757,33 @@ def execute(arguments):
             raise TimeoutError('APDU invocation deadline reached')
         token = apdu.CURRENT_BUDGET.set(apdu.Budget(apdu.Limits(seconds=remaining, exchanges=bounded_options.max_exchanges)))
     try:
-        lease = nfc_lifecycle.Lease(lambda: power(), power, identity, OUT)
+        lease = nfc_lifecycle.Lease(lambda: nfcd_transport.power(), nfcd_transport.power, nfcd_transport.identity, OUT)
         if arguments == ['recover']:
             restored = lease.recover()
-            return nfc_read.emit({'status': 'completed', 'operation': 'recover', 'backend': 'nfcd',
+            return card_read.emit({'status': 'completed', 'operation': 'recover', 'backend': 'nfcd',
                                     'reason': 'restored' if restored else 'no_pending_state'})
-        if arguments and not profile and not relay_options and not read_options and not apdu_options:
-            raise ValueError('use dkit nfc --help for the supported operations')
+        if arguments and not profile and not relay_options and not emv_profile and not read_options and not apdu_options:
+            raise ValueError('use dkit cards --help for the supported operations')
         summary = None
         try:
             with operation(lease, apdu_log=apdu_options) as invocation:
-                invocation.observe('operation.role', 'listener' if profile or relay_options else 'reader')
+                invocation.observe('operation.role', 'listener' if profile or relay_options or emv_profile else 'reader')
                 if profile:
                     emulate(profile, lease)
+                    return
+                if emv_profile:
+                    emulate_emv(emv_profile, lease)
                     return
                 if relay_options:
                     relay(relay_options, lease, source_module)
                     return
-                cookie = nfc('/', 'Daemon', 'RequestMode', GLib.Variant('(uu)', (2, 5)))[0]
-                lease.defer(lambda: nfc('/', 'Daemon', 'ReleaseMode', GLib.Variant('(u)', (cookie,))))
+                cookie = nfcd_transport.call('/', 'Daemon', 'RequestMode', GLib.Variant('(uu)', (2, 5)))[0]
+                lease.defer(lambda: nfcd_transport.call('/', 'Daemon', 'ReleaseMode', GLib.Variant('(u)', (cookie,))))
                 if apdu_options:
-                    summary = nfc_apdu.nfcd(apdu_options, batch, OUT, record, here, sender, (DBusError,))
+                    summary = apdu_commands.nfcd(apdu_options, batch, OUT, record, here, nfcd_transport.sender, (DBusError,))
                     invocation.execution = 'completed' if summary['status'] == 'completed' else 'failed'
                 elif read_options:
-                    summary = nfc_read.nfcd(read_options, OUT, record, here, sender, (DBusError,))
+                    summary = card_read.nfcd(read_options, OUT, record, here, nfcd_transport.sender, (DBusError,))
                     invocation.execution = 'completed' if summary['status'] == 'completed' else 'failed'
                 else:
                     main(trust_store, full)
@@ -900,7 +792,7 @@ def execute(arguments):
                 error.nfc_result = summary
             raise
         if summary is not None:
-            return nfc_read.emit(summary)
+            return card_read.emit(summary)
     finally:
         if token is not None:
             apdu.CURRENT_BUDGET.reset(token)
@@ -922,13 +814,13 @@ def entry(arguments):
     except nfc_lifecycle.Busy as error:
         failure = error
         code, reason, detail = 4, 'busy', str(error)
-    except nfc_commands.UnsupportedRole as error:
+    except card_commands.UnsupportedRole as error:
         failure = error
         code, reason, detail = 3, 'unsupported_role', str(error)
-    except nfc_reader.TransportFailed as error:
+    except card_reader.TransportFailed as error:
         failure = error
         code, reason, detail = 1, 'transport_failed', str(error)
-    except (Unavailable, nfc_reader.Unavailable, DBusError) as error:
+    except (Unavailable, card_reader.Unavailable, DBusError) as error:
         failure = error
         code, reason, detail = 3, 'dependency_unavailable', str(error)
     except apdu.MalformedResponse as error:
@@ -964,7 +856,7 @@ def entry(arguments):
             final['cleanup'] = 'failed'
         print(json.dumps(final))
     else:
-        print('NFC: ' + detail, file=sys.stderr)
+        print('Cards: ' + detail, file=sys.stderr)
     return code
 
 if __name__ == '__main__':

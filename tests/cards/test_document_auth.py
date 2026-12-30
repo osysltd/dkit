@@ -261,7 +261,7 @@ class Passive(unittest.TestCase):
             auth.verify_folder(folder)
 
     def test_offline_cli_without_gi_and_with_explicit_roots(self):
-        path = pathlib.Path(__file__).resolve().parents[2] / 'tools/apps/cards/nfc.py'
+        path = pathlib.Path(__file__).resolve().parents[2] / 'tools/apps/cards/cards.py'
         spec = importlib.util.spec_from_file_location('nfc_document_test', path)
         nfc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(nfc)

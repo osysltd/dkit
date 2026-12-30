@@ -8,8 +8,8 @@ import tempfile
 import types
 import unittest
 from unittest.mock import patch
-from test_nfc_apdu import fixtures, nfc
-from lib.cards import chameleon_slots, nfc_reader, pcsc_ownership
+from test_apdu_commands import fixtures, nfc
+from lib.cards import chameleon_slots, reader as card_reader, pcsc_ownership
 
 
 class Commands(unittest.TestCase):
@@ -105,7 +105,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.fixture.events, [])
 
     def chameleon(self):
-        state = {'active': 2, 'config': {1: 'ISO14443A_READER', 2: 'NEW'}, 'data': {1: b'', 2: b'new'}}
+        state = {'active': 2, 'config': {1: 'HF_READER', 2: 'NEW'}, 'data': {1: b'', 2: b'new'}}
         calls = []
         class Failed(Exception): pass
         def command(text):
@@ -144,7 +144,7 @@ class Commands(unittest.TestCase):
 
     def test_chameleon_reports_pending_without_consent_then_restores_with_consent(self):
         module, manager, state, calls, path = self.chameleon()
-        with patch.object(nfc_reader.chameleon_transport, 'load', return_value=module):
+        with patch.object(card_reader.chameleon_transport, 'load', return_value=module):
             code, output = self.run_cli(['recover', '--backend', 'chameleon', '--port', '/dev/fixture'])
             self.assertEqual(code, 1, output)
             self.assertEqual(json.loads(output)['reason'], 'consent_required')
@@ -156,7 +156,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(json.loads(output)['reason'], 'restored')
         self.assertEqual(state['data'][2], b'old')
         self.assertEqual(state['active'], 2)
-        self.assertEqual(state['config'][1], 'ISO14443A_READER')
+        self.assertEqual(state['config'][1], 'HF_READER')
         self.assertIsNone(json.loads(path.read_text())['pending'])
         self.assertFalse(any(text.startswith('FIELD=') for text in calls))
         self.assertEqual(module.OUT, 'previous')
@@ -165,7 +165,7 @@ class Commands(unittest.TestCase):
     def test_chameleon_changed_slot_is_refused_without_overwrite(self):
         module, manager, state, calls, path = self.chameleon()
         state['data'][2] = b'foreign'
-        with patch.object(nfc_reader.chameleon_transport, 'load', return_value=module):
+        with patch.object(card_reader.chameleon_transport, 'load', return_value=module):
             code, output = self.run_cli(['recover', '--backend', 'chameleon', '--port', '/dev/fixture', '--allow-state-change'])
         self.assertEqual(code, 1, output)
         self.assertEqual(state['data'][2], b'foreign')
@@ -177,7 +177,7 @@ class Commands(unittest.TestCase):
         module, manager, state, calls, path = self.chameleon()
         manager.identity = lambda: None
         before = path.read_bytes()
-        with patch.object(nfc_reader.chameleon_transport, 'load', return_value=module):
+        with patch.object(card_reader.chameleon_transport, 'load', return_value=module):
             code, output = self.run_cli(['recover', '--backend', 'chameleon', '--port', '/dev/fixture', '--allow-state-change'])
         self.assertEqual(code, 3, output)
         self.assertEqual(json.loads(output)['reason'], 'dependency_unavailable')

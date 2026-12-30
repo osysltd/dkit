@@ -18,7 +18,7 @@ def load_app(path):
     ns = {'__name__': 'hardware_check', '__file__': str(path)}
     text = path.read_text(encoding='utf-8')
     if path.name == 'chameleon.py':
-        text = text.split('if len(sys.argv) > 1:')[0]
+        text = text.split('def cli():')[0]  # drop only the part that opens the serial port
     exec(compile(text, str(path), 'exec'), ns)
     return ns
 
@@ -32,7 +32,7 @@ def type2_fixture(data):
 
 @contextlib.contextmanager
 def phone_reader(tools, out):
-    nfc = load_app(tools / 'apps/cards/nfc.py')
+    nfc = load_app(tools / 'apps/cards/cards.py')
     nfc['OUT'] = str(out)
     Gio, GLib = nfc['Gio'], nfc['GLib']
     lease = nfc['nfc_lifecycle'].Lease(lambda: nfc['power'](), nfc['power'], nfc['identity'], str(out))
@@ -98,16 +98,17 @@ def main():
             raise RuntimeError('Proxmark command failed: ' + result.stdout[-2000:])
         return result.stdout
 
+    ns['device'] = ns['Device'](ns['OUT'])
     manager = ns['slot_manager']()
     with manager.lease(), Serial(cham[0], 115200, timeout=6) as port, contextlib.ExitStack() as cleanup:
-        ns['port'] = port
+        ns['device'].port = port
         command = ns['command']
         if args.mode in ('restore-reader', 'reader-field'):
             command('SETTING=1')
-            command('CONFIG=ISO14443A_READER')
+            command('CONFIG=HF_READER')
             command('FIELD=1' if args.mode == 'reader-field' else 'FIELD=0')
-            assert command('SETTING?') == '1' and command('CONFIG?') == 'ISO14443A_READER'
-            print('Slot 1: ISO14443A_READER. FIELD=%d accepted. No card slots changed.' % (args.mode == 'reader-field'))
+            assert command('SETTING?') == '1' and command('CONFIG?') == 'HF_READER'
+            print('Slot 1: HF_READER. FIELD=%d accepted. No card slots changed.' % (args.mode == 'reader-field'))
             return
         first = command('SETTING?')
         logmode = command('LOGMODE?')
@@ -131,7 +132,7 @@ def main():
         if args.mode == 'inspect-cards':
             try:
                 for number, config in configs.items():
-                    if config in ('NONE', 'ISO14443A_READER'):
+                    if config in ('NONE', 'HF_READER'):
                         continue
                     command('SETTING=%d' % number)
                     raw = ns['receive']('DOWNLOAD')
@@ -148,7 +149,7 @@ def main():
             print('PASS: read only; original active slot restored')
             return
         if args.mode == 'pm3-reader':
-            cards = sorted((n for n, cfg in configs.items() if cfg not in ('NONE', 'ISO14443A_READER')),
+            cards = sorted((n for n, cfg in configs.items() if cfg not in ('NONE', 'HF_READER')),
                            key=lambda n: 'DESFIRE' not in configs[n])
             if not cards:
                 raise RuntimeError('no emulation slot to check')
@@ -171,13 +172,13 @@ def main():
             assert tree_hash(installed) == before_install
             print('PASS: no slot contents, settings or installed files changed')
             return
-        if configs.get(1) != 'ISO14443A_READER':
-            raise RuntimeError('slot 1 must be reserved as ISO14443A_READER; no saved card was changed')
+        if configs.get(1) != 'HF_READER':
+            raise RuntimeError('slot 1 must be reserved as HF_READER; no saved card was changed')
         slot = 1
         before_config = configs[slot]
         command('SETTING=%d' % slot)
         try:
-            if command('CONFIG?') not in ('NONE', 'ISO14443A_READER'):
+            if command('CONFIG?') not in ('NONE', 'HF_READER'):
                 raise RuntimeError('the selected slot is no longer available for reader tests')
             if args.mode == 'sniff':
                 ns['ask'] = lambda _: ''
@@ -199,7 +200,7 @@ def main():
                 ns['command'] = command
                 print('PASS: startup failure before and after LOGMODE application restores both settings')
             elif args.mode == 'chameleon-reader':
-                command('CONFIG=ISO14443A_READER')
+                command('CONFIG=HF_READER')
                 child = subprocess.Popen(['/opt/proxmark3/bin/proxmark3', '--incognito', '-p', pm[0], '-c',
                                           'hf 14a sim -t 3 --uid 04A1B2C3D4E5F6 -n 1'],
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

@@ -12,7 +12,7 @@ if __name__ == '__main__': # started as a program, not imported
 from lib import store
 
 VERSION = 1
-DOMAINS = ('nfc', 'rfid', 'bluetooth', 'wifi', 'smartcard')
+DOMAINS = ('nfc', 'rfid', 'bluetooth', 'wifi', 'smartcard', 'cards')
 EXECUTION = ('running', 'completed', 'interrupted', 'failed')
 CLEANUP = ('not_required', 'pending', 'restored', 'failed', 'unknown')
 COVERAGE = ('complete', 'partial', 'unavailable', 'unsupported', 'unknown')
@@ -304,8 +304,11 @@ class Session:
             except OSError as e:
                 self.complain(e)
 
-def settle(root, tool, status, owner, identifiers):
-    """Settle only explicitly named ended records belonging to one invocation."""
+def settle(root, resource, status, owner, identifiers):
+    """Settle only explicitly named ended records that own one resource in one invocation.
+
+    The owned resource is the hardware (for example the NFC controller, 'nfc'); the record's
+    own session tool may differ from it (the unified Cards sessions are tool 'cards')."""
     if not isinstance(owner, str) or not ID.fullmatch(owner):
         raise Damaged('invalid cleanup owner')
     one_of(status, CLEANUP, 'cleanup')
@@ -314,7 +317,7 @@ def settle(root, tool, status, owner, identifiers):
         if not isinstance(identifier, str) or not ID.fullmatch(identifier):
             raise Damaged('invalid cleanup record')
         manifest = checked_manifest(load(os.path.join(root, 'sessions', identifier, 'manifest.json')), identifier)
-        if manifest['tool'] != tool or manifest.get('ownership') != {'resource': tool, 'id': owner} or manifest['state'] == 'running':
+        if manifest.get('ownership') != {'resource': resource, 'id': owner} or manifest['state'] == 'running':
             raise Damaged('cleanup record does not belong to this completed invocation')
         found.append(manifest)
     for manifest in found:

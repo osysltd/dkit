@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'tools'))
-from lib.cards import apdu, application_read, capture, nfc_read as reader
+from lib.cards import apdu, application_read, capture, read as reader
 from test_emv_reader import AID, card, field
 
 
@@ -310,7 +310,7 @@ class Applications(unittest.TestCase):
     def test_interrupt_and_capture_failure_preserve_primary(self):
         options = reader.options(['--backend', 'nfcd', '--profile', 'emv'], 'inspect')
         def interrupted(command): raise KeyboardInterrupt()
-        with patch.object(application_read.nfc_capture, 'payment', side_effect=OSError('full')):
+        with patch.object(application_read.acquisition, 'payment', side_effect=OSError('full')):
             with self.assertRaises(KeyboardInterrupt) as caught:
                 reader.exchange(options, self.folder, self.result, interrupted)
         self.assertEqual(caught.exception.capture_failure, 'OSError')

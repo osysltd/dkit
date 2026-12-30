@@ -12,7 +12,7 @@
 #   captures         PCAP and PCAPNG, see capture.py
 import datetime, json, os, re
 from lib.bluetooth import assessment, btreport
-from lib.cards import apdu, carddump, origins, passport, capture as card_capture, profile, nfc_capabilities
+from lib.cards import apdu, carddump, origins, passport, capture as card_capture, profile, capabilities as card_capabilities
 from lib.reports import capture, card_summary
 from lib.session import SMALL, Damaged, observation
 
@@ -360,7 +360,7 @@ def saved_profile(r, _):
 
 
 def saved_capabilities(r, _):
-    value = nfc_capabilities.check(card_capture.read_json(r.path))
+    value = card_capabilities.check(card_capture.read_json(r.path))
     r.say('capabilities.advertised', sum(item['status'] == 'supported' for item in value['capabilities']), 'capabilities')
     r.say('capabilities.qualified', sum(item['qualified'] for item in value['capabilities']), 'capabilities')
     r.say('capabilities.unknown', sum(item['status'] == 'unknown' for item in value['capabilities']), 'capabilities')

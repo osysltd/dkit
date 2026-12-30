@@ -250,7 +250,7 @@ class Discovery(unittest.TestCase):
 class Callers(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        path = ROOT / 'tools/apps/cards/nfc.py'
+        path = ROOT / 'tools/apps/cards/cards.py'
         spec = importlib.util.spec_from_file_location('nfc_emv_reader_test', path)
         cls.nfc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.nfc)
@@ -271,9 +271,9 @@ class Callers(unittest.TestCase):
 
     def test_phone_reaches_read_without_ppse(self):
         nfc, send, readings = self.nfc, card(), []
-        nfc.nfc = lambda path, interface, method: [['org.sailfishos.nfc.IsoDep']] if method == 'GetInterfaces' else [16]
-        nfc.transmit = lambda *args: (b'', 0x6a82)
-        nfc.sender = lambda tag: send
+        nfc.nfcd_transport.call = lambda path, interface, method: [['org.sailfishos.nfc.IsoDep']] if method == 'GetInterfaces' else [16]
+        nfc.nfcd_transport.transmit = lambda *args: (b'', 0x6a82)
+        nfc.nfcd_transport.sender = lambda tag: send
         nfc.bank_card = lambda *args: readings.append(args)
         with contextlib.redirect_stdout(io.StringIO()):
             names = nfc.describe('mock')
@@ -283,7 +283,7 @@ class Callers(unittest.TestCase):
     def test_notice_precedes_gpo(self):
         nfc, send, output = self.nfc, card(), io.StringIO()
         # Restore the actual function after the preceding caller test's stand-in.
-        source = (ROOT / 'tools/apps/cards/nfc.py').read_text(encoding='utf-8')
+        source = (ROOT / 'tools/apps/cards/cards.py').read_text(encoding='utf-8')
         start, end = source.index('def bank_card('), source.index('\ndef day(')
         exec(source[start:end], nfc.__dict__)
         nfc.yes = lambda *args: False

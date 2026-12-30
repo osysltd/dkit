@@ -9,10 +9,12 @@ from lib.cards.cipher import Curve, block, cbc, cmac, retail_mac, xor
 
 APPLICATION = bytes.fromhex('A0000002471001')
 CARD_ACCESS, COM, SOD = 0x011C, 0x011E, 0x011D
+CARD_SECURITY = 0x011D # the same number as SOD, but outside of the application
 PACE = bytes.fromhex('04007F0007020204')
 CURVES = {8: 'prime192v1', 10: 'secp224r1', 12: 'prime256v1', 15: 'secp384r1', 18: 'secp521r1', 9: 'brainpoolP192r1',
           11: 'brainpoolP224r1', 13: 'brainpoolP256r1', 14: 'brainpoolP320r1', 16: 'brainpoolP384r1', 17: 'brainpoolP512r1'}
 KEY_SIZES = {1: 16, 2: 16, 3: 24, 4: 32} # 1 is 3DES, the others are AES
+MAPPINGS = {2: 'ECDH-GM', 4: 'ECDH-IM', 6: 'ECDH-CAM'} # how the nonce becomes a point; 1 and 3 are the forms without curves
 HASHES = {'2B0E03021A': 'sha1', '608648016503040201': 'sha256', '608648016503040202': 'sha384',
           '608648016503040203': 'sha512', '608648016503040204': 'sha224'}
 DETAILS = {0x5F0E: 'Full name', 0x5F10: 'Personal number', 0x5F11: 'Place of birth', 0x5F42: 'Address', 0x5F12: 'Phone',
@@ -47,10 +49,11 @@ def access_info(access):
                 continue
             oid = parts[0][1]
             numbers = [int.from_bytes(v, 'big') for t, v in parts[1:] if t == 2]
-            mapping = {2: 'ECDH-GM', 6: 'ECDH-CAM'}.get(oid[8] if len(oid) == 10 else None)
+            mapping = MAPPINGS.get(oid[8] if len(oid) == 10 else None)
             cipher = {1: '3DES', 2: 'AES-128', 3: 'AES-192', 4: 'AES-256'}.get(oid[9] if len(oid) == 10 else None)
             parameter = numbers[1] if len(numbers) == 2 else None
-            ready = mapping and cipher and parameter in CURVES and numbers[0] == 2
+            ready = (mapping and cipher and parameter in CURVES and numbers[0] == 2
+                     and not (mapping == 'ECDH-IM' and parameter == 10) and not (mapping == 'ECDH-CAM' and cipher == '3DES'))
             result.append({'oid': oid.hex(), 'mapping': mapping, 'cipher': cipher, 'parameter_id': parameter,
                            'curve': CURVES.get(parameter), 'status': 'implemented' if ready else 'unavailable',
                            **({} if ready else {'reason': 'unsupported_pace_variant'})})
@@ -85,6 +88,7 @@ def derive(secret, counter, size):
     return (hashlib.sha1(data) if size == 16 else hashlib.sha256(data)).digest()[:size]
 
 class Secure: # sends APDUs encrypted and with a checksum
+    mapping = card_security = None # of PACE with chip authentication: (curve, point of the card, its proof) and the signed file with its keys
     def __init__(self, send, enc, mac, counter):
         self.send, self.enc, self.mac, self.counter, self.size = send, enc, mac, int.from_bytes(counter, 'big'), len(counter)
 
@@ -97,16 +101,18 @@ class Secure: # sends APDUs encrypted and with a checksum
         data = pad(data, self.size)
         return cmac(self.mac, data)[:8] if self.size == 16 else retail_mac(self.mac, data)
 
-    def __call__(self, command):
+    def __call__(self, command, long=False): # long: the answer can have more than 256 bytes
         counter, iv = self.step()
         head, rest = bytes([command[0] | 0x0C]) + command[1:4], command[4:]
         data, le = (b'', rest) if len(rest) < 2 else (rest[1:1 + rest[0]], rest[1 + rest[0]:])
         body = do(0x87, b'\x01' + cbc(self.enc, pad(data, self.size), True, iv)) if data else b''
-        body += do(0x97, le) if le else b''
+        body += do(0x97, b'\0\0' if long else le) if le else b''
         body += do(0x8E, self.checksum(counter + pad(head, self.size) + body))
-        answer = self.send(head + bytes([len(body)]) + body + b'\0')
+        answer = self.send(head + (b'\0' + len(body).to_bytes(2, 'big') + body + b'\0\0' if long else bytes([len(body)]) + body + b'\0'))
         counter, iv = self.step()
         if len(answer) <= 2: # an error without protection ends the session
+            if answer == b'\x90\0':
+                raise Refused('an answer of the card was not protected')
             return answer
         parts = dict(emv.tlv(answer[:-2]))
         signed = answer[:-2 - 10]
@@ -144,8 +150,20 @@ def pace_offers(access): # (object identifier, number of the curve, only one off
             if len(numbers) == 2:
                 out.append((last, numbers[1]))
     ids = [o[0] for o in out]
-    # generic mapping (2) and chip authentication mapping (6), which begins in the same way
-    return [(oid, n, ids.count(oid) == 1) for oid, n in out if oid[8] in (2, 6) and oid[9] in KEY_SIZES and n in CURVES]
+    return [(oid, n, ids.count(oid) == 1) for oid, n in out if oid[8] in MAPPINGS and oid[9] in KEY_SIZES and n in CURVES]
+
+def integrated(curve, nonce, ours, aes): # the point of the integrated mapping: both nonces give a number, the number a point
+    first, second = (bytes.fromhex(x) for x in (
+        ('A668892A7C41E3CA739F40B057D85904', 'A4E136AC725F738B01C1F60217C188AD') if len(ours) == 16 else
+        ('D463D65234124EF7897054986DCA0A174E28DF758CBAA03F240616414D5A1676', '54BD7255F0AAF831BEC3423FCF39D69B6CBF066677D0FAAE5AADD99DF8E53517')))
+    if len(nonce) != len(first):
+        raise ValueError('the nonce does not fit the integrated mapping')
+    encrypt = lambda key, data: cbc(key, data, True, bytes(16 if aes else 8))
+    key, out = encrypt(ours, nonce)[:len(ours)], b''
+    while len(out) * 8 < curve.p.bit_length() + 64:
+        out += encrypt(key, second)
+        key = encrypt(key, first)[:len(ours)]
+    return curve.point(int.from_bytes(out, 'big') % curve.p)
 
 def pace(send, offer, secret, kind, random=None): # kind 1: printed data, 2: CAN
     oid, number, single = offer
@@ -167,9 +185,15 @@ def pace(send, offer, secret, kind, random=None): # kind 1: printed data, 2: CAN
     try:
         nonce = general(0x80, b'')[0x80]
         nonce = cbc(derive(secret, 3, size), nonce, False, bytes(16 if aes else 8))
-        ours = random()
-        theirs = curve.decode(general(0x81, curve.encode(curve.multiply(ours, curve.g)))[0x82])
-        base = curve.add(curve.multiply(int.from_bytes(nonce, 'big'), curve.g), curve.multiply(ours, theirs))
+        mapped = None
+        if MAPPINGS[oid[8]] == 'ECDH-IM':
+            ours = os.urandom(size)
+            general(0x81, ours)
+            base = integrated(curve, nonce, ours, aes)
+        else:
+            ours = random()
+            mapped = curve.decode(general(0x81, curve.encode(curve.multiply(ours, curve.g)))[0x82])
+            base = curve.add(curve.multiply(int.from_bytes(nonce, 'big'), curve.g), curve.multiply(ours, mapped))
         ours = random()
         public = curve.multiply(ours, base)
         theirs = curve.decode(general(0x83, curve.encode(public))[0x84])
@@ -177,11 +201,16 @@ def pace(send, offer, secret, kind, random=None): # kind 1: printed data, 2: CAN
             raise Refused('the card sent our own key back')
         shared = curve.multiply(ours, theirs)[0].to_bytes(curve.size, 'big')
         enc, mac = derive(shared, 1, size), derive(shared, 2, size)
-        if general(0x85, token(mac, theirs), True)[0x86] != token(mac, public):
+        answer = general(0x85, token(mac, theirs), True)
+        if answer[0x86] != token(mac, public):
             raise Refused('the proof of the card is wrong')
+        safe = Secure(send, enc, mac, bytes(16 if aes else 8))
+        if MAPPINGS[oid[8]] == 'ECDH-CAM':
+            proof = unpad(cbc(enc, answer[0x8A], False, block(enc, b'\xff' * 16, True)))
+            safe.mapping = curve, mapped, int.from_bytes(proof, 'big')
     except (KeyError, TypeError, ValueError) as e:
         raise Refused('PACE failed: %s' % e)
-    return Secure(send, enc, mac, bytes(16 if aes else 8))
+    return safe
 
 def read_file(send, number, progress=None, lost=()): # None if the card does not give it
     if emv.good(send(bytes.fromhex('00A4020C02') + number.to_bytes(2, 'big'))) is None:
@@ -236,9 +265,15 @@ def open_card(send, secret, can=None): # (the protected function, how it was ope
     offers = [offer for offer in pace_offers(access) if (offer[0].hex(), offer[1]) in implemented]
     if advertised and not offers:
         raise AccessUnavailable('advertised PACE variants are unavailable; BAC fallback was not attempted')
-    if offers:
+    if offers: # the mapping that also proves the chip comes first
+        offers.sort(key=lambda offer: MAPPINGS[offer[0][8]] != 'ECDH-CAM')
         safe = pace(send, offers[0], can.encode() if can else hashlib.sha1(secret).digest(), 2 if can else 1)
         how = 'PACE'
+        if safe.mapping: # its signed keys are beside the application
+            try:
+                safe.card_security = read_file(safe, CARD_SECURITY)
+            except Refused: # reported as not available, the document can still be read
+                pass
     elif can:
         raise Refused('this card does not open with the CAN, use the document number and the dates')
     if emv.good((safe if offers else send)(bytes.fromhex('00A4040C07') + APPLICATION)) is None:
@@ -248,8 +283,7 @@ def open_card(send, secret, can=None): # (the protected function, how it was ope
     safe.access_info = {'method': how, 'credential_source': 'CAN' if can else 'MRZ', 'implementation': 'project',
                         'qualification': 'standard_vectors_and_simulation', 'offered': advertised,
                         'selected': next((item for item in advertised if offers and item['oid'] == offers[0][0].hex()
-                                          and item['parameter_id'] == offers[0][1]), None),
-                        'active_authentication': 'not_performed', 'chip_authentication': 'not_performed'}
+                                          and item['parameter_id'] == offers[0][1]), None)}
     return safe, how
 
 def names_of(com): # the numbers of the data groups that EF.COM lists
@@ -258,6 +292,7 @@ def names_of(com): # the numbers of the data groups that EF.COM lists
     return [tags[t] for t in listed if t in tags]
 
 USEFUL = (1, 2, 11, 12) # fingers and iris need the key of a state, the others are of no use here
+KEYS = (14, 15) # the public keys of the chip, for document_chip
 
 class Document: # what was asked for and what came. files: number of the data group: its bytes, 0 is the signed list of checksums
     def __init__(self, listed, assumed=False, requested=None):
@@ -265,6 +300,7 @@ class Document: # what was asked for and what came. files: number of the data gr
         self.listing_complete, self.listing_error = not assumed, None
         self.requested = [n for n in listed if n in USEFUL] if requested is None else list(requested)
         self.files, self.errors = {}, {}
+        self.keys, self.card_security = [], None # which of KEYS the chip should have
 
 class Result(NamedTuple): # the requested data groups by the outcome of their checksum
     match: list
@@ -307,6 +343,13 @@ def read_all(safe, progress=None, lost=(), *, requested=None, observed=None): # 
                 doc.files[n] = error.document_partial
             doc.errors[n] = 'read_interrupted'
             raise
+        if data is not None:
+            doc.files[n] = data
+        if why:
+            doc.errors[n] = why
+    doc.keys = [n for n in KEYS if n in doc.listed or n in signed_hashes(doc.files.get(0, b''))[1]]
+    for n in doc.keys:
+        data, why = get(0x0100 + n)
         if data is not None:
             doc.files[n] = data
         if why:

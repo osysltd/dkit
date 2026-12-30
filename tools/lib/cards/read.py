@@ -2,16 +2,16 @@
 import argparse
 import json
 import time
-from lib.cards import apdu, application_read, capture, document_read, ndef, nfc_capture, nfc_reader, type4, type4_reader
+from lib.cards import apdu, application_read, capture, document_read, ndef, acquisition, reader as card_reader, type4, type4_reader
 
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
-        raise ValueError('invalid reader arguments; use nfc read --help')
+        raise ValueError('invalid reader arguments; use dkit cards read --help')
 
 
 def options(arguments, operation):
-    parser = Parser(prog='dkit nfc ' + operation)
+    parser = Parser(prog='dkit cards ' + operation)
     parser.add_argument('--backend', required=True, choices=('nfcd', 'pcsc', 'chameleon'))
     parser.add_argument('--profile', required=True, choices=('type4', 'emv', 'desfire', 'document'))
     parser.add_argument('--reader')
@@ -43,7 +43,7 @@ def options(arguments, operation):
         raise ValueError('document access options require --profile document')
     result.directory = result.directory or 'ppse'
     result.deadline = time.monotonic() + result.seconds
-    nfc_reader.selectors(result)
+    card_reader.selectors(result)
     if result.profile == 'document':
         result.document_access = document_read.prepare(result)
     return result
@@ -66,7 +66,7 @@ def finish(options, folder, result, message=None, problem=None, *, selected=Fals
                            reason=reason if not complete else None)
     observed = selected if options.operation == 'inspect' else message is not None
     observed_ids = [obj['id']] if observed else []
-    path = nfc_capture.publish(folder, 'type4', [obj], requested=[obj['id']],
+    path = acquisition.publish(folder, 'type4', [obj], requested=[obj['id']],
                                discovered=observed_ids, read=observed_ids, session=result, backend=options.backend,
                                technology='iso14443_a' if options.backend == 'chameleon' else 'unknown')
     status = 'completed' if complete else 'timeout' if absence in ('no_tag', 'deadline_reached') else 'refused' if reason == 'application_refused' else 'partial' if message is not None else 'unavailable'
@@ -127,7 +127,7 @@ def nfcd(options, folder, record, here, sender, interrupted):
                                                exchanges=options.max_exchanges), parent=apdu.CURRENT_BUDGET.get())
                 token = apdu.CURRENT_BUDGET.set(budget)
                 try:
-                    with nfc_reader.journal(options, result, folder):
+                    with card_reader.journal(options, result, folder):
                         summary = exchange(options, folder, result, sender(tags[0]), interrupted)
                 finally:
                     apdu.CURRENT_BUDGET.reset(token)
@@ -141,12 +141,12 @@ def external(options, prepared, folder, Gio, GLib):
     summary = None
     normal_result = False
     try:
-        with nfc_reader.session(options, folder, Gio, GLib) as (result, limits):
+        with card_reader.session(options, folder, Gio, GLib) as (result, limits):
             try:
-                with nfc_reader.reader(options, prepared, folder, result, limits) as (send, interrupted):
+                with card_reader.reader(options, prepared, folder, result, limits) as (send, interrupted):
                     summary = exchange(options, folder, result, send, interrupted)
                     normal_result = True
-            except nfc_reader.NoCard:
+            except card_reader.NoCard:
                 summary = finish(options, folder, result, absence='no_card')
                 normal_result = True
                 if result.cleanup == 'failed':

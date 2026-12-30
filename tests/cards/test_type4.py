@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.dont_write_bytecode = True
 from lib import store
-from lib.cards import ndef, nfc_host, type4
+from lib.cards import emv, emv_image, emv_replay, ndef, nfc_host, type4
 
 checks = failed = 0
 def ok(label, condition, detail=''):
@@ -280,13 +280,13 @@ repository = types.ModuleType('gi.repository')
 repository.Gio, repository.GLib = Gio, GLib
 GLib.Error = type('DBusError', (Exception,), {})
 with mock.patch.dict(sys.modules, {'gi': types.ModuleType('gi'), 'gi.repository': repository}):
-    specification = importlib.util.spec_from_file_location('type4_cli_test', ROOT / 'tools/apps/cards/nfc.py')
+    specification = importlib.util.spec_from_file_location('type4_cli_test', ROOT / 'tools/apps/cards/cards.py')
     cli = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(cli)
     for writable in (False, True):
         with tempfile.TemporaryDirectory() as temporary:
             connection = Connection()
-            cli.bus = connection
+            cli.nfcd_transport.bus = connection
             power = {'value': False, 'writes': []}
             def set_power(value=None):
                 if value is not None:
@@ -320,10 +320,10 @@ with mock.patch.dict(sys.modules, {'gi': types.ModuleType('gi'), 'gi.repository'
             def local_lease(read, write, identity, root):
                 return original_lease(read, write, identity, root, str(pathlib.Path(temporary) / 'lock'))
             capabilities = {'supported_technologies': 1, 'capabilities': [{'id': 'card_emulation', 'status': 'supported'}]}
-            with mock.patch.object(cli, 'identity', return_value='fixture-daemon'), mock.patch.object(cli, 'power', side_effect=set_power), \
+            with mock.patch.object(cli.nfcd_transport, 'identity', return_value='fixture-daemon'), mock.patch.object(cli.nfcd_transport, 'power', side_effect=set_power), \
                  mock.patch.object(cli, 'OUT', temporary), mock.patch.object(cli.nfc_lifecycle, 'Lease', side_effect=local_lease), \
                  mock.patch.object(cli.nfc_lifecycle, 'ScreenInhibitor', side_effect=lambda *args: contextlib.nullcontext(types.SimpleNamespace(close=lambda: None))), \
-                 mock.patch.object(cli.nfc_capabilities, 'collect', return_value=capabilities), contextlib.redirect_stdout(io.StringIO()):
+                 mock.patch.object(cli.card_capabilities, 'collect', return_value=capabilities), contextlib.redirect_stdout(io.StringIO()):
                 cli.execute(['emulate', '--backend', 'nfcd', '--text', 'original', '--duration', '1'] + (['--writable'] if writable else []))
             from lib import session
             records = session.summaries(temporary)
@@ -344,6 +344,69 @@ with mock.patch.dict(sys.modules, {'gi': types.ModuleType('gi'), 'gi.repository'
             from lib.cards import profile
             ok('CLI preserves its declared profile separately', len(intents) == 1 and
                profile.load(pathlib.Path(temporary, intents[0]['path']))['application']['parameters']['writable'] == writable)
+
+    # EMV static read-phase replay: the nfcd host registers for the PPSE and replays the captured
+    # public records, refusing GENERATE AC. Not a working payment card.
+    with tempfile.TemporaryDirectory() as temporary:
+        aid = bytes.fromhex('A0000000031010')
+        apps = [{'aid': aid.hex(), 'answer': '6F0A8408A0000000031010',
+                 'options': '770A82021980940406010C00', 'records': {'1.1': '700A5A084761739001010010'}}]
+        ppse_fci = bytes.fromhex('6F1A840E325041592E5359532E4444463031A5088801025F2D02656E')
+        image_path = pathlib.Path(temporary) / 'emv.bin'
+        image_path.write_bytes(emv_image.build(apps, uid=bytes.fromhex('04112233445566'), ppse=ppse_fci))
+        os.chmod(image_path, 0o600)
+        connection = Connection()
+        cli.nfcd_transport.bus = connection
+        power = {'value': False, 'writes': []}
+        def set_power(value=None):
+            if value is not None:
+                power['value'] = value
+                power['writes'].append(value)
+            return power['value']
+        seen = []
+        def request(method, arguments):
+            invocation = Invocation()
+            connection.handler(connection, ':1.23', nfc_host.PATH, nfc_host.INTERFACE,
+                               method, Variant('test', arguments), invocation)
+            return invocation
+        class ReaderLoop:
+            def quit(self):
+                pass
+            def run(self):
+                request('Start', ('/reader',))
+                request('Select', ('/reader',))
+                for cla, ins, p1, p2, body in ((0, 0xA4, 4, 0, emv.PPSE), (0, 0xA4, 4, 0, aid),
+                                               (0x80, 0xA8, 0, 0, b''), (0, 0xB2, 1, 0x0C, b''),
+                                               (0x80, 0xAE, 0x80, 0, bytes(29))):
+                    response = request('Process', ('/reader', cla, ins, p1, p2, body, 0)).value.value
+                    seen.append((bytes(response[0]), (response[1] << 8) | response[2]))
+                    request('ResponseStatus', (response[-1], True))
+                request('Stop', ('/reader',))
+        GLib.MainLoop = ReaderLoop
+        original_lease = cli.nfc_lifecycle.Lease
+        def local_lease(read, write, identity, root):
+            return original_lease(read, write, identity, root, str(pathlib.Path(temporary) / 'lock'))
+        capabilities = {'supported_technologies': 1, 'capabilities': [{'id': 'card_emulation', 'status': 'supported'}]}
+        with mock.patch.object(cli.nfcd_transport, 'identity', return_value='fixture-daemon'), \
+             mock.patch.object(cli.nfcd_transport, 'power', side_effect=set_power), \
+             mock.patch.object(cli, 'OUT', temporary), mock.patch.object(cli.nfc_lifecycle, 'Lease', side_effect=local_lease), \
+             mock.patch.object(cli.nfc_lifecycle, 'ScreenInhibitor', side_effect=lambda *args: contextlib.nullcontext(types.SimpleNamespace(close=lambda: None))), \
+             mock.patch.object(cli.card_capabilities, 'collect', return_value=capabilities), contextlib.redirect_stdout(io.StringIO()):
+            cli.execute(['emulate', '--backend', 'nfcd', '--emv-image', str(image_path), '--duration', '1'])
+        registration = next(event for event in connection.events if event[0] == 'RegisterLocalHostApp')
+        ok('EMV host registers the PPSE under its own label',
+           registration[2] == (nfc_host.PATH, 'dkit EMV replay', emv.PPSE, 0))
+        ok('EMV host replays PPSE, AID, GPO and record, refusing GENERATE AC', seen == [
+            (ppse_fci, 0x9000), (bytes.fromhex('6F0A8408A0000000031010'), 0x9000),
+            (bytes.fromhex('770A82021980940406010C00'), 0x9000),
+            (bytes.fromhex('700A5A084761739001010010'), 0x9000), (b'', 0x6D00)])
+        from lib import session
+        summaries = session.summaries(temporary)
+        ok('EMV emulation completes and restores cleanly', summaries and
+           all(record['execution'] == 'completed' and record['cleanup'] == 'restored' for record in summaries))
+        ok('EMV emulation restores power and releases modes', power['writes'] == [True, False] and
+           all(any(event[0] == name for event in connection.events)
+               for name in ('RequestMode', 'RequestTechs', 'ReleaseMode', 'ReleaseTechs', 'UnregisterLocalHostApp', 'unexport')))
 
 print('%d checks, %d failed' % (checks, failed))
 sys.exit(bool(failed))

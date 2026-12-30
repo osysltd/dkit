@@ -83,7 +83,7 @@ class RelayRuntime(unittest.TestCase):
 
     def assert_restored(self):
         self.assertEqual(self.current, 3)
-        self.assertEqual(self.configs, {1: 'ISO14443A_READER', 2: 'USER_CARD', 3: 'OTHER_CARD'})
+        self.assertEqual(self.configs, {1: 'HF_READER', 2: 'USER_CARD', 3: 'OTHER_CARD'})
         self.assertEqual(self.manager.depth, 0)
         self.assertEqual(self.record.cleanup, 'restored')
         self.assertLess(self.events.index('SETTING=3'), self.events.index('serial-close'))
@@ -319,7 +319,7 @@ class RelayRuntime(unittest.TestCase):
             transport.load(Path(self.folder) / 'missing.py')
 
     def cli(self):
-        spec = importlib.util.spec_from_file_location('relay_nfc', ROOT / 'tools/apps/cards/nfc.py')
+        spec = importlib.util.spec_from_file_location('relay_nfc', ROOT / 'tools/apps/cards/cards.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         module.OUT = self.folder
@@ -379,8 +379,8 @@ class RelayRuntime(unittest.TestCase):
                 events.append('application-close')
 
         with patch.object(cli, 'record', side_effect=Record), \
-             patch.object(cli, 'host_application', side_effect=lambda tag, lease: Application(tag)), \
-             patch.object(cli, 'host_mode'), patch.object(runtime, 'source', source), \
+             patch.object(cli.nfcd_transport, 'host_application', side_effect=lambda tag, lease: Application(tag)), \
+             patch.object(cli.nfcd_transport, 'host_mode'), patch.object(runtime, 'source', source), \
              contextlib.redirect_stdout(io.StringIO()) as output:
             cli.relay(types.SimpleNamespace(chameleon='/dev/fixture', duration=1), object(), self.module)
         results = [json.loads(path.read_text()) for path in Path(self.folder).glob('*.result.json')]

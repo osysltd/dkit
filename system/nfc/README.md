@@ -10,8 +10,8 @@ host build recipe. The tools installer deploys its packages; NFC applications re
 
 The phone can then be a card of ISO 14443-4 type A, one that answers APDUs, for example an NFC
 Forum tag of type 4 with a link. It cannot be a MIFARE Classic, NTAG or MIFARE Ultralight.
-The dkit NFC tool now also offers explicit Type 4 NDEF emulation and a restricted
-public NDEF relay through a Chameleon reader. See the [tools guide](../../tools/README.md#more-about-nfc)
+The dkit Cards tool now also offers explicit Type 4 NDEF emulation and a restricted
+public NDEF relay through a Chameleon reader. See the [tools guide](../../tools/README.md#more-about-cards)
 for the commands, private logging and limits. Read-only Type 4 profiles have scoped
 X23/Chameleon and independent Proxmark results in the
 [qualification table](../../docs/qualification.md#nfc-and-cards), including one synthetic writable

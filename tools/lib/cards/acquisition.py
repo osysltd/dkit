@@ -83,12 +83,14 @@ def document(folder, doc, authentication, picture=None, session=None, *, backend
         identifier = 'dg' + str(number)
         if identifier not in observed:
             objects.append(capture.item(identifier, coverage='unavailable', origin='unread',
-                           reason='read_incomplete' if number in doc.requested else 'not_requested', scope='document_file'))
+                           reason='read_incomplete' if number in doc.requested or number in doc.errors else 'not_requested', scope='document_file'))
     discovered = list(dict.fromkeys(observed + ['dg' + str(number) for number in advertised]))
     requested = ['sod' if number == 0 else 'dg' + str(number) for number in doc.requested]
     if 'sod' not in requested:
         requested.insert(0, 'sod')
     errors = [{'scope': 'sod' if number == 0 else 'dg' + str(number), 'reason': 'read_incomplete'} for number in doc.errors]
+    if doc.card_security:
+        artifacts.append(('document_card_security', doc.card_security, 'application/octet-stream'))
     artifacts.append(('document_authentication', json.dumps(authentication).encode(), 'application/json'))
     if picture:
         artifacts.append(('document_photo', picture[1], 'application/octet-stream'))

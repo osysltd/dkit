@@ -1,0 +1,174 @@
+--- a/Firmware/Chameleon-Mini/Map.c
++++ b/Firmware/Chameleon-Mini/Map.c
+@@ -13,57 +13,58 @@
+     return false;
+ }
+ 
+ bool MapTextToId(const MapEntryType *MapPtr, uint8_t MapSize, MapTextPtrType Text, MapIdType *IdPtr) {
+     while (MapSize--) {
+         if (strcmp_P(Text, MapPtr->Text) == 0) {
+             if (sizeof(MapIdType) == 1) {
+                 *IdPtr = pgm_read_byte(&MapPtr->Id);
+             } else if (sizeof(MapIdType) == 2) {
+                 *IdPtr = pgm_read_word(&MapPtr->Id);
+             }
+             return true;
+         }
+ 
+         MapPtr++;
+     }
+ 
+     return false;
+ }
+ 
+ void MapToString(MapEntryType *MapPtr, uint8_t MapSize, char *String, uint16_t MaxBufferSize) {
+     uint8_t EntriesLeft = MapSize;
+     uint16_t BytesLeft = MaxBufferSize;
+ 
+     while (EntriesLeft > 0) {
+         const char *Text = MapPtr->Text;
+         char c;
+ 
+         while ((c = pgm_read_byte(Text)) != '\0') {
+             if (BytesLeft == 0) {
+                 return;
+             }
+ 
+             *String++ = c;
+             Text++;
+             BytesLeft--;
+         }
+ 
+         if (EntriesLeft > 1) {
+             /* More than one map entries left */
+             if (BytesLeft == 0) {
+                 return;
+             }
+ 
+             *String++ = ',';
++            BytesLeft--;
+         }
+ 
+         MapPtr++;
+         EntriesLeft--;
+     }
+ 
+     /* Terminate string */
+     if (BytesLeft > 0) {
+         *String++ = '\0';
+         BytesLeft--;
+     }
+ }
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -481,102 +481,100 @@
+     }
+ }
+ 
+ static void DecodeCommand(void) {
+     uint8_t i;
+     bool CommandFound = false;
+     CommandStatusIdType StatusId = COMMAND_ERR_UNKNOWN_CMD_ID;
+     char *pTerminalBuffer = (char *) TerminalBuffer;
+ 
+     /* Do some sanity check first */
+     if (!IS_COMMAND_DELIMITER(pTerminalBuffer[0])) {
+         char *pCommandDelimiter = pTerminalBuffer;
+         char CommandDelimiter = '\0';
+ 
+         /* Search for command delimiter, store it and replace with '\0' */
+         while (!(IS_COMMAND_DELIMITER(*pCommandDelimiter)))
+             pCommandDelimiter++;
+ 
+         CommandDelimiter = *pCommandDelimiter;
+         *pCommandDelimiter = '\0';
+ 
+         /* Search in command table */
+         for (i = 0; i < ARRAY_COUNT(CommandTable); i++) {
+             if (strcmp_P(pTerminalBuffer, CommandTable[i].Command) == 0) {
+                 /* Command found. Clear buffer, and call appropriate function */
+                 char *pParam = ++pCommandDelimiter;
+ 
+                 pTerminalBuffer[0] = '\0';
+                 CommandFound = true;
+ 
+                 StatusId = CallCommandFunc(&CommandTable[i], CommandDelimiter, pParam);
+ 
+                 break;
+             }
+         }
+     }
+ 
+     if (StatusId == TIMEOUT_COMMAND) // it is a timeout command, so we return
+         return;
+ 
+     /* Send command status message */
+     TerminalSendStringP(GetStatusMessageP(StatusId));
+     TerminalSendStringP(PSTR(STATUS_MESSAGE_TRAILER));
+ 
+     if (CommandFound && (pTerminalBuffer[0] != '\0')) {
+-        /* Send optional answer */
++        /* An answer that fills the buffer was cut off there, with or without a terminator. */
++        bool Truncated = memchr(pTerminalBuffer, '\0', TERMINAL_BUFFER_SIZE - 1) == NULL;
++
++        pTerminalBuffer[TERMINAL_BUFFER_SIZE - 1] = '\0';
++        /* Send optional answer. The marker belongs to the same line, so that it cannot be
++         * taken for the answer to the next command. */
+         TerminalSendString(pTerminalBuffer);
+-        TerminalSendStringP(PSTR(OPTIONAL_ANSWER_TRAILER));
+-        if (StringLength(pTerminalBuffer, TERMINAL_BUFFER_SIZE) + 1 >= TERMINAL_BUFFER_SIZE) {
+-            /*
+-             * Notify the user that the command line output is truncated. This can come up in the
+-             * 'CONFIG=MF_DESFIRE' variants where the Makefile setting 'MEMORY_LIMITED_TESTING' is
+-             * enabled by default to save space for other necessary components.
+-             */
++        if (Truncated)
+             TerminalSendStringP(PSTR("--TRUNCATED OUTPUT--"));
+-            TerminalSendStringP(PSTR(OPTIONAL_ANSWER_TRAILER));
+-        }
++        TerminalSendStringP(PSTR(OPTIONAL_ANSWER_TRAILER));
+     }
+ }
+ 
+ void CommandLineInit(void) {
+     TerminalBufferIdx = 0;
+ }
+ 
+ bool CommandLineProcessByte(uint8_t Byte) {
+     if (IS_CHARACTER(Byte)) {
+         /* Store uppercase character */
+         if (IS_LOWERCASE(Byte)) {
+             Byte = TO_UPPERCASE(Byte);
+         }
+ 
+         /* Prevent buffer overflow and account for '\0' */
+         if (TerminalBufferIdx < TERMINAL_BUFFER_SIZE - 1) {
+             TerminalBuffer[TerminalBufferIdx++] = Byte;
+         }
+     } else if (Byte == '\r') {
+         /* Process on \r. Terminate string and decode. */
+         TerminalBuffer[TerminalBufferIdx] = '\0';
+         TerminalBufferIdx = 0;
+ 
+         if (!TaskPending)
+             DecodeCommand();
+     } else if (Byte == '\b') {
+         /* Backspace. Delete last character in buffer. */
+         if (TerminalBufferIdx > 0) {
+             TerminalBufferIdx--;
+         }
+     } else if (Byte == 0x1B) {
+         /* Drop buffer on escape */
+         TerminalBufferIdx = 0;
+     } else {
+         /* Ignore other chars */
+     }
+ 
+     return true;
+ }
+ 
+ INLINE void Timeout(void) {
+     void (*TimeoutCallback)(void) = CommandLinePendingTaskTimeout;
+     const char *TimeoutMessage = CommandLinePendingTaskTimeoutMessage;
+     CommandLinePendingTaskTimeout = NO_FUNCTION;
+     CommandLinePendingTaskTimeoutMessage = NULL;

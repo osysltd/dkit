@@ -1,0 +1,809 @@
+--- a/Firmware/Chameleon-Mini/Application/Application.h
++++ b/Firmware/Chameleon-Mini/Application/Application.h
+@@ -20,16 +20,18 @@
+ #include "Sl2s2002.h"
+ #include "TITagitstandard.h"
+ #include "TITagitplus.h"
+ #include "Sniff14443A.h"
+ #include "NTAG215.h"
+ #include "EM4233.h"
+ #include "Sniff15693.h"
+ #include "EMVReplay/EMVReplay.h"
++#include "ISO15693Tag.h"
++#include "PicoPass.h"
+ 
+ /* Function wrappers */
+ INLINE void ApplicationInit(void) {
+     ActiveConfiguration.ApplicationInitFunc();
+ }
+ 
+ INLINE void ApplicationInitRunOnce(void) {
+     if (ActiveConfiguration.ApplicationInitRunOnceFunc != NULL) {
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/ISO15693Tag.c
+@@ -0,0 +1,232 @@
++/*
++ * Emulates an ISO 15693 card from the data that was read from one: UID, DSFID, AFI, blocks with
++ * their security status and the answer to GET SYSTEM INFORMATION. Not there: commands of the
++ * manufacturers and what only the original card can do with its secrets.
++ */
++#ifdef CONFIG_ISO15693_SUPPORT
++
++#include "ISO15693Tag.h"
++#include "ISO15693-A.h"
++#include "../Codec/ISO15693.h"
++
++#define ANSWER_MAX (CODEC_BUFFER_SIZE - ISO15693_CRC16_SIZE)
++
++static ISO15693TagHead Tag;
++static enum { STATE_READY, STATE_SELECTED, STATE_QUIET } State;
++static uint8_t Slot; // ends of frame to wait for before the answer to an inventory
++
++void ISO15693TagAppReset(void) {
++    State = STATE_READY;
++    Slot = 0;
++}
++
++void ISO15693TagAppTask(void) {
++}
++
++static uint16_t Inventory(uint8_t *Frame) {
++    Frame[0] = ISO15693_RES_FLAG_NO_ERROR;
++    Frame[1] = Tag.Dsfid;
++    memcpy(&Frame[2], Tag.Uid, sizeof(Tag.Uid));
++    return 2 + sizeof(Tag.Uid);
++}
++
++static uint16_t Error(uint8_t *Frame, uint8_t Code) {
++    Frame[0] = ISO15693_RES_FLAG_ERROR;
++    Frame[1] = Code;
++    return 2;
++}
++
++/* Is this card asked, and in which slot */
++static bool Asked(const uint8_t *Frame, uint8_t Count) {
++    uint8_t Flags = Frame[0], Position = 2, Mask, i;
++    if (Frame[1] != ISO15693_CMD_INVENTORY || State == STATE_QUIET)
++        return false;
++    if (Flags & ISO15693_REQ_FLAG_AFI) {
++        uint8_t Afi = Frame[Position++];
++        /* 00 asks all, X0 a whole family */
++        if (Afi && Afi != Tag.Afi && ((Afi & 0x0F) || Afi != (Tag.Afi & 0xF0)))
++            return false;
++    }
++    Mask = Frame[Position++];
++    if (Mask > 60 + (Flags & ISO15693_REQ_FLAG_NB_SLOTS ? 4 : 0) || Position + (Mask + 7) / 8 > Count)
++        return false;
++    for (i = 0; i < Mask; i++) {
++        if (((Frame[Position + i / 8] ^ Tag.Uid[i / 8]) >> (i % 8)) & 1)
++            return false;
++    }
++    if (!(Flags & ISO15693_REQ_FLAG_NB_SLOTS)) { // 16 slots, the next four bits are the number
++        for (i = 0; i < 4; i++, Mask++)
++            Slot |= ((Tag.Uid[Mask / 8] >> (Mask % 8)) & 1) << i;
++    }
++    return Slot == 0;
++}
++
++static uint16_t ReadBlocks(uint8_t *Frame, uint8_t First, uint8_t More, bool Security) {
++    uint8_t Size = Tag.LastByte + 1;
++    uint16_t Answer = 1;
++    if (First > Tag.LastBlock || More > Tag.LastBlock - First)
++        return Error(Frame, ISO15693_RES_ERR_BLK_NOT_AVL);
++    if (1 + (More + 1) * (uint16_t)(Size + Security) > ANSWER_MAX)
++        return Error(Frame, ISO15693_RES_ERR_GENERIC);
++    Frame[0] = ISO15693_RES_FLAG_NO_ERROR;
++    do {
++        if (Security)
++            MemoryReadBlock(&Frame[Answer++], ISO15693TAG_SECURITY + First, 1);
++        MemoryReadBlock(&Frame[Answer], ISO15693TAG_DATA + First * (uint16_t)Size, Size);
++        Answer += Size;
++        First++;
++    } while (More--);
++    return Answer;
++}
++
++/* The commands that write. Parameters: Count bytes at Data. */
++static uint8_t Change(uint8_t Command, const uint8_t *Data, uint8_t Count) {
++    uint8_t Size = Tag.LastByte + 1, Block = Data[0], Status = 0;
++    if (Command <= ISO15693_CMD_LOCK_BLOCK) {
++        if (Count != (Command == ISO15693_CMD_LOCK_BLOCK ? 1 : 1 + Size))
++            return ISO15693_RES_ERR_NOT_REC;
++        if (Block > Tag.LastBlock)
++            return ISO15693_RES_ERR_BLK_NOT_AVL;
++        MemoryReadBlock(&Status, ISO15693TAG_SECURITY + Block, 1);
++        if (Status)
++            return Command == ISO15693_CMD_LOCK_BLOCK ? ISO15693_RES_ERR_BLK_ALRD_LKD : ISO15693_RES_ERR_BLK_CHG_LKD;
++        if (ActiveConfiguration.ReadOnly)
++            return ISO15693_RES_ERR_BLK_NOT_PRGR;
++        if (Command == ISO15693_CMD_LOCK_BLOCK) {
++            Status = ISO15693_MASK_USER_LOCK;
++            MemoryWriteBlock(&Status, ISO15693TAG_SECURITY + Block, 1);
++        } else {
++            MemoryWriteBlock(&Data[1], ISO15693TAG_DATA + Block * (uint16_t)Size, Size);
++        }
++        return 0;
++    }
++    uint8_t Lock = Command <= ISO15693_CMD_LOCK_AFI ? ISO15693TAG_LOCK_AFI : ISO15693TAG_LOCK_DSFID;
++    bool Write = Command == ISO15693_CMD_WRITE_AFI || Command == ISO15693_CMD_WRITE_DSFID;
++    if (Count != Write)
++        return ISO15693_RES_ERR_NOT_REC;
++    if (Tag.Locks & Lock)
++        return Write ? ISO15693_RES_ERR_BLK_CHG_LKD : ISO15693_RES_ERR_BLK_ALRD_LKD;
++    if (ActiveConfiguration.ReadOnly)
++        return ISO15693_RES_ERR_BLK_NOT_PRGR;
++    if (!Write)
++        Tag.Locks |= Lock;
++    else if (Lock == ISO15693TAG_LOCK_AFI)
++        Tag.Afi = Data[0];
++    else
++        Tag.Dsfid = Data[0];
++    MemoryWriteBlock(&Tag, 0, sizeof(Tag));
++    return 0;
++}
++
++uint16_t ISO15693TagAppProcess(uint8_t *Frame, uint16_t Count) {
++    MemoryReadBlock(&Tag, 0, sizeof(Tag));
++    if (Tag.Format != ISO15693TAG_FORMAT || Tag.LastByte > 31 ||
++            (Tag.LastBlock + 1) * (uint16_t)(Tag.LastByte + 1) > ISO15693TAG_DATA_SIZE)
++        return ISO15693_APP_NO_RESPONSE;
++
++    if (Count == 0) { // a bare end of frame: the next slot of an inventory
++        if (Slot == 0 || --Slot)
++            return ISO15693_APP_NO_RESPONSE;
++        return Inventory(Frame);
++    }
++    Slot = 0;
++    if (Count < ISO15693_MIN_FRAME_SIZE || !ISO15693CheckCRC(Frame, Count - ISO15693_CRC16_SIZE))
++        return ISO15693_APP_NO_RESPONSE;
++    Count -= ISO15693_CRC16_SIZE;
++
++    uint8_t Flags = Frame[0], Command = Frame[1], Position = 2;
++    if (Flags & ISO15693_REQ_FLAG_INVENTORY)
++        return Asked(Frame, Count) ? Inventory(Frame) : ISO15693_APP_NO_RESPONSE;
++
++    if (Flags & ISO15693_REQ_FLAG_ADDRESS) {
++        Position += sizeof(Tag.Uid);
++        if (Count < Position || memcmp(&Frame[2], Tag.Uid, sizeof(Tag.Uid))) {
++            if (Command == ISO15693_CMD_SELECT && State == STATE_SELECTED)
++                State = STATE_READY; // another card is selected
++            return ISO15693_APP_NO_RESPONSE;
++        }
++    } else if (State == STATE_QUIET || Command == ISO15693_CMD_STAY_QUIET || Command == ISO15693_CMD_SELECT ||
++               ((Flags & ISO15693_REQ_FLAG_SELECT) && State != STATE_SELECTED)) {
++        return ISO15693_APP_NO_RESPONSE;
++    }
++
++    const uint8_t *Data = &Frame[Position];
++    bool Option = Flags & ISO15693_REQ_FLAG_OPTION;
++    uint8_t Code = ISO15693_RES_ERR_NOT_SUPP, i;
++    Count -= Position;
++    switch (Command) {
++        case ISO15693_CMD_STAY_QUIET:
++            State = STATE_QUIET;
++            return ISO15693_APP_NO_RESPONSE;
++        case ISO15693_CMD_SELECT:
++            State = STATE_SELECTED;
++            Code = 0;
++            break;
++        case ISO15693_CMD_RESET_TO_READY:
++            State = STATE_READY;
++            Code = 0;
++            break;
++        case ISO15693_CMD_READ_SINGLE:
++            if (Count == 1)
++                return ReadBlocks(Frame, Data[0], 0, Option);
++            Code = ISO15693_RES_ERR_NOT_REC;
++            break;
++        case ISO15693_CMD_READ_MULTIPLE:
++            if (Count == 2)
++                return ReadBlocks(Frame, Data[0], Data[1], Option);
++            Code = ISO15693_RES_ERR_NOT_REC;
++            break;
++        case ISO15693_CMD_WRITE_SINGLE:
++        case ISO15693_CMD_LOCK_BLOCK:
++        case ISO15693_CMD_WRITE_AFI ... ISO15693_CMD_LOCK_DSFID:
++            Code = Change(Command, Data, Count);
++            break;
++        case ISO15693_CMD_GET_SYS_INFO:
++            if (!(Tag.Info & ISO15693TAG_INFO_KNOWN))
++                break;
++            Inventory(Frame);
++            Frame[1] = Tag.Info & 0x0F;
++            i = 2 + sizeof(Tag.Uid);
++            if (Tag.Info & 0x01)
++                Frame[i++] = Tag.Dsfid;
++            if (Tag.Info & 0x02)
++                Frame[i++] = Tag.Afi;
++            if (Tag.Info & 0x04) {
++                Frame[i++] = Tag.LastBlock;
++                Frame[i++] = Tag.LastByte;
++            }
++            if (Tag.Info & 0x08)
++                Frame[i++] = Tag.IcReference;
++            return i;
++        case ISO15693_CMD_GET_BLOCK_SEC:
++            if (Count != 2) {
++                Code = ISO15693_RES_ERR_NOT_REC;
++            } else if (Data[0] > Tag.LastBlock || Data[1] > Tag.LastBlock - Data[0] || Data[1] > ANSWER_MAX - 2) {
++                Code = ISO15693_RES_ERR_BLK_NOT_AVL;
++            } else {
++                uint16_t Blocks = Data[1] + 1;
++                MemoryReadBlock(&Frame[1], ISO15693TAG_SECURITY + Data[0], Blocks);
++                Frame[0] = ISO15693_RES_FLAG_NO_ERROR;
++                return 1 + Blocks;
++            }
++            break;
++    }
++    if (Code)
++        return Error(Frame, Code);
++    Frame[0] = ISO15693_RES_FLAG_NO_ERROR;
++    return 1;
++}
++
++/* The terminal shows the UID as it is printed, E0 first */
++void ISO15693TagGetUid(ConfigurationUidType Uid) {
++    MemoryReadBlock(&Tag, 0, sizeof(Tag));
++    ISO15693CopyUid(Uid, Tag.Uid);
++}
++
++void ISO15693TagSetUid(ConfigurationUidType Uid) {
++    MemoryReadBlock(&Tag, 0, sizeof(Tag));
++    ISO15693CopyUid(Tag.Uid, Uid);
++    MemoryWriteBlock(&Tag, 0, sizeof(Tag));
++}
++
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/ISO15693Tag.h
+@@ -0,0 +1,34 @@
++/* Emulates an ISO 15693 card from the data that was read from one. */
++#ifndef ISO15693TAG_H_
++#define ISO15693TAG_H_
++
++#include "Application.h"
++
++/* The slot: this head, a security byte for each of 256 blocks, then the blocks */
++typedef struct {
++    uint8_t Uid[8];     // as on the air, the lowest byte first
++    uint8_t Dsfid;
++    uint8_t Afi;
++    uint8_t LastBlock;  // number of blocks - 1
++    uint8_t LastByte;   // bytes in a block - 1
++    uint8_t IcReference;
++    uint8_t Info;       // flags of GET SYSTEM INFORMATION, or 0 if the card does not know this command
++    uint8_t Locks;
++    uint8_t Format;     // ISO15693TAG_FORMAT, anything else is an empty slot that stays silent
++} ISO15693TagHead;
++
++#define ISO15693TAG_FORMAT      0x01
++#define ISO15693TAG_INFO_KNOWN  0x80
++#define ISO15693TAG_LOCK_AFI    0x01
++#define ISO15693TAG_LOCK_DSFID  0x02
++#define ISO15693TAG_SECURITY    0x0010
++#define ISO15693TAG_DATA        0x0110
++#define ISO15693TAG_DATA_SIZE   (MEMORY_SIZE_PER_SETTING - ISO15693TAG_DATA)
++
++void ISO15693TagAppReset(void);
++void ISO15693TagAppTask(void);
++uint16_t ISO15693TagAppProcess(uint8_t *Frame, uint16_t Count);
++void ISO15693TagGetUid(ConfigurationUidType Uid);
++void ISO15693TagSetUid(ConfigurationUidType Uid);
++
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/PicoPass.c
+@@ -0,0 +1,330 @@
++/*
++ * Emulates a PicoPass 2K or 16K card, known as HID iCLASS Legacy, from its blocks of 8 bytes:
++ * 0 serial number, 1 configuration, 2 e-purse, 3 and 4 the diversified keys Kd and Kc, 5 issuer area.
++ * A key that is FF in all bytes was not known when the card was read: a login with it stays without answer.
++ *
++ * The card must answer a login 0.3 ms after the last byte of the reader. So the checksum of the login is
++ * calculated while the e-purse is still being sent and while the bytes of the reader arrive.
++ */
++#ifdef CONFIG_ICLASS_SUPPORT
++
++#include "PicoPass.h"
++#include "ISO15693-A.h"
++#include "../Codec/ISO15693.h"
++#include <util/parity.h>
++
++#define BLOCK           PICOPASS_BLOCK
++#define BLOCK_CONFIG    PICOPASS_CONFIG
++#define BLOCK_EPURSE    2
++#define BLOCK_KD        3
++#define BLOCK_KC        4
++#define BLOCK_AIA       5
++
++#define FUSE_PERSONAL   0x80 // of byte 7 of the configuration
++#define FUSE_CRYPT      0x18
++#define CRYPT_NO_LOGIN  0x00
++#define CRYPT_OPEN      0x08
++#define CRYPT_KEYS_CHANGE 0x18
++#define FUSE_READ_ALL   0x01
++
++static enum { STATE_IDLE, STATE_ACTIVE, STATE_SELECTED, STATE_HALTED } State;
++static uint8_t Page;
++static uint8_t Login;           // block of the key of the last good login, 0 for none
++static uint8_t CheckKey, CheckBlock;
++static bool CheckPending;       // the answer to READCHECK is not in the checksum yet
++static uint8_t Taken;           // bytes of the arriving request that are in the checksum
++static uint8_t Sums[8];         // checksum of the reader, then the one that the card answers with
++static uint8_t Config[BLOCK], Key[BLOCK];
++
++typedef struct { uint8_t L, R, B; uint16_t T; } MacState;
++static MacState Mac, Challenge;
++
++static void MacStep(uint8_t Input) {
++    uint8_t R = Mac.R, Shifted = R << 2;
++    uint8_t And = R & Shifted, Or = R | Shifted, Not = R & ~Shifted;
++    uint8_t Feedback = parity_even_bit((uint8_t)((Mac.T >> 8) & 0xC5) ^ (uint8_t)(Mac.T & 0x33));
++    uint8_t Select = (((And >> 5) ^ (Not >> 4) ^ (Or >> 3)) & 4) |
++                     (((Or >> 6) ^ (Or >> 1) ^ (R >> 5) ^ R ^ ((Feedback ^ Input) << 1)) & 2) |
++                     (((Not >> 4) ^ (And >> 3) ^ R ^ Feedback) & 1);
++    uint8_t B = Mac.B;
++    Mac.T >>= 1;
++    if ((Feedback ^ (R >> 7) ^ (R >> 3)) & 1)
++        Mac.T |= 0x8000;
++    Mac.B = B >> 1;
++    if ((B ^ (B >> 6) ^ (B >> 5) ^ (B >> 4) ^ R) & 1)
++        Mac.B |= 0x80;
++    Mac.R = (Key[Select] ^ Mac.B) + Mac.L;
++    Mac.L = Mac.R + R;
++}
++
++static void MacInput(uint8_t Byte) {
++    for (uint8_t i = 0; i < 8; i++, Byte >>= 1)
++        MacStep(Byte & 1);
++}
++
++static uint8_t MacOutput(void) {
++    uint8_t Byte = 0;
++    for (uint8_t i = 0; i < 8; i++) {
++        Byte = (Byte >> 1) | ((Mac.R & 0x04) << 5);
++        MacStep(0);
++    }
++    return Byte;
++}
++
++/* A page has 256 blocks or 32, then the card ignores the upper bits of the number */
++static uint8_t InPage(uint8_t Block) {
++    return (Config[5] & 0x80) ? Block : Block & 0x1F;
++}
++
++static uint16_t Address(uint8_t Block) {
++    return ((Config[5] & 0x80) ? Page * 2048u : Page * 256u) + Block * (uint16_t)BLOCK;
++}
++
++static void MacStart(uint8_t KeyBlock) {
++    MemoryReadBlock(Key, Address(KeyBlock), BLOCK);
++    Mac.L = (Key[0] ^ 0x4C) + 0xEC;
++    Mac.R = (Key[0] ^ 0x4C) + 0x21;
++    Mac.B = 0x4C;
++    Mac.T = 0xE012;
++}
++
++static bool Erased(const uint8_t *Data) {
++    for (uint8_t i = 0; i < BLOCK; i++) {
++        if (Data[i] != 0xFF)
++            return false;
++    }
++    return true;
++}
++
++static bool MayRead(uint8_t Block) {
++    uint8_t Crypt = Config[7] & FUSE_CRYPT;
++    if (Crypt == CRYPT_OPEN)
++        return true;
++    if (Block == BLOCK_KD || Block == BLOCK_KC)
++        return false;
++    if (Config[7] & FUSE_READ_ALL)
++        return true;
++    if (Crypt == CRYPT_NO_LOGIN)
++        return Block < BLOCK_EPURSE;
++    if (Config[7] & FUSE_PERSONAL)
++        return Block < BLOCK_AIA || Login == BLOCK_KD;
++    if (Block <= BLOCK_AIA)
++        return true;
++    if (!Login || !(Config[5] & 0x01))
++        return Login;
++    return Login == (Block <= Config[0] ? BLOCK_KD : BLOCK_KC);
++}
++
++static bool MayWrite(uint8_t Block) {
++    uint8_t Crypt = Config[7] & FUSE_CRYPT;
++    if (ActiveConfiguration.ReadOnly || !(Config[3] & 0x80) ||
++            (Block >= 6 && Block <= 12 && !(Config[3] & (1 << (Block - 6)))))
++        return false;
++    if (Crypt == CRYPT_OPEN)
++        return true;
++    if (Crypt == CRYPT_NO_LOGIN || !Login || Block == 0)
++        return false;
++    if (Config[7] & FUSE_PERSONAL)
++        return Login == BLOCK_KD;
++    if (Block == BLOCK_KD || Block == BLOCK_KC)
++        return Crypt == CRYPT_KEYS_CHANGE && Login == Block;
++    if (Block < BLOCK_KD || Block == BLOCK_AIA)
++        return Block != BLOCK_AIA;
++    if (!(Config[5] & 0x01))
++        return Login == BLOCK_KC;
++    return Login == (Block <= Config[0] ? BLOCK_KD : BLOCK_KC);
++}
++
++static void GetBlock(uint8_t *Data, uint8_t Block) {
++    if (MayRead(Block))
++        MemoryReadBlock(Data, Address(Block), BLOCK);
++    else
++        memset(Data, 0xFF, BLOCK);
++}
++
++static uint16_t Checked(uint8_t *Frame, uint8_t Count) {
++    uint16_t Crc = ISO15693CRC(Frame, Count, PICOPASS_CRC_PRESET);
++    Frame[Count] = Crc & 0xFF;
++    Frame[Count + 1] = Crc >> 8;
++    return Count + 2;
++}
++
++void PicoPassRotateCsn(uint8_t *Rotated, const uint8_t *Csn) {
++    for (uint8_t i = 0; i < BLOCK; i++)
++        Rotated[i] = (Csn[i] >> 3) | (Csn[(i + 1) % BLOCK] << 5);
++}
++
++/* The key and the challenge of a login, long before they are needed */
++static void TakeChallenge(void) {
++    uint8_t Data[BLOCK];
++    if (!CheckPending)
++        return;
++    CheckPending = false;
++    if (CheckBlock == BLOCK_EPURSE)
++        MacStart(CheckKey);
++    else
++        Mac = Challenge; // further blocks add to the calculation
++    GetBlock(Data, CheckBlock);
++    for (uint8_t i = 0; i < BLOCK; i++)
++        MacInput(Data[i]);
++    Challenge = Mac;
++}
++
++/* Calculates with the bytes of a request that are there. A login covers its 4 random bytes, an update its
++ * block number and the data. */
++static void TakeRequest(const uint8_t *Frame, uint8_t Count) {
++    uint8_t Command = Frame[0] & 0x0F, End = Command == PICOPASS_CHECK ? 5 : 10;
++    if (!Count || (Command != PICOPASS_CHECK && Command != PICOPASS_UPDATE))
++        return;
++    if (!Taken) {
++        Taken = 1;
++        if (Command == PICOPASS_CHECK)
++            Mac = Challenge;
++        else
++            MacStart(Login ? Login : BLOCK_KD);
++    }
++    while (Taken < End && Taken < Count)
++        MacInput(Frame[Taken++]);
++    if (Taken == End) {
++        Taken++;
++        for (uint8_t i = 0; i < sizeof(Sums); i++)
++            Sums[i] = MacOutput();
++    }
++}
++
++void PicoPassAppReset(void) {
++    State = STATE_IDLE;
++    Login = 0;
++    Page = 0;
++    CheckPending = false;
++    Taken = 0;
++}
++
++void PicoPassAppTask(void) {
++    TakeChallenge();
++    uint8_t Count = ISO15693CodecReceived();
++    if (Count)
++        TakeRequest(CodecBuffer, Count);
++    else
++        Taken = 0;
++}
++
++static uint16_t Update(uint8_t *Frame, uint16_t Count) {
++    uint8_t Block = InPage(Frame[1]), i, Old[BLOCK];
++    uint8_t *Data = &Frame[2];
++    if (!MayWrite(Block))
++        return ISO15693_APP_NO_RESPONSE;
++    if ((Config[7] & FUSE_CRYPT) == CRYPT_OPEN) {
++        if (Count != 12 || ISO15693CRC(&Frame[1], 11, PICOPASS_CRC_PRESET))
++            return ISO15693_APP_NO_RESPONSE;
++    } else if (Count != 14 || memcmp(&Frame[10], Sums, 4)) {
++        if (Block == BLOCK_EPURSE)
++            Login = 0;
++        return ISO15693_APP_NO_RESPONSE;
++    }
++    MemoryReadBlock(Old, Address(Block), BLOCK);
++    if (Block == BLOCK_EPURSE) { // the value moves to the other half, this half is erased
++        i = (Old[0] & Old[1] & Old[2] & Old[3]) != 0xFF ? 4 : 0;
++        memcpy(Old, &Data[4 - i], 4);
++        memset(Data, 0xFF, BLOCK);
++        memcpy(&Data[i], Old, 4);
++    } else if ((Block == BLOCK_KD || Block == BLOCK_KC) && !(Config[7] & FUSE_PERSONAL)) {
++        for (i = 0; i < BLOCK; i++)
++            Data[i] ^= Old[i];
++    }
++    MemoryWriteBlock(Data, Address(Block), BLOCK);
++    if (Block == BLOCK_CONFIG)
++        memcpy(Config, Data, BLOCK);
++    GetBlock(Frame, Block);
++    return Checked(Frame, BLOCK);
++}
++
++uint16_t PicoPassAppProcess(uint8_t *Frame, uint16_t Count) {
++    uint8_t Csn[BLOCK], Rotated[BLOCK];
++    uint8_t Command = Frame[0] & 0x0F, Block = Frame[1], i;
++
++    TakeChallenge();
++    TakeRequest(Frame, Count);
++    Taken = 0;
++
++    if (Count == 1 && (Command == PICOPASS_ACTALL || (Command == PICOPASS_ACT && State != STATE_HALTED))) {
++        PicoPassAppReset();
++        State = STATE_ACTIVE;
++        MemoryReadBlock(Config, BLOCK_CONFIG * BLOCK, BLOCK);
++        return ISO15693_APP_SOF_ONLY;
++    }
++    if (Count == 1 && Command == PICOPASS_HALT && State == STATE_SELECTED) {
++        State = STATE_HALTED;
++        return ISO15693_APP_SOF_ONLY;
++    }
++    if ((Count == 1 && Command == PICOPASS_READ) || (Count == 9 && Command == PICOPASS_SELECT)) {
++        bool Active = State == STATE_ACTIVE || State == STATE_SELECTED;
++        MemoryReadBlock(Csn, 0, BLOCK);
++        PicoPassRotateCsn(Rotated, Csn);
++        if (Command == PICOPASS_READ) {
++            if (!Active)
++                return ISO15693_APP_NO_RESPONSE;
++            memcpy(Frame, Rotated, BLOCK);
++        } else {
++            if (memcmp(&Frame[1], Active ? Rotated : Csn, BLOCK)) {
++                if (Active)
++                    State = STATE_IDLE;
++                return ISO15693_APP_NO_RESPONSE;
++            }
++            MemoryReadBlock(Config, BLOCK_CONFIG * BLOCK, BLOCK);
++            State = STATE_SELECTED;
++            memcpy(Frame, Csn, BLOCK);
++        }
++        return Checked(Frame, BLOCK);
++    }
++    if (State != STATE_SELECTED)
++        return ISO15693_APP_NO_RESPONSE;
++
++    if (Count == 4 && ISO15693CRC(&Frame[1], 3, PICOPASS_CRC_PRESET) == 0) {
++        switch (Command) {
++            case PICOPASS_READ:
++                GetBlock(Frame, InPage(Block));
++                return Checked(Frame, BLOCK);
++            case PICOPASS_READ4:
++                for (i = 0; i < 4; i++)
++                    GetBlock(&Frame[i * BLOCK], InPage(Block + i));
++                return Checked(Frame, 4 * BLOCK);
++            case PICOPASS_PAGESEL:
++                if ((Config[4] & 0x10) || Block > 7 || ((Config[5] & 0x80) && Block > 3))
++                    break;
++                Page = Block;
++                Login = 0;
++                MemoryReadBlock(Config, Address(BLOCK_CONFIG), BLOCK);
++                memcpy(Frame, Config, BLOCK);
++                return Checked(Frame, BLOCK);
++        }
++    } else if (Count == 2 && Command == PICOPASS_READCHECK) {
++        CheckKey = Frame[0] & 0x80 ? BLOCK_KD : BLOCK_KC;
++        CheckBlock = InPage(Block);
++        CheckPending = true;
++        GetBlock(Frame, CheckBlock);
++        return BLOCK;
++    } else if (Count == 9 && Command == PICOPASS_CHECK) {
++        if (Erased(Key) || memcmp(&Frame[5], Sums, 4)) {
++            if (CheckKey == BLOCK_KC)
++                Login = 0;
++            return ISO15693_APP_NO_RESPONSE;
++        }
++        Login = CheckKey;
++        memcpy(Frame, &Sums[4], 4);
++        return 4;
++    } else if (Command == PICOPASS_UPDATE) {
++        return Update(Frame, Count);
++    }
++    return ISO15693_APP_NO_RESPONSE;
++}
++
++void PicoPassGetUid(ConfigurationUidType Uid) {
++    MemoryReadBlock(Uid, 0, BLOCK);
++}
++
++void PicoPassSetUid(ConfigurationUidType Uid) {
++    MemoryWriteBlock(Uid, 0, BLOCK);
++}
++
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/PicoPass.h
+@@ -0,0 +1,31 @@
++/* Emulates a PicoPass 2K or 16K card (HID iCLASS Legacy) from its blocks. */
++#ifndef PICOPASS_H_
++#define PICOPASS_H_
++
++#include "Application.h"
++
++#define PICOPASS_CRC_PRESET 0xE012
++#define PICOPASS_BLOCK      8 // bytes
++#define PICOPASS_CONFIG     1 // block of the configuration
++
++/* Commands: the lower half of their byte, the upper one has a parity and the key of READCHECK */
++#define PICOPASS_HALT       0x00
++#define PICOPASS_SELECT     0x01
++#define PICOPASS_PAGESEL    0x04
++#define PICOPASS_CHECK      0x05
++#define PICOPASS_READ4      0x06
++#define PICOPASS_UPDATE     0x07
++#define PICOPASS_READCHECK  0x08
++#define PICOPASS_ACTALL     0x0A
++#define PICOPASS_READ       0x0C // without a block number: IDENTIFY
++#define PICOPASS_ACT        0x0E
++
++void PicoPassAppReset(void);
++void PicoPassAppTask(void);
++uint16_t PicoPassAppProcess(uint8_t *Frame, uint16_t Count);
++void PicoPassGetUid(ConfigurationUidType Uid);
++void PicoPassSetUid(ConfigurationUidType Uid);
++
++void PicoPassRotateCsn(uint8_t *Rotated, const uint8_t *Csn);
++
++#endif
+--- a/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
++++ b/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
+@@ -72,17 +72,19 @@
+ 				-DCONFIG_MF_CLASSIC_1K_SUPPORT      \
+ 				-DCONFIG_MF_CLASSIC_1K_7B_SUPPORT   \
+ 				-DCONFIG_MF_CLASSIC_4K_SUPPORT      \
+ 				-DCONFIG_MF_CLASSIC_4K_7B_SUPPORT   \
+ 				-DCONFIG_MF_ULTRALIGHT_SUPPORT      \
+ 				-DCONFIG_NTAG215_SUPPORT            \
+ 				-DCONFIG_ISO14443A_SNIFF_SUPPORT    \
+ 				-DCONFIG_ISO14443A_READER_SUPPORT    \
+-				-DCONFIG_EMV_REPLAY_SUPPORT
++				-DCONFIG_EMV_REPLAY_SUPPORT         \
++				-DCONFIG_ISO15693_SUPPORT           \
++				-DCONFIG_ICLASS_SUPPORT
+ mifare-desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1 -finline-small-functions
+ mifare-desfire: TARGET_CUSTOM_BUILD_NAME:=MifareDESFire
+ mifare-desfire: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+ mifare-desfire: custom-build
+ 
+ desfire-dev: FLASH_DATA_SIZE_CONST:=08000 # Four settings (save some space): 4 * 0x2000
+ desfire-dev: FLASH_DATA_SIZE:=0x$(FLASH_DATA_SIZE_CONST)
+ desfire-dev: FLASH_DATA_SIZE_UPPER_CONST:=20000
+--- a/Firmware/Chameleon-Mini/Configuration.c
++++ b/Firmware/Chameleon-Mini/Configuration.c
+@@ -72,16 +72,22 @@
+     { .Id = CONFIG_MF_DESFIRE,                  .Text = "MF_DESFIRE" },
+     { .Id = CONFIG_MF_DESFIRE_2KEV1,            .Text = "MF_DESFIRE_2KEV1" },
+     { .Id = CONFIG_MF_DESFIRE_4KEV1,            .Text = "MF_DESFIRE_4KEV1" },
+     { .Id = CONFIG_MF_DESFIRE_4KEV2,            .Text = "MF_DESFIRE_4KEV2" },
+ #endif
+ #ifdef CONFIG_EMV_REPLAY_SUPPORT
+     { .Id = CONFIG_EMV_REPLAY,                  .Text = "EMV_REPLAY" },
+ #endif
++#ifdef CONFIG_ISO15693_SUPPORT
++    { .Id = CONFIG_ISO15693,                    .Text = "ISO15693" },
++#endif
++#ifdef CONFIG_ICLASS_SUPPORT
++    { .Id = CONFIG_ICLASS,                      .Text = "ICLASS" },
++#endif
+ };
+ 
+ /* Include all Codecs and Applications */
+ #include "Codec/Codec.h"
+ #include "Application/Application.h"
+ 
+ static void CodecInitDummy(void) { }
+ static void CodecDeInitDummy(void) { }
+@@ -527,16 +533,54 @@
+         .ApplicationGetUidFunc = EMVReplayGetUid,
+         .ApplicationSetUidFunc = EMVReplaySetUid,
+         .UidSize = ISO14443A_UID_SIZE_DOUBLE,
+         .MemorySize = MEMORY_SIZE_PER_SETTING,
+         .ReadOnly = false,
+         .TagFamily = TAG_FAMILY_ISO14443A
+     },
+ #endif
++#ifdef CONFIG_ISO15693_SUPPORT
++    [CONFIG_ISO15693] = {
++        .CodecInitFunc = ISO15693CodecInit,
++        .CodecDeInitFunc = ISO15693CodecDeInit,
++        .CodecTaskFunc = ISO15693CodecTask,
++        .ApplicationInitFunc = ISO15693TagAppReset,
++        .ApplicationInitRunOnceFunc = ISO15693TagAppReset,
++        .ApplicationResetFunc = ISO15693TagAppReset,
++        .ApplicationTaskFunc = ISO15693TagAppTask,
++        .ApplicationTickFunc = ApplicationTickDummy,
++        .ApplicationProcessFunc = ISO15693TagAppProcess,
++        .ApplicationGetUidFunc = ISO15693TagGetUid,
++        .ApplicationSetUidFunc = ISO15693TagSetUid,
++        .UidSize = 8,
++        .MemorySize = MEMORY_SIZE_PER_SETTING,
++        .ReadOnly = false,
++        .TagFamily = TAG_FAMILY_ISO15693
++    },
++#endif
++#ifdef CONFIG_ICLASS_SUPPORT
++    [CONFIG_ICLASS] = {
++        .CodecInitFunc = PicoPassCodecInit,
++        .CodecDeInitFunc = ISO15693CodecDeInit,
++        .CodecTaskFunc = ISO15693CodecTask,
++        .ApplicationInitFunc = PicoPassAppReset,
++        .ApplicationInitRunOnceFunc = PicoPassAppReset,
++        .ApplicationResetFunc = PicoPassAppReset,
++        .ApplicationTaskFunc = PicoPassAppTask,
++        .ApplicationTickFunc = ApplicationTickDummy,
++        .ApplicationProcessFunc = PicoPassAppProcess,
++        .ApplicationGetUidFunc = PicoPassGetUid,
++        .ApplicationSetUidFunc = PicoPassSetUid,
++        .UidSize = 8,
++        .MemorySize = MEMORY_SIZE_PER_SETTING,
++        .ReadOnly = false,
++        .TagFamily = TAG_FAMILY_ISO15693
++    },
++#endif
+ };
+ 
+ ConfigurationType ActiveConfiguration;
+ 
+ void ConfigurationInit(void) {
+     memcpy_P(&ActiveConfiguration,
+              &ConfigurationTable[CONFIG_NONE], sizeof(ConfigurationType));
+ 
+--- a/Firmware/Chameleon-Mini/Configuration.h
++++ b/Firmware/Chameleon-Mini/Configuration.h
+@@ -73,16 +73,22 @@
+ #ifdef CONFIG_MF_DESFIRE_SUPPORT
+     CONFIG_MF_DESFIRE,
+     CONFIG_MF_DESFIRE_2KEV1,
+     CONFIG_MF_DESFIRE_4KEV1,
+     CONFIG_MF_DESFIRE_4KEV2,
+ #endif
+ #ifdef CONFIG_EMV_REPLAY_SUPPORT
+     CONFIG_EMV_REPLAY,
++#endif
++#ifdef CONFIG_ISO15693_SUPPORT
++    CONFIG_ISO15693,
++#endif
++#ifdef CONFIG_ICLASS_SUPPORT
++    CONFIG_ICLASS,
+ #endif
+     /* This HAS to be the last element */
+     CONFIG_COUNT
+ } ConfigurationEnum;
+ 
+ /** Tag Family definitions **/
+ #define TAG_FAMILY_NONE      0
+ #define TAG_FAMILY_ISO14443A 1
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -242,16 +242,18 @@
+ 		Application/Sniff14443A.c \
+ 		Application/CryptoTDEA-HWAccelerated.S \
+ 		Application/CryptoTDEA.c \
+ 		Application/CryptoAES128.c \
+ 		Application/CryptoAESExtended.c \
+ 		Application/CryptoCMAC.c
+ SRC         +=  Application/NTAG215.c
+ SRC         +=  Application/EMVReplay/EMVReplay.c
++SRC         +=  Application/ISO15693Tag.c \
++		Application/PicoPass.c
+ SRC         +=  Application/Vicinity.c \
+ 		Application/Sl2s2002.c \
+ 		Application/TITagitstandard.c \
+ 		Application/TITagitplus.c \
+ 		Application/ISO15693-A.c \
+ 		Application/EM4233.c \
+ 		Application/Sniff15693.c
+ SRC         +=  $(wildcard Application/DESFireCard/*.c)

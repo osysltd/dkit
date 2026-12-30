@@ -30,6 +30,18 @@ installer --recover "${pending%/pending}"
 is "recovery succeeds after its blocker is removed" "$?" 0
 is "recovery restores the complete initial inventory" "$(state)" "$before"
 
+# An installation from before the Cards cutover (it still has the old "nfc" tool) must be rejected
+# for an in-place update and pointed at a clean reinstall, without changing anything.
+installer reports
+mkdir -p "$DEST/apps/cards" && printf 'NAME=NFC\nCOMMENT=old\nCOLOR=c\nICON=i\nORDER=160\nPACKAGES=\nROOT=no\nrun() { :; }\n' > "$DEST/apps/cards/nfc.sh"
+before="$(state)"
+installer reports
+is "obsolete nfc install refuses an in-place update" "$?" 1
+has "it points at a clean reinstall" 'install.sh --remove' "$T/out"
+is "the rejected update changed nothing" "$(state)" "$before"
+is "removal is still reachable for the obsolete install" "$(installer --remove; echo $?)" 0
+rm -f "$DEST/apps/cards/nfc.sh" 2>/dev/null
+
 # Runtime cleanup comes from the installed tool, never a new checkout or another app.
 printf '\nremove_runtime() { echo installed >> "$T/runtime"; }\n' >> "$T/src/apps/phone/reports.sh"
 installer reports

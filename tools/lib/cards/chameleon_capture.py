@@ -8,13 +8,13 @@ from lib import store
 from lib.cards import capture, carddump
 
 
-def preserve(folder, kind, fields, coverage='partial', session=None, image=None, data=None, kinds=None, pending=True, artifacts=(), backend='chameleon', scope='card', parameters=None):
+def preserve(folder, kind, fields, coverage='partial', session=None, image=None, data=None, kinds=None, pending=True, artifacts=(), backend='chameleon', scope='card', parameters=None, technology='iso14443_a'):
     objects, credentials = [], {}
 
     def observe(path, value, origin='read'):
         if isinstance(value, dict):
             if not value:
-                objects.append(capture.item(path, value={}, stability='unknown'))
+                objects.append(capture.item(path, value={}, origin=origin, stability='unknown'))
             for key, child in value.items():
                 name = re.sub('[^a-z0-9_.-]', '_', str(key).lower())
                 if key == 'keyvalues':
@@ -33,12 +33,14 @@ def preserve(folder, kind, fields, coverage='partial', session=None, image=None,
                         child_origin = 'generated'
                     elif kind == 'desfire' and key in ('capacity_estimate_bytes', 'capacity_source', 'capacity_confidence', 'generation_source', 'generation_confidence'):
                         child_origin = 'reconstructed'
+                    elif kind == 'payment' and key == 'rsa_keys': # calculated from the records
+                        child_origin = 'reconstructed'
                     observe(path + '.' + name, child, child_origin)
             if value.get('data_read') is False and 'data' not in value:
                 observe(path + '.data', None)
         elif isinstance(value, (tuple, list)):
             if not value:
-                objects.append(capture.item(path, value=[], stability='unknown'))
+                objects.append(capture.item(path, value=[], origin=origin, stability='unknown'))
             for number, child in enumerate(value):
                 observe(path + '.' + str(number), child, origin)
         elif value is None:
@@ -91,7 +93,7 @@ def preserve(folder, kind, fields, coverage='partial', session=None, image=None,
     read = [obj['id'] for obj in objects if obj['coverage'] in ('complete', 'partial') and obj['origin'] not in ('unread', 'generated', 'reconstructed')]
     version = getattr(session, 'hardware', {}).get('firmware_version', (None, None))[0]
     record = capture.make(backend, kind, requested, objects, discovered=discovered, read=read,
-                          technology='iso14443_a' if backend == 'chameleon' else 'unknown', version=version)
+                          technology=technology if backend == 'chameleon' else 'unknown', version=version)
     if parameters is not None:
         record['application']['parameters'] = parameters
     stored = [('native_image', bytes(image), 'application/octet-stream')] if image is not None else []
@@ -108,9 +110,9 @@ def preserve(folder, kind, fields, coverage='partial', session=None, image=None,
     return path, image_path
 
 
-def native(folder, kind, fields, image, session=None, coverage='complete', data=None, kinds=None, source=None):
+def native(folder, kind, fields, image, session=None, coverage='complete', data=None, kinds=None, source=None, **more):
     extra = [('application_data', source, 'application/json')] if source is not None else []
-    path, image_path = preserve(folder, kind, fields, coverage, session, image, data, kinds, pending=False, artifacts=extra)
+    path, image_path = preserve(folder, kind, fields, coverage, session, image, data, kinds, pending=False, artifacts=extra, **more)
     if session and image_path:
         session.keep(image_path)
     return image_path or path

@@ -25,22 +25,22 @@ NAMES = ('Application/Reader14443A.c', 'Application/Reader14443A.h',
 UPSTREAM = None
 
 
-def images():
+def images(names=NAMES):
     before = os.environ.get('DKIT_WRITE_BEFORE')
     if before:
         return {name: (pathlib.Path(before) / name).read_text() if (pathlib.Path(before) / name).is_file()
-                else '' for name in NAMES}
+                else '' for name in names}
     # Keep exact known source lines at their actual positions. Unknown, unchanged
     # upstream regions are deliberately unavailable to the native fixture.
-    states = {name: [None] * 2000 for name in NAMES}
+    states = {name: [None] * 2000 for name in names}
     for patch in sorted((ROOT / 'firmware/chameleon-mini/patches').glob('*.patch')):
-        if int(patch.name.split('-', 1)[0]) > 25:
-            continue
         for name, created, hunks in parse(patch.read_bytes()):
             short = name.removeprefix(PREFIX)
             if short not in states:
                 continue
-            assert not created
+            if created: # a file of ours, known from its first line to the last
+                states[short] = [line for _, _, new in hunks for line in new]
+                continue
             lines = states[short]
             for start, old, new in reversed(hunks):
                 for offset, line in enumerate(old):

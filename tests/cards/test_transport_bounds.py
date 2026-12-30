@@ -5,16 +5,18 @@ import json
 import pathlib
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'tools'))
-from lib.cards import apdu, iso_dep
+from lib.cards import apdu, iso_dep, pcsc_transport
 COMMAND = bytes.fromhex('00CA000000')
 
 
 class ApduBounds(unittest.TestCase):
     def test_exact_rejects_malformed_and_unsupported_commands_before_send(self):
-        for value in (b'123', bytes.fromhex('00CA00000000'), bytes.fromhex('00CA0000000001'), 5):
+        for value in (b'123', bytes.fromhex('00CA00000000'), bytes.fromhex('00CA00000000020A'), bytes.fromhex('00CA00000000010A00'), 5):
             calls = []
             with self.subTest(value=value), self.assertRaises((ValueError, TypeError)):
                 apdu.exchange(value, lambda: calls.append(value) or b'\x90\0')
@@ -23,6 +25,26 @@ class ApduBounds(unittest.TestCase):
     def test_all_short_cases_preserve_absent_or_maximum_le(self):
         for value in ('00CA0000', '00CA000000', '00CA0000020102', '00CA000002010200', '00CA0000020102FF'):
             self.assertEqual(apdu.encode(*apdu.parse(value)), bytes.fromhex(value))
+
+    def test_extended_cases_keep_their_lengths(self):
+        data = bytes(range(256))
+        for value, le in (('00CA0000000000', 65536), ('00CA0000000101', 257), ('00CA0000000100' + data.hex(), 0),
+                          ('00CA0000000100' + data.hex() + '0000', 65536), ('00CA00000000010A0101', 257)):
+            with self.subTest(size=len(value) // 2, le=le):
+                parsed = apdu.parse(value)
+                self.assertEqual(parsed[-1], le)
+                self.assertEqual(apdu.encode(*parsed), bytes.fromhex(value))
+                self.assertEqual(apdu.exchange(bytes.fromhex(value), lambda: b'\x90\0'), b'\x90\0')
+        for wrong in ((0, 0, 0, 0, bytes(65536)), (0, 0, 0, 0, b'', 65537)):
+            self.assertRaises(ValueError, apdu.encode, *wrong)
+
+    def test_transports_without_extended_form_refuse_before_sending(self):
+        connection = types.SimpleNamespace(CardConnection=types.SimpleNamespace(T0_protocol=1))
+        card = mock.Mock()
+        card.getProtocol.return_value = 1
+        with mock.patch.dict(sys.modules, {'smartcard': types.ModuleType('smartcard'), 'smartcard.CardConnection': connection}):
+            self.assertRaises(apdu.Unsupported, pcsc_transport.sender(card), bytes.fromhex('00CA0000000101'))
+        card.transmit.assert_not_called()
 
     def test_nonbyte_response_is_not_converted_to_zeros(self):
         for value in (2, [0x90, 0], '9000'):

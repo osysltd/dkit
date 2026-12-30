@@ -8,11 +8,8 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'build'))
-from diffs import parse
 from test_write_mifare import function, images, strip_includes
 
-PATCH = ROOT / 'firmware/chameleon-mini/patches/23-reader-selection-validation.patch'
 NAME = 'Application/Reader14443A.c'
 
 
@@ -20,17 +17,7 @@ def reader_source():
     original = os.environ.get('DKIT_SELECT_PREIMAGE')
     if original:
         return pathlib.Path(original).read_text()
-    lines = images()[NAME].splitlines(keepends=True)
-    entries = list(parse(PATCH.read_bytes()))
-    assert len(entries) == 1 and entries[0][0] == 'Firmware/Chameleon-Mini/' + NAME
-    assert not entries[0][1]
-    for start, old, new in reversed(entries[0][2]):
-        old = [line.decode() for line in old]
-        new = [line.decode() for line in new]
-        assert all(known in ('/* unavailable */\n', expected)
-                   for known, expected in zip(lines[start:start + len(old)], old))
-        lines[start:start + len(old)] = new
-    return ''.join(lines)
+    return images()[NAME] # with the whole series, so also with 23-reader-selection-validation.patch
 
 
 HEADER = r'''

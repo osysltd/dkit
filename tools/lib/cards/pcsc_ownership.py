@@ -524,6 +524,15 @@ def inventory(*, timeout=5, lock_dir=None):
         return result
 
 
+def select(readers, reader):
+    """Inventory entries whose name exactly equals the selected reader; the caller decides on the count.
+
+    Shared by acquisition (reader.prepare) and the smart-card tool so reader selection stays an exact,
+    never a fuzzy or implicit, match. Each caller keeps its own refusal message for zero or several.
+    """
+    return [found for found in readers if str(found) == reader]
+
+
 def recover(reader, *, allow_state_change=False, timeout=5, lock_dir=None):
     """Probe only a dead owned record, exclusive and LEAVE_CARD, never reset."""
     _timeout(timeout)

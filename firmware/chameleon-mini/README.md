@@ -229,7 +229,7 @@ Normal auto mode retains the required private capture and summary. The explicit 
 `auto with full private APDU diagnostics` additionally saves full ISO-DEP requests and
 responses in `~/dkit-data/auto`, with a `.jsonl` journal and a `.result.json` summary.
 These are private to the user and can contain secrets. The format and limits are described
-in [APDU journals](../../tools/README.md#more-about-nfc). This records exchanges made by the
+in [APDU journals](../../tools/README.md#more-about-cards). This records exchanges made by the
 reader, not frames overheard by the sniffer or raw commands typed into the terminal.
 
 `download and accumulate the device log` instead fetches the whole log memory, which every
@@ -238,7 +238,7 @@ authentication attempts, the EMV read-phase challenges a cloned card declines, a
 reader and card frames). It decodes each entry, appends it to a growing record on the phone
 (`~/dkit-data/logs/chameleon-log.jsonl` with a readable `.txt`), and clears the device so logging
 can continue. Use it for a one-shot capture or to collect what a slot logged while emulating; for a
-continuous reader-to-card trace use the live sniff above. See the [tools guide](../../tools/README.md#more-about-nfc).
+continuous reader-to-card trace use the live sniff above. See the [tools guide](../../tools/README.md#more-about-cards).
 
 Recording the logins of a MIFARE Classic reader, to calculate its keys, needs the card type
 `MF_DETECTION_1K`. Only the firmware of the RfidResearchGroup has it, so with the firmware

@@ -24,13 +24,15 @@ XML = '''<node><interface name="org.sailfishos.nfc.LocalHostApp">
 <arg type="b" direction="in"/></method></interface></node>'''
 
 class Application:
-    def __init__(self, connection, owner, tag, runtime=None):
+    def __init__(self, connection, owner, tag, runtime=None, aid=None, label='dkit Type 4'):
         if runtime is None:
             from gi.repository import Gio, GLib
         else:
             Gio, GLib = runtime
         self.Gio, self.GLib = Gio, GLib
         self.connection, self.owner, self.tag = connection, owner, tag
+        self.aid = type4.AID if aid is None else bytes(aid)
+        self.label = label
         self.object_id = self.watch_id = self.timer_id = None
         self.registered, self.loop, self.host, self.selected = False, None, None, False
         self.calls = self.sessions = self.selections = self.delivered = self.failed = self.sequence = 0
@@ -48,7 +50,7 @@ class Application:
         if not self.object_id:
             raise RuntimeError('cannot export the Type 4 application')
         self.registered = True # Cleanup also handles a lost registration reply.
-        self.call('RegisterLocalHostApp', '(osayu)', (PATH, 'dkit Type 4', type4.AID, 0))
+        self.call('RegisterLocalHostApp', '(osayu)', (PATH, self.label, self.aid, 0))
         self.watch_id = self.connection.signal_subscribe('org.freedesktop.DBus', 'org.freedesktop.DBus',
             'NameOwnerChanged', '/org/freedesktop/DBus', DAEMON, self.Gio.DBusSignalFlags.NONE,
             self.owner_changed)

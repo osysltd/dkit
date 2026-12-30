@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'tools'))
-from lib.cards import nfc_capabilities
+from lib.cards import capabilities as card_capabilities
 
 
 def query(path, interface, method):
@@ -16,8 +16,8 @@ def query(path, interface, method):
 
 class Evidence(unittest.TestCase):
     def test_function_dimensions_and_query_provenance(self):
-        value = nfc_capabilities.collect(query)
-        nfc_capabilities.check(value)
+        value = card_capabilities.collect(query)
+        card_capabilities.check(value)
         self.assertEqual(value['schema_version'], 2)
         items = {item['id']: item for item in value['capabilities']}
         card = items['card_emulation']
@@ -37,8 +37,8 @@ class Evidence(unittest.TestCase):
 
     def test_unknown_versions_and_private_identity(self):
         facts = {'device_profile': ('DEVICE-SERIAL-1234', 'test'), 'os_build': ('test os', 'test'), 'kernel': ('test kernel', 'test')}
-        with mock.patch.object(nfc_capabilities.session, 'system_facts', return_value=facts):
-            value = nfc_capabilities.collect(lambda *args: (_ for _ in ()).throw(RuntimeError()))
+        with mock.patch.object(card_capabilities.session, 'system_facts', return_value=facts):
+            value = card_capabilities.collect(lambda *args: (_ for _ in ()).throw(RuntimeError()))
         self.assertNotIn('DEVICE-SERIAL-1234', json.dumps(value))
         self.assertEqual(value['fixture_alias'], 'local_device')
         item = next(item for item in value['capabilities'] if item['id'] == 'card_emulation')
@@ -46,16 +46,16 @@ class Evidence(unittest.TestCase):
         self.assertIsNone(item['software_version'])
 
     def test_strict_evidence_and_qualification(self):
-        original = nfc_capabilities.collect(query)
+        original = card_capabilities.collect(query)
         for field, value in [('evidence', 'runtime'), ('qualified', True), ('max_command_bytes', True),
                              ('role', 'administrator'), ('reference', ''), ('unrecognized', 1)]:
             changed = copy.deepcopy(original)
             changed['capabilities'][0][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
-                nfc_capabilities.check(changed)
+                card_capabilities.check(changed)
         original['schema_version'] = 1
         with self.assertRaises(ValueError):
-            nfc_capabilities.check(original)
+            card_capabilities.check(original)
 
 
 if __name__ == '__main__':

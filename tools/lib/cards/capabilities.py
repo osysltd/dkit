@@ -74,7 +74,7 @@ def add(result, name, supported=None, why=None, *, role='both', technology='unkn
         'observed': known if query else False, 'role': role, 'technology': technology,
         'software_version': str(result['daemon_version']) if query and result['daemon_version'] is not None else result['client_version'] if not query else None,
         'device_version': result['kernel'] if result['backend'] == 'nfcd' else None,
-        'reference': query or reference or 'tools/lib/cards/nfc_capabilities.py',
+        'reference': query or reference or 'tools/lib/cards/capabilities.py',
         'qualification_reference': None, 'qualified': False,
         'max_command_bytes': command, 'max_response_bytes': response, 'max_application_bytes': application})
 
@@ -90,7 +90,7 @@ def library_version(name):
 
 def application_functions(result, available=True):
     """Describe maintained software entry points, never a qualified card family."""
-    references = {'type4': 'tools/lib/cards/nfc_read.py:exchange',
+    references = {'type4': 'tools/lib/cards/read.py:exchange',
                   'emv': 'tools/lib/cards/application_read.py:read_emv',
                   'desfire': 'tools/lib/cards/application_read.py:read_desfire',
                   'document': 'tools/lib/cards/document_read.py:exchange'}
@@ -164,8 +164,8 @@ def passive_backend(backend, fixture_alias):
     reason = 'implemented_in_dkit' if dependency else 'dependency_unavailable'
     add(result, 'short_apdu', available, reason, role='reader', technology='iso_dep',
         reference='tools/lib/cards/apdu.py:parse', command=261, response=258)
-    add(result, 'extended_apdu', False, 'interactive_parser_rejects_extended', role='reader', technology='iso_dep',
-        reference='tools/lib/cards/apdu.py:parse')
+    add(result, 'extended_apdu', available, reason, role='reader', technology='iso_dep',
+        reference='tools/lib/cards/apdu.py:parse', command=apdu.MAX_APDU, response=apdu.MAX_APDU)
     add(result, 'exclusive_aid_routing', None, 'routing_not_queried', role='listener')
     if backend == 'pcsc':
         add(result, 'smartcard_inventory', available, reason, role='reader', reference='tools/apps/cards/smart-card.py')
@@ -240,7 +240,7 @@ def collect(call=None, fixture_alias='local_device', backend='nfcd'):
                 role='reader' if role == 'reader' else 'listener', technology='iso14443_' + technology)
     append('iso_dep_exchange', True, 'implemented_in_dkit', role='reader', technology='iso_dep', reference='tools/lib/cards/iso_dep.py', command=apdu.MAX_APDU, response=apdu.MAX_APDU)
     append('short_apdu', True, 'implemented_in_dkit', technology='iso_dep', reference='tools/lib/cards/apdu.py:parse', command=261, response=258)
-    append('extended_apdu', False, 'interactive_parser_rejects_extended', technology='iso_dep', reference='tools/lib/cards/apdu.py:parse')
+    append('extended_apdu', False, 'nfcd_mixes_length_forms', role='reader', technology='iso_dep', reference='tools/apps/cards/cards.py:transmit')
     append('type4_readonly', True, 'implemented_in_dkit', role='listener', technology='iso14443_a', reference='tools/lib/cards/type4.py', command=261, response=type4.MAX_READ + 2, application=type4.MAX_MESSAGE)
     append('type4_writable', True, 'implemented_unqualified_commit_path', role='listener', technology='iso14443_a', reference='tools/lib/cards/type4.py', command=261, response=type4.MAX_READ + 2, application=type4.MAX_MESSAGE)
     for capability in ('uid_control', 'ats_control', 'screen_off', 'locked_screen', 'preselection_commands'):

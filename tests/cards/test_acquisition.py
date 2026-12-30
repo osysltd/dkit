@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from lib.cards import capture
-spec = importlib.util.spec_from_file_location('nfc_capture_test', ROOT / 'tools/apps/cards/nfc.py')
+spec = importlib.util.spec_from_file_location('nfc_capture_test', ROOT / 'tools/apps/cards/cards.py')
 nfc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nfc)
 
@@ -41,7 +41,7 @@ class Captures(unittest.TestCase):
         self.assertEqual(values[0]['artifacts'][0]['role'], 'partial_memory')
 
     def test_removed_before_first_page_is_unavailable(self):
-        path = nfc.nfc_capture.type2(self.folder.name, [], interrupted=True)
+        path = nfc.acquisition.type2(self.folder.name, [], interrupted=True)
         value = capture.load(path)
         self.assertEqual(value['coverage'], 'unavailable')
         self.assertEqual(value['read'], [])
@@ -62,7 +62,7 @@ class Captures(unittest.TestCase):
         answer = lambda path, interface, method: [['org.sailfishos.nfc.IsoDep']] if method == 'GetInterfaces' else [8]
         selected = lambda tag, cla, ins, p1, p2, aid, le: (b'', 0x9000 if aid.hex() == 'd2760000850101' else 0x6a82)
         discovery = {'names': [], 'status': 'not_found_in_configured_list', 'source': 'configured', 'directory': 'absent', 'coverage': 'complete'}
-        with mock.patch.object(nfc, 'nfc', answer), mock.patch.object(nfc, 'transmit', selected), mock.patch.object(nfc, 'sender', return_value=None), \
+        with mock.patch.object(nfc.nfcd_transport, 'call', answer), mock.patch.object(nfc.nfcd_transport, 'transmit', selected), mock.patch.object(nfc.nfcd_transport, 'sender', return_value=None), \
              mock.patch.object(nfc.type4_reader, 'read', return_value=(b'abc', None)) as read, mock.patch.object(nfc.emv, 'discover', return_value=discovery), contextlib.redirect_stdout(io.StringIO()):
             nfc.describe('mock')
         read.assert_called_once_with(None, select_application=False, interrupted=(nfc.DBusError,))
@@ -74,7 +74,7 @@ class Captures(unittest.TestCase):
         application = types.SimpleNamespace(start=lambda: None, run=lambda duration: None,
             sessions=0, selections=0, calls=0, delivered=0, failed=0, pending={})
         options = types.SimpleNamespace(message=nfc.ndef.message(*nfc.ndef.text('synthetic')), writable=False, duration=1)
-        with mock.patch.object(nfc, 'host_application', return_value=application), mock.patch.object(nfc, 'host_mode'), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch.object(nfc.nfcd_transport, 'host_application', return_value=application), mock.patch.object(nfc.nfcd_transport, 'host_mode'), contextlib.redirect_stdout(io.StringIO()):
             nfc.emulate(options, object())
         paths = glob.glob(self.folder.name + '/profiles/*.json')
         self.assertEqual(len(paths), 1)

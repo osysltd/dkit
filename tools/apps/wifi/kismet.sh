@@ -36,7 +36,7 @@ Signed-By: $key
 END
 	chmod 644 "$pin" "$source"
 	apt-get -q update
-	if ! install_packages kismet-core kismet-logtools kismet-capture-linux-wifi kismet-capture-linux-bluetooth; then
+	if ! install_packages kismet-core kismet-logtools kismet-capture-linux-wifi kismet-capture-linux-bluetooth kismet-capture-ti-cc-2540; then
 		rm -f "$pin" "$source"
 		return 1
 	fi
@@ -47,18 +47,40 @@ log_types=kismet,pcapng
 END
 }
 
+cc2540() { # how many dongles with this chip and the sniffer firmware of TI are connected
+	local d n=0
+	for d in "${DKIT_TEST_ROOT:-}"/sys/bus/usb/devices/*; do
+		[ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" != 0451:16b3 ] || n=$((n + 1))
+	done
+	echo "$n"
+}
+
 run() {
+	local dongles n result
 	command -v kismet > /dev/null || stop "Kismet is not installed. Run tools/install.sh again."
 	i="$(external || echo "$WIFI")"
 	guard; mon_on "$i"
 	record kismet
 	set -- -c "$i"
-	[ ! -e /sys/class/bluetooth/hci0 ] || set -- "$@" -c hci0
+	[ ! -e "${DKIT_TEST_ROOT:-}/sys/class/bluetooth/hci0" ] || set -- "$@" -c hci0
+	dongles="$(cc2540)"
+	if [ "$dongles" != 0 ] && ! command -v kismet_cap_ti_cc_2540 > /dev/null; then
+		echo "A CC2540 dongle is connected, but its part of Kismet is missing: sudo bash tools/install.sh kismet"
+		dongles=0
+	fi
+	# numbers and not the place on USB: Kismet finds a dongle that was plugged in again
+	for ((n = 0; n < dongles; n++)); do set -- "$@" -c "ticc2540-$n"; done
 	echo "Kismet records Wi-Fi and Bluetooth devices. Its page: http://localhost:2501"
+	[ "$dongles" = 0 ] || echo "The CC2540 dongle also records the Bluetooth LE advertisements."
 	echo "The first time, choose a user name and a password there. Ctrl+C in this window ends Kismet."
 	id="$(id -u "$OWNER")"
 	(sleep 8; exec runuser -u "$OWNER" -- env "XDG_RUNTIME_DIR=/run/user/$id" WAYLAND_DISPLAY=wayland-0 \
 		"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$id/bus" xdg-open http://localhost:2501) > /dev/null 2>&1 &
 	kismet --no-ncurses-wrapper -p "$OUT" -t "${F##*/}" "$@"
+	result=$?
+	if [ "$result" != 0 ]; then
+		echo "Kismet did not complete. Partial output: $F" >&2
+		return "$result"
+	fi
 	echo; echo "Saved: $F"
 }

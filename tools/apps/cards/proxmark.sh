@@ -15,7 +15,7 @@ MANAGED="$RULE"
 EXTERNAL="$PM3"
 
 setup() ( # Stage the whole package; keep the former client until integration succeeds.
-	local files id work changed=no rule_changed=no had_rule=no
+	local files id work changed=no rule_changed=no had_rule=no data
 	files="$(folder firmware/proxmark3)" || { say "the folder firmware/proxmark3 is missing"; exit 1; }
 	[ ! -L "$PM3" ] && [ ! -L "$RULE" ] || { say "the Proxmark installation target is linked"; exit 1; }
 	mkdir -p "${PM3%/*}" "${RULE%/*}" || exit 1
@@ -63,6 +63,13 @@ PY
 	cp "$files"/*.elf "$files"/*.md "$files"/*.txt "$work/new/" && chmod -R u=rwX,go=rX "$work/new" &&
 		[ -f "$work/new/fullimage.elf" ] && [ -f "$work/new/bootrom.elf" ] &&
 		"$work/new/bin/proxmark3" --help > /dev/null || exit 1
+	# The client has no lists of its own: it uses those of "dkit keys", where its own would be
+	data="$(getent passwd "$OWNER" | cut -d: -f6)/dkit-data" || exit 1
+	if [ ! -s "$data/keys/mfc_default_keys.dic" ] || [ ! -s "$data/keys/capk.txt" ]; then
+		runuser -u "$OWNER" -- env "OUT=$data" python3 - update < "$APP_DIR/keys.py" || exit 1
+	fi
+	ln -sT "$data/keys" "$work/new/share/proxmark3/dictionaries" &&
+		ln -sT "$data/keys/capk.txt" "$work/new/share/proxmark3/resources/capk.txt" || exit 1
 	local ids="9ac4:4b8f 502d:502d 2d2d:504d"
 	for id in $ids; do
 		echo "ATTRS{idVendor}==\"${id%:*}\", ATTRS{idProduct}==\"${id#*:}\", ENV{ID_MM_DEVICE_IGNORE}=\"1\""
@@ -108,8 +115,16 @@ pm3_flash() {
 		stop "It was not written completely. Leave it connected and start this again."
 }
 
+pm3_bank_card() { # --incognito: the client would keep the card number in its log otherwise
+	local pm3=("$PM3/bin/proxmark3" --incognito "$1" -c)
+	"${pm3[@]}" "emv reader" || { echo "The card was not read completely. Keep it still on the antenna and try again."; return 1; }
+	echo "Saving reads the card once more and keeps the full card number."
+	[ "$(ask "Leave the card there and type yes to save it: ")" = yes ] || return 0
+	"${pm3[@]}" "emv scan --qvsdc" && echo "Files are in $PWD"
+}
+
 run() {
-	local port m f before=""
+	local port m f before="" result=0
 	if [ "${1:-}" = plus ]; then
 		shift
 		OUT="$OUT" DKIT_PM3_CLIENT="$PM3/bin/proxmark3" python3 "$APP_DIR/proxmark.py" "$@"
@@ -121,14 +136,17 @@ run() {
 	data_folder proxmark3
 	cd "$OUT/proxmark3" || stop "Cannot write to $OUT/proxmark3."
 	echo "Proxmark3 on $port"
+	[ -s "$PM3/share/proxmark3/dictionaries/mfc_default_keys.dic" ] ||
+		echo "The key lists are missing, so it tries only a few common keys. To download them: dkit keys update"
 	echo "  1  what card is this, 13.56 MHz"
 	echo "  2  what card is this, 125 kHz"
 	echo "  3  MIFARE Classic, also Plus in SL1: find all keys and save the card"
 	echo "  4  console for all commands, quit ends it"
 	echo "  5  versions of the client and the firmware"
 	echo "  6  write the firmware"
+	echo "  7  bank card (EMV): what it shows without a PIN. This can raise its counter."
 	m="$(ask "Enter = 1: ")"
-	case "$m" in ''|[1-5]) tracked rfid; FACTS+=(--know adapter_model=usb_id=Proxmark3); before="$(mktemp)";; esac
+	case "$m" in ''|[1-57]) tracked rfid; FACTS+=(--know adapter_model=usb_id=Proxmark3); before="$(mktemp)";; esac
 	case "$m" in
 	''|1) "$PM3/bin/proxmark3" "$port" -c "hf search";;
 	2) "$PM3/bin/proxmark3" "$port" -c "lf search";;
@@ -136,9 +154,11 @@ run() {
 	4) "$PM3/bin/proxmark3" "$port";;
 	5) "$PM3/bin/proxmark3" "$port" -c "hw version";;
 	6) pm3_flash "$port";;
+	7) pm3_bank_card "$port" || result=1;;
 	*) stop "There is no $m.";;
 	esac
 	[ -n "$before" ] || return 0
 	while IFS= read -r f; do FACTS+=(--keep "$f"); done < <(find "$PWD" -maxdepth 1 -type f -newer "$before")
 	rm -f "$before"
+	return "$result"
 }

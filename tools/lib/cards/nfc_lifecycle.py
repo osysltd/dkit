@@ -160,7 +160,7 @@ class Lease:
         self.lock()
         try:
             if self.previous() is not None:
-                raise RecoveryRequired('an earlier NFC operation needs dkit nfc recover --backend nfcd')
+                raise RecoveryRequired('an earlier NFC operation needs dkit cards recover --backend nfcd')
             initial = self.power()
             self.state = {'schema_version': 1, 'owner': secrets.token_hex(16), 'writer': session.writer(),
                           'identity': self.identity, 'root': self.root, 'initial': initial,
@@ -238,7 +238,7 @@ class Lease:
             self.unlock()
         if not restored:
             if kind is None:
-                error = RuntimeError('NFC cleanup failed; use dkit nfc recover --backend nfcd')
+                error = RuntimeError('NFC cleanup failed; use dkit cards recover --backend nfcd')
                 error.reader_cleanup_only = True
             error.reader_cleanup = 'failed'
             if kind is None:

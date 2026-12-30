@@ -13,9 +13,11 @@ from lib.cards import capture
 
 SIGNED_DATA = bytes.fromhex('2A864886F70D010702')
 LDS_OBJECT = bytes.fromhex('678108010101')
+CARD_OBJECT = bytes.fromhex('04007F0007030201') # content of EF.CardSecurity
 HASHES = {'2b0e03021a': 'sha1', '608648016503040201': 'sha256', '608648016503040202': 'sha384',
           '608648016503040203': 'sha512', '608648016503040204': 'sha224'}
 MAX_SOD = 1024 * 1024
+PROOFS = ('active_authentication', 'chip_authentication')
 MAX_GROUP = 16 * 1024 * 1024
 
 
@@ -51,10 +53,10 @@ def one(data, tag):
     return found[0][1]
 
 
-def decode(sod):
-    if not isinstance(sod, bytes) or len(sod) > MAX_SOD:
+def signed_content(cms, kind):
+    """The bytes inside CMS SignedData with one signer, without checking its signature."""
+    if not isinstance(cms, bytes) or len(cms) > MAX_SOD:
         raise ValueError('invalid SOD size')
-    cms = one(sod, 0x77)
     outer = fields(one(cms, 0x30))
     if len(outer) != 2 or outer[0] != (6, SIGNED_DATA) or outer[1][0] != 0xA0:
         raise ValueError('SOD is not CMS SignedData')
@@ -65,9 +67,16 @@ def decode(sod):
     if len(signers) != 1 or signers[0][0] != 0x30:
         raise ValueError('one document signer is required')
     encapsulated = fields(signed[2][1])
-    if len(encapsulated) != 2 or encapsulated[0] != (6, LDS_OBJECT) or encapsulated[1][0] != 0xA0:
-        raise ValueError('missing LDS SecurityObject')
-    security = fields(one(one(encapsulated[1][1], 4), 0x30))
+    if len(encapsulated) != 2 or encapsulated[0] != (6, kind) or encapsulated[1][0] != 0xA0:
+        raise ValueError('unexpected signed content')
+    return one(encapsulated[1][1], 4)
+
+
+def decode(sod):
+    if not isinstance(sod, bytes) or len(sod) > MAX_SOD:
+        raise ValueError('invalid SOD size')
+    cms = one(sod, 0x77)
+    security = fields(one(signed_content(cms, LDS_OBJECT), 0x30))
     if len(security) not in (3, 4) or security[0] not in ((2, b'\0'), (2, b'\1')) or security[1][0] != 0x30 or security[2][0] != 0x30:
         raise ValueError('invalid LDS SecurityObject')
     if (security[0][1] == b'\1') != (len(security) == 4):
@@ -110,8 +119,11 @@ def outcome(status, reason=None, **extra):
     return {'status': status, **({'reason': reason} if reason else {}), **extra}
 
 
-def verify(files, requested=None, trust_store=None, at_time=None, deadline=None):
-    """Return summary only. Hash consistency, CMS signature and trust stay distinct."""
+def verify(files, requested=None, trust_store=None, at_time=None, deadline=None, proofs=None, card_security=None):
+    """Return summary only. Hash consistency, CMS signature and trust stay distinct.
+
+    proofs are the results of document_chip for a chip that was there, card_security its EF.CardSecurity.
+    """
     when = int(time.time()) if at_time is None else at_time
     if deadline is not None and (type(deadline) not in (int, float) or not math.isfinite(deadline)):
         raise ValueError('invalid verification deadline')
@@ -127,7 +139,7 @@ def verify(files, requested=None, trust_store=None, at_time=None, deadline=None)
               'signature': outcome('unverifiable', 'missing_sod'),
               'trust': outcome('unverifiable', 'no_trust_store' if trust_store is None else 'signature_not_verified',
                                policy='explicit_roots_at_verification_time', revocation='not_checked'),
-              'active_authentication': outcome('not_performed'), 'chip_authentication': outcome('not_performed')}
+              **{name: dict((proofs or {}).get(name, outcome('not_performed'))) for name in PROOFS}}
     roots = None
     if trust_store is not None:
         try:
@@ -159,10 +171,35 @@ def verify(files, requested=None, trust_store=None, at_time=None, deadline=None)
                                missing=missing, unreferenced=unreferenced)
     if name is None:
         result['hashes']['reason'] = 'unsupported_hash_algorithm'
+    check_signature(result, cms, roots, when, deadline)
+    if card_security is not None:
+        result['card_security'] = card_security_result(card_security, roots, when, deadline)
+    for proof in (result[name] for name in PROOFS):
+        number = {'dg14': 14, 'dg15': 15}.get(proof.get('key_source'))
+        if number:
+            fits = number in files and number in hashes and name and hashlib.new(name, files[number]).digest() == hashes[number]
+            proof['key_hash'] = 'match' if fits else 'mismatch' if number in hashes and name else 'unverifiable'
+    return result
+
+
+def card_security_result(cms, roots, when, deadline):
+    result = {'structure': outcome('valid'), 'signature': outcome('unverifiable', 'malformed_card_security'),
+              'trust': outcome('unverifiable', 'no_trust_store' if roots is None else 'signature_not_verified')}
+    try:
+        signed_content(cms, CARD_OBJECT)
+    except ValueError:
+        result['structure'] = outcome('invalid', 'malformed_card_security')
+        return result
+    check_signature(result, cms, roots, when, deadline)
+    return result
+
+
+def check_signature(result, cms, roots, when, deadline):
+    """Fill in signature and trust of CMS SignedData; roots are PEM certificates or None."""
     binary = shutil.which('openssl')
     if not binary:
         result['signature'] = outcome('unverifiable', 'openssl_unavailable')
-        return result
+        return
     def timeout():
         seconds = 10 if deadline is None else min(10, deadline - time.monotonic())
         if seconds <= 0:
@@ -173,14 +210,14 @@ def verify(files, requested=None, trust_store=None, at_time=None, deadline=None)
         text = version.stdout.decode('ascii', 'replace').strip()
         if version.returncode or not re.match(r'^OpenSSL 3\.', text):
             result['signature'] = outcome('unverifiable', 'openssl_3_required')
-            return result
+            return
         result['backend'] = text[:160]
         parsed = subprocess.run([binary, 'cms', '-cmsout', '-noout', '-inform', 'DER'], input=cms,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout(), check=False)
         if parsed.returncode:
             result['structure'] = outcome('invalid', 'cms_structure_rejected')
             result['signature'] = outcome('unverifiable', 'cms_structure_rejected')
-            return result
+            return
         base = [binary, 'cms', '-verify', '-binary', '-inform', 'DER', '-out', os.devnull]
         signature = subprocess.run([*base, '-noverify'], input=cms, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                    env={**os.environ, 'LC_ALL': 'C'}, timeout=timeout(), check=False)
@@ -191,7 +228,7 @@ def verify(files, requested=None, trust_store=None, at_time=None, deadline=None)
                 result['signature'] = outcome('unverifiable', 'signature_algorithm_unavailable')
             else:
                 result['signature'] = outcome('invalid', 'cms_signature_rejected')
-            return result
+            return
         result['signature'] = outcome('valid')
         if roots is not None:
             with tempfile.TemporaryDirectory(prefix='dkit-document-') as folder:
@@ -215,7 +252,6 @@ def verify(files, requested=None, trust_store=None, at_time=None, deadline=None)
         if result['signature']['status'] != 'valid':
             result['signature'] = outcome('unverifiable', 'openssl_unavailable')
         result['trust'].update(status='unverifiable', reason='openssl_unavailable')
-    return result
 
 
 def capture_files(path):
@@ -279,5 +315,23 @@ def explain(result):
     for key in ('structure', 'hashes', 'signature', 'trust'):
         if result[key].get('reason'):
             lines.append('  %s: %s' % (key, result[key]['reason']))
-    lines.append('Revocation, Active Authentication and Chip Authentication were not performed; this does not prove presence of the original chip.')
+    for name in PROOFS:
+        proof = result[name]
+        more = ', '.join(str(proof[key]) for key in ('method', 'reason') if proof.get(key))
+        lines.append('%s: %s%s' % (name.replace('_', ' ').title(), proof['status'].replace('_', ' '), ' (%s)' % more if more else ''))
+    lines.append({None: 'This does not prove presence of the original chip.',
+                  False: 'The chip has the private key of its files, but it is not confirmed who issued this key.',
+                  True: 'The chip is the one that the issuer made: it has the private key of a file that the issuer signed.'}[original(result)])
+    lines.append('Revocation was not checked.')
     return lines
+
+
+def original(result):
+    """None without a proof of the chip, else whether a trusted issuer signed its key."""
+    proven = [result[name] for name in PROOFS if result[name]['status'] == 'valid']
+    if not proven:
+        return None
+    def signed(proof):
+        by = result.get('card_security') if proof.get('key_source') == 'card_security' else result if proof.get('key_hash') == 'match' else None
+        return bool(by) and by['signature']['status'] == 'valid' and by['trust']['status'] == 'trusted'
+    return any(map(signed, proven))

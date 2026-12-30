@@ -6,17 +6,17 @@ import stat
 import sys
 import termios
 import time
-from lib.cards import apdu, nfc_reader
+from lib.cards import apdu, reader as card_reader
 
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         # argparse's default includes argument values, which may contain secrets.
-        raise ValueError('invalid APDU arguments; use nfc apdu --help')
+        raise ValueError('invalid APDU arguments; use dkit cards apdu --help')
 
 
 def options(arguments):
-    parser = Parser(prog='dkit nfc apdu', description='Private stdin batch, validated before RF; exact short APDUs by default.')
+    parser = Parser(prog='dkit cards apdu', description='Private stdin batch, validated before RF; exact short APDUs by default.')
     parser.add_argument('--backend', required=True, choices=('nfcd', 'pcsc', 'chameleon'))
     parser.add_argument('--reader')
     parser.add_argument('--port')
@@ -29,7 +29,7 @@ def options(arguments):
     result = parser.parse_args(arguments)
     if not 1 <= result.seconds <= 120 or not 1 <= result.max_exchanges <= 256:
         raise ValueError('APDU limits require seconds 1..120 and exchanges 1..256')
-    nfc_reader.selectors(result)
+    card_reader.selectors(result)
     result.operation = 'apdu'
     return result
 
@@ -51,7 +51,7 @@ def commands(options, stream=None):
             hidden[3] &= ~(termios.ECHO | termios.ECHONL)
             termios.tcsetattr(fd, termios.TCSANOW, hidden)
         except (OSError, termios.error):
-            raise nfc_reader.Unavailable('hidden terminal input is unavailable') from None
+            raise card_reader.Unavailable('hidden terminal input is unavailable') from None
     try:
         if saved is not None:
             print('Private APDUs: one hex command per line; blank line ends input. Input is hidden.', file=sys.stderr)
@@ -147,7 +147,7 @@ def exchange(options, batch, result, send):
 
 
 def _transport(error, message):
-    failure = nfc_reader.TransportFailed(message)
+    failure = card_reader.TransportFailed(message)
     if isinstance(getattr(error, 'transport_reason', None), str):
         failure.transport_reason = apdu.error_code(error)
     failure.nfc_result = getattr(error, 'nfc_result', None)
@@ -157,14 +157,14 @@ def _transport(error, message):
 def external(options, batch, prepared, folder, Gio, GLib):
     summary = None
     try:
-        with nfc_reader.session(options, folder, Gio, GLib) as (result, limits):
+        with card_reader.session(options, folder, Gio, GLib) as (result, limits):
             try:
-                with nfc_reader.reader(options, prepared, folder, result, limits, logical=options.logical) as (send, interrupted):
+                with card_reader.reader(options, prepared, folder, result, limits, logical=options.logical) as (send, interrupted):
                     try:
                         summary = exchange(options, batch, result, send)
                     except interrupted as error:
                         raise _transport(error, 'reader connection ended') from None
-            except nfc_reader.NoCard:
+            except card_reader.NoCard:
                 summary = {'status': 'unavailable', 'operation': 'apdu', 'backend': options.backend,
                            'reason': 'no_card', 'requested': len(batch), 'responses': []}
                 result.execution = 'failed'

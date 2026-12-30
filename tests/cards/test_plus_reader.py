@@ -60,7 +60,7 @@ class Reader(unittest.TestCase):
         self.assertIsNone(plus.version_family(bytes.fromhex('04030011001805')))
 
     def test_phone_dispatch_does_not_send_plus_to_desfire_key_menu(self):
-        path = pathlib.Path(__file__).resolve().parents[2] / 'tools/apps/cards/nfc.py'
+        path = pathlib.Path(__file__).resolve().parents[2] / 'tools/apps/cards/cards.py'
         spec = importlib.util.spec_from_file_location('nfc_plus_test', path)
         nfc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(nfc)

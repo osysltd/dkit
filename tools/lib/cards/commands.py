@@ -1,7 +1,7 @@
 """Backend/role validation and explicitly consented recovery dispatch."""
 import argparse
 from lib.session import Session
-from lib.cards import apdu, chameleon_transport, nfc_reader, pcsc_ownership
+from lib.cards import apdu, chameleon_transport, pcsc_ownership, reader as card_reader
 
 
 class Parser(argparse.ArgumentParser):
@@ -14,7 +14,7 @@ class UnsupportedRole(RuntimeError):
 
 
 def backend(arguments, operation):
-    parser = Parser(prog='dkit nfc ' + operation, add_help=False)
+    parser = Parser(prog='dkit cards ' + operation, add_help=False)
     parser.add_argument('--backend', required=True, choices=('nfcd', 'pcsc', 'chameleon'))
     parser.add_argument('--reader')
     parser.add_argument('--port')
@@ -33,7 +33,7 @@ def backend(arguments, operation):
         if options.backend != 'pcsc' or options.reader is not None or options.port is not None:
             raise ValueError('--inventory requires pcsc and no reader or port')
         options.reader = pcsc_ownership.INVENTORY
-    nfc_reader.selectors(options)
+    card_reader.selectors(options)
     if operation == 'emulate' and options.backend != 'nfcd':
         raise UnsupportedRole('Type 4 listener is not implemented for this backend')
     return options, rest
@@ -50,7 +50,7 @@ def recover(options, prepared, folder):
             except pcsc_ownership.Busy as error:
                 if getattr(error, 'pcsc_cleanup', {}).get('status') == 'failed':
                     result.cleanup = 'failed'
-                raise nfc_reader.busy(error) from None
+                raise card_reader.busy(error) from None
             result.cleanup = state['cleanup']
             status = 'consent_required' if state['state'] == 'quarantined' else state['state']
             if status == 'consent_required':
@@ -62,7 +62,7 @@ def recover(options, prepared, folder):
                         limits=apdu.Limits(seconds=options.seconds), module=prepared['module']) as manager:
                     _, ledger = manager.ledger()
                     if ledger is None:
-                        raise nfc_reader.Unavailable('Chameleon recovery identity or firmware is unavailable')
+                        raise card_reader.Unavailable('Chameleon recovery identity or firmware is unavailable')
                     if ledger['pending']:
                         if not options.allow_state_change:
                             status = 'consent_required'

@@ -2,7 +2,8 @@
 # uTrust 2900 R): what kind of card it is and what it shows without a PIN.
 # If a card with keys has a PIN, it asks for it: Enter goes on without it. It
 # shows the tries that are left, asks again before it uses the last two, and never saves a
-# PIN. A bank card shows everything without its PIN, so there it is not asked for.
+# PIN. A bank card is only listed here (its payment directory, with no GPO and no record read);
+# read its data with the Cards tool: dkit cards --backend pcsc --profile emv.
 
 NAME="Smart card"
 COMMENT="Chip cards in a USB reader: kind of card, applications, certificates"

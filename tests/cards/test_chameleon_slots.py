@@ -25,11 +25,16 @@ ns = {'__name__': 'slot_test', '__file__': str(SRC)}
 with mock.patch.dict(sys.modules, modules):
     exec(compile(SRC.read_text().split('def cli():')[0], str(SRC), 'exec'), ns)
 
+class _Proxy(ns['Device']):  # slot_manager drives whatever command/send/receive the test has injected
+    def command(self, t): return ns['command'](t)
+    def send(self, t, d): return ns['send'](t, d)
+    def receive(self, t): return ns['receive'](t)
+
 
 class Device:
     def __init__(self, count=5, active=4):
         self.active = active
-        self.config = {n: 'ISO14443A_READER' if n == 1 else 'TEST' for n in range(1, count + 1)}
+        self.config = {n: 'HF_READER' if n == 1 else 'TEST' for n in range(1, count + 1)}
         self.memory = {n: bytes([n]) * 32 for n in self.config}
         self.logmode = {n: 'MEMORY' for n in self.config}
         self.calls = []
@@ -46,7 +51,7 @@ class Device:
             if n not in self.config: raise ns['Failed']('invalid parameter')
             self.active = n
         elif text == 'CONFIG?': return self.config[self.active]
-        elif text == 'CONFIG=?': return 'NONE,ISO14443A_READER,ISO14443A_SNIFF,MF_DETECTION_1K,TEST'
+        elif text == 'CONFIG=?': return 'NONE,HF_READER,ISO14443A_SNIFF,MF_DETECTION_1K,TEST'
         elif text.startswith('CONFIG='): self.config[self.active] = text.split('=')[1]
         elif text == 'MEMSIZE?': return '32' if self.config[self.active] == 'TEST' else '0'
         elif text == 'LOGMODE?': return self.logmode[self.active]
@@ -64,10 +69,10 @@ class Device:
 
 def use(device, folder):
     ns.update(command=device.command, receive=device.receive, send=device.send, OUT=folder)
-    ns['port'] = types.SimpleNamespace(port='synthetic', read=lambda n: (_ for _ in ()).throw(KeyboardInterrupt()))
+    port = types.SimpleNamespace(port='synthetic', read=lambda n: (_ for _ in ()).throw(KeyboardInterrupt()))
+    ns['device'] = _Proxy(folder, port)
     ns['ask'] = lambda _: ''
     ns['known_keys'] = lambda _: []
-    ns['_slot_manager'] = None
 
 
 with tempfile.TemporaryDirectory() as folder:
@@ -80,14 +85,14 @@ with tempfile.TemporaryDirectory() as folder:
         pass
     else:
         raise AssertionError('reserved slot write was accepted')
-    assert d.memory[1] == old and d.config[1] == 'ISO14443A_READER'
+    assert d.memory[1] == old and d.config[1] == 'HF_READER'
     print('reserved slot write rejected')
 
     d = Device()
     use(d, folder)
     with contextlib.redirect_stdout(io.StringIO()):
         ns['live_sniff']()
-    assert d.active == 4 and d.config[4] == 'TEST' and d.config[1] == 'ISO14443A_READER'
+    assert d.active == 4 and d.config[4] == 'TEST' and d.config[1] == 'HF_READER'
     assert not any(slot != 1 and text.startswith('CONFIG=ISO14443A') for slot, text in d.calls)
     print('sniffer uses only the reserved slot and restores active selection')
 
@@ -107,7 +112,7 @@ with tempfile.TemporaryDirectory() as folder:
             use(d, folder)
             with ns['slot_manager']().reader():
                 assert d.active == 1
-            assert d.active == active and d.config[1] == 'ISO14443A_READER'
+            assert d.active == active and d.config[1] == 'HF_READER'
     print('reader entry and restoration work for every active slot and supported fixture capacity')
 
     d = Device()
@@ -128,7 +133,7 @@ with tempfile.TemporaryDirectory() as folder:
     print('manual entry points enforce the same reserved-slot rule')
 
     # Authenticated external-card I/O does not write the reserved storage slot.
-    for config in ('ISO14443A_READER', 'ISO14443A_SNIFF'):
+    for config in ('HF_READER', 'ISO14443A_SNIFF', 'ISO15693_SNIFF'):
         for text in ('READ_MF 600401FFFFFFFFFFFF', 'WRITE_MF 6004FFFFFFFFFFFF' + '11' * 16):
             d = Device()
             d.active = 1
@@ -139,7 +144,7 @@ with tempfile.TemporaryDirectory() as folder:
             ns['ask'] = lambda _: next(answers)
             with contextlib.redirect_stdout(io.StringIO()):
                 ns['type_commands']()
-            assert ((1, text) in d.calls) == (config == 'ISO14443A_READER')
+            assert ((1, text) in d.calls) == (config == 'HF_READER')
             assert d.active == 1 and d.config[1] == config and d.memory == before
     print('manual known-key read/write works only in reader mode without slot mutation')
 
@@ -228,7 +233,7 @@ with tempfile.TemporaryDirectory() as folder:
                     pass
             free = [n for n in range(2, count + 1) if original_config[n] == 'NONE']
             target = min(free) if free else None
-            assert d.active == selected and d.config[1] == 'ISO14443A_READER'
+            assert d.active == selected and d.config[1] == 'HF_READER'
             for n in d.config:
                 if n == target:
                     assert d.config[n] == 'TEST' and d.memory[n] == b'Z' * 32
@@ -249,7 +254,7 @@ with tempfile.TemporaryDirectory() as folder:
         with slots.reader():
             d.config[1] = 'ISO14443A_SNIFF'
             original_command = slots.command
-            slots.command = lambda text: None if text == 'CONFIG=ISO14443A_READER' else original_command(text)
+            slots.command = lambda text: None if text == 'CONFIG=HF_READER' else original_command(text)
     except ns['Failed']:
         pass
     else:
@@ -280,7 +285,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert slots.select([1, 2, 3, 4, 5]) == 4
     slots.write(4, 'TEST', b'N' * 32)
     assert slots.select([1, 2, 3, 4, 5]) == 2
-    assert d.config[1] == 'ISO14443A_READER'
+    assert d.config[1] == 'HF_READER'
     other = Slots(d.command, d.send, d.receive, folder, ns['Failed'], lambda: 'synthetic-device-B')
     try:
         other.select([1, 2, 3, 4, 5])
@@ -335,7 +340,7 @@ with tempfile.TemporaryDirectory() as folder:
         pass
     else:
         raise AssertionError('reader-only device supplied an emulation slot')
-    assert d.config[1] == 'ISO14443A_READER'
+    assert d.config[1] == 'HF_READER'
     print('reader-only devices retain their reserved slot')
 
 with tempfile.TemporaryDirectory() as folder:

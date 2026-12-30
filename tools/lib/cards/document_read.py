@@ -5,7 +5,10 @@ import json
 import os
 import re
 
-from lib.cards import apdu, capture, document_auth, nfc_capture, passport
+from lib.cards import apdu, capture, document_auth, document_chip, acquisition, passport
+
+
+CHECKS = ('structure', 'hashes', 'signature', 'trust') + document_auth.PROOFS
 
 
 @dataclasses.dataclass(repr=False)
@@ -92,24 +95,25 @@ def parameters(options):
             'groups': list(options.groups) if options.operation == 'read' else []}
 
 
-def finish_read(options, folder, result, doc, access_info, status, reason=None):
+def finish_read(options, folder, result, doc, access_info, status, reason=None, proofs=None):
     complete = {number: data for number, data in doc.files.items() if number not in doc.errors}
     authentication = document_auth.verify(complete, requested=doc.requested,
-        trust_store=options.document_access.trust_store, deadline=0 if status == 'interrupted' else deadline(options))
+        trust_store=options.document_access.trust_store, deadline=0 if status == 'interrupted' else deadline(options),
+        proofs=proofs, card_security=doc.card_security)
     authentication['access'] = access_info
     authentication['read_errors'] = {str(number): 'read_incomplete' for number in doc.errors}
-    path = nfc_capture.document(folder, doc, authentication, session=result,
+    path = acquisition.document(folder, doc, authentication, session=result,
                                backend=options.backend, parameters=parameters(options))
     summary = {'status': status, 'read_status': status, 'operation': 'read', 'profile': 'document',
                'backend': options.backend, 'capture': path,
                'requested_groups': list(doc.requested), 'complete_groups': sorted(n for n in complete if n),
-               'verification': {name: authentication[name] for name in ('structure', 'hashes', 'signature', 'trust')}}
+               'verification': {name: authentication[name] for name in CHECKS}}
     if reason:
         summary['reason'] = reason
     method = access_info.get('method')
     result.observe('document.access_method', method.lower() if method else None,
                    **({} if method else {'coverage': 'unavailable', 'reason': 'access_not_established'}))
-    for name in ('structure', 'hashes', 'signature', 'trust'):
+    for name in CHECKS:
         result.observe('document.' + name, authentication[name]['status'])
     if status != 'completed':
         result.execution = 'failed'
@@ -129,7 +133,7 @@ def finish_inspect(options, folder, result, state, status, reason=None):
     observed = (['application'] if state.get('selected') else []) + (['card_access'] if raw is not None else [])
     if 'offers' in state:
         observed.append('access_variants')
-    path = nfc_capture.publish(folder, 'document_inspection', objects, session=result,
+    path = acquisition.publish(folder, 'document_inspection', objects, session=result,
                                backend=options.backend, parameters=parameters(options), discovered=observed, read=observed)
     summary = {'status': status, 'operation': 'inspect', 'profile': 'document', 'backend': options.backend,
                'capture': path, 'application_selected': bool(state.get('selected')),
@@ -184,16 +188,16 @@ def exchange(options, folder, result, send, interrupted=()):
     if not isinstance(access, Access) or not options.allow_sensitive_read:
         raise ValueError('document access was not prepared')
     doc = passport.Document([], True, options.groups)
-    info = {'method': None, 'credential_source': access.method.upper(),
-            'active_authentication': 'not_performed', 'chip_authentication': 'not_performed'}
+    info, proofs = {'method': None, 'credential_source': access.method.upper()}, {}
+    lost = (TimeoutError, OSError, apdu.MalformedResponse) + interrupted
     try:
         safe, _ = passport.open_card(send, access.secret, access.can)
         info = safe.access_info
-        passport.read_all(safe, lost=(TimeoutError, OSError, apdu.MalformedResponse) + interrupted,
-                          requested=options.groups, observed=doc)
+        passport.read_all(safe, lost=lost, requested=options.groups, observed=doc)
+        document_chip.perform(safe, doc, proofs, lost)
     except (KeyboardInterrupt, SystemExit) as error:
         try:
-            error.nfc_result = finish_read(options, folder, result, doc, info, 'interrupted', 'interrupted')
+            error.nfc_result = finish_read(options, folder, result, doc, info, 'interrupted', 'interrupted', proofs)
         except Exception as capture_error:
             error.capture_failure = type(capture_error).__name__
         raise
@@ -201,16 +205,16 @@ def exchange(options, folder, result, send, interrupted=()):
         return finish_read(options, folder, result, doc, info, 'unavailable', error.code)
     except passport.Refused:
         return finish_read(options, folder, result, doc, info, 'refused', 'document_access_refused')
-    except (TimeoutError, OSError, apdu.MalformedResponse) + interrupted:
-        return finish_read(options, folder, result, doc, info, 'partial', 'read_interrupted')
+    except lost:
+        return finish_read(options, folder, result, doc, info, 'partial', 'read_interrupted', proofs)
     except BaseException as error:
         try:
-            error.nfc_result = finish_read(options, folder, result, doc, info, 'partial', 'operation_failed')
+            error.nfc_result = finish_read(options, folder, result, doc, info, 'partial', 'operation_failed', proofs)
         except Exception as capture_error:
             error.capture_failure = type(capture_error).__name__
         raise
     status = 'completed' if all(n in doc.files and n not in doc.errors for n in [0, *doc.requested]) else 'partial'
-    return finish_read(options, folder, result, doc, info, status, None if status == 'completed' else 'read_incomplete')
+    return finish_read(options, folder, result, doc, info, status, None if status == 'completed' else 'read_incomplete', proofs)
 
 
 def absent(options, folder, result, reason):

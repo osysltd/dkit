@@ -1,10 +1,9 @@
 """Owned Chameleon reader access shared by bounded application profiles."""
 import contextlib
-import importlib.util
 from pathlib import Path
 import re
 import sys
-from lib.cards import apdu, iso_dep
+from lib.cards import apdu, chameleon_slots, iso_dep
 
 CLEANUP_LIMITS = apdu.Limits(seconds=2, exchanges=1, response_bytes=258, frames=128, wtx=16)
 
@@ -102,16 +101,16 @@ class SerialPort:
 
 
 def load(path):
+    # The reader drives its own Device; it neither imports the application by path nor touches its
+    # globals. The path only confirms the Chameleon tool is installed alongside this library.
     path = Path(path)
     if not path.is_file() or path.is_symlink():
         raise RuntimeError('reader needs the installed Chameleon application; install the chameleon tool')
-    spec = importlib.util.spec_from_file_location('dkit_chameleon_reader', path)
-    module = importlib.util.module_from_spec(spec)
     try:
-        spec.loader.exec_module(module)
+        from lib.cards import chameleon_device
     except ImportError as error:
         raise RuntimeError('reader needs the Chameleon dependencies, including python3-serial') from error
-    return module
+    return chameleon_device.Device()
 
 
 def validate(path, port_name, module=None):
@@ -199,7 +198,7 @@ def open_reader(path, port_name, folder, record=None, *, limits, module=None):
             cleanup_bounds = apdu.Budget(CLEANUP_LIMITS)
 
     def bounded_command(text):
-        if cleanup_bounds is not None and not (text in ('SETTING?', 'CONFIG?', 'FIELD=0', 'CONFIG=ISO14443A_READER')
+        if cleanup_bounds is not None and not (text in ('SETTING?', 'CONFIG?', 'FIELD=0', 'CONFIG=' + chameleon_slots.READER)
                                               or text.startswith('SETTING=') and text[8:].isdigit()):
             raise apdu.Cancelled('reader stopped; only slot cleanup remains')
         bounds = cleanup_bounds or apdu.CURRENT_BUDGET.get()

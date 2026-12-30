@@ -35,7 +35,8 @@ is "the end of a tool" "$(dkit fails; echo $?)" 7
 is "with sudo" "$(dkit root "a b") $(U=0 dkit root)" "sudo $D/dkit.sh root a b ran"; is "without sudo" "$(dkit user) $(U=0 dkit user; echo $?)" "ran Run it without sudo, the setting belongs to the user.
 1"
 list="mon on [channel] | mon off
-dkit <tool>, the tools are:
+dkit lists update, the same as dkit keys update and dkit wordlists update
+dkit <tool>, the tools are (pm = proxmark, ch = chameleon, sc = smart-card, km = kismet, bt = bluetooth, bcap = bettercap, bcap-sw = bettercap-switch):
   place             the place
   args              the args
   fails             the fails

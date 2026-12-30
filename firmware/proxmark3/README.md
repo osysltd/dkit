@@ -3,34 +3,43 @@
 Client and firmware for the Proxmark3, a reader and tester for RFID and NFC cards at
 125 kHz and 13.56 MHz: https://github.com/RfidResearchGroup/proxmark3
 
-The firmware binaries are built from upstream commit `ddb90fe` of 2026-12-28.
-The ARM64 client uses that same commit with the four reviewed patches in
-`source-manifest.json`: bounded GetVersion, an explicit read-only Plus inventory,
-raw reply length/CRC validation, and an export-build version label. These client
-changes do not require a firmware flash.
+The client and the firmware are built from upstream commit `ddb90fe` of 2026-12-28 with
+the five reviewed patches in `source-manifest.json`. Four concern the client: bounded
+GetVersion, an explicit read-only Plus inventory, raw reply length/CRC validation, and an
+export-build version label. The fifth gives the [sniffer without a phone](#sniff-without-a-phone)
+its protocol menu and is the only one that needs the firmware to be written.
 
 | File | What it is |
 |---|---|
-| `proxmark3-arm64.tar.xz` | client for Droidian, with its key lists and Lua scripts |
+| `proxmark3-arm64.tar.xz` | client for Droidian, with its Lua scripts, without [key lists](#key-lists) |
 | `fullimage.elf`, `bootrom.elf` | firmware and bootloader, platform `PM3GENERIC` |
 
 The firmware is for the Proxmark3 RDV1, RDV2, RDV3 and Easy with 512 KB of memory. It is not for
 the RDV4, the iCopy-X or devices with 256 KB: build it for them with another `PLATFORM`.
 
 The client has no graph window, no Bluetooth and no Python scripts, so the phone needs no
-additional libraries for it. The word lists for LF passwords, `dictionaries/extras`, are
-left out because of their size.
+additional libraries for it.
 
 ## On the phone
 
 [`tools/install.sh`](../../tools/install.sh) unpacks the client to
 `/opt/proxmark3` and adds the icon **Proxmark3** with a menu: recognize a card, find the
-keys of a MIFARE Classic and save it, open the console, write the firmware. Saved cards
-are in `~/dkit-data/proxmark3`. The console without the menu:
+keys of a MIFARE Classic and save it, read a bank card, open the console, write the firmware.
+Saved cards are in `~/dkit-data/proxmark3`. The console without the menu:
 
 ```sh
 /opt/proxmark3/bin/proxmark3 /dev/ttyACM0
 ```
+
+### Key lists
+
+The client uses the lists that `dkit keys update` downloads to `~/dkit-data/keys`. The installer puts
+links to them where the client looks for its own: `share/proxmark3/dictionaries` and
+`share/proxmark3/resources/capk.txt`. If they are missing, it downloads them first. Your own lists in
+that folder work, too, for example `hf mf autopwn -f my_mfc`. By itself `hf mf autopwn` takes only
+`mfc_default_keys`; the `…_more` lists have the keys that only other projects know. A list with the same name in
+`~/.proxmark3/dictionaries` comes first. The word lists for LF passwords, `dictionaries/extras`,
+are not downloaded.
 
 For public MIFARE Plus version inventory, use `hf mfp info --read-only`.
 It performs only the bounded GetVersion exchange and prints one
@@ -39,6 +48,32 @@ reported identifier and production fields; keep raw output private. A failure
 returns a nonzero result and no version marker. The reported version does not
 establish the card's security level or originality. The existing `hf mfp info`
 command retains its broader probes and is not the read-only inventory path.
+
+## Bank cards (EMV)
+
+Choose **7** in the menu. It shows what the card gives without a PIN: applications, the full
+number, expiry date and records. Reading sends GET PROCESSING OPTIONS, which can raise the
+transaction counter of the card. Nothing is saved unless you type `yes`; then the card is read
+once more and everything, with the full number, is written to `emv-scan.json`. This entry
+starts the client with `--incognito`, so the number does not get into its log.
+
+All `emv` commands are in the console, `emv help` lists them. The console keeps a log in
+`~/.proxmark3/logs` unless the client is started with `--incognito`. The commands for chip
+contacts (`-w`, `emv smart2nfc`, `emv complete`) need the smart card slot of an RDV4.
+
+## Sniff without a phone
+
+The firmware has the standalone mode `HF_UNISNIFF`. It records what a reader and a card say:
+
+1. Hold the button for a second and let go. LED A blinks.
+2. Press the button briefly to choose the protocol: A = 14443-A, B = 14443-B, A+B = 15693,
+   C = iCLASS, A+C = FeliCa.
+3. Hold the button for a second to start, then press it briefly to stop.
+4. In the console: `trace list -t 14a`, or `14b`, `15`, `iclass`, `felica`.
+
+These devices have no flash memory: the recording is lost without power, so keep the device
+on a power bank or on the phone until it is read. From the console,
+`hw standalone -b 14b` starts one protocol directly.
 
 ## Write the firmware
 
@@ -65,7 +100,9 @@ If this breaks off, the device can only be repaired with a JTAG adapter.
 ## Tested
 
 On the phone with a Proxmark3 RDV from Elechouse, 512 KB: written over Iceman v4.20469 with
-its old bootloader, read back without errors, and the client works with it.
+its old bootloader, read back without errors, and the client works with it. This was the firmware
+before `HF_UNISNIFF`; the current one has passed its build and offline checks only. The `emv
+test` self-tests of the client pass in a build of the same source for the host.
 
 ## Build
 
@@ -120,7 +157,8 @@ The source date is read with replacement refs and lazy fetching disabled; that
 same verified timestamp sets every archive member's modification time.
 
 Without `--client-only`, `build/build.sh` builds all three files on the pinned
-Debian 13 amd64 host. Without `--output`, it replaces the component's tracked
+Debian 13 amd64 host, the firmware with `PLATFORM=PM3GENERIC STANDALONE=HF_UNISNIFF`. A
+firmware holds one standalone mode; `make PLATFORM=` in the source lists the others. Without `--output`, it replaces the component's tracked
 outputs after the build succeeds. The license is GPL 3 or later, see `LICENSE.txt`.
 
 The build includes timestamps, so two builds can produce different bytes.

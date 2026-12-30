@@ -1,0 +1,637 @@
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/Clone15693.c
+@@ -0,0 +1,174 @@
++/*
++ * Copies an ISO 15693 card, or what a PicoPass card (HID iCLASS) shows without a key, to a free slot.
++ * Works without the phone. The image grows in the second FRAM window, in the layout of the emulation.
++ */
++#include "Clone15693.h"
++#if defined(CONFIG_ISO14443A_READER_SUPPORT) && defined(CONFIG_ISO15693_SUPPORT) && defined(CONFIG_ICLASS_SUPPORT)
++
++#include "ISO15693-A.h"
++#include "ISO15693Tag.h"
++#include "PicoPass.h"
++#include "StandaloneClone.h"
++#include "../Codec/Codec.h"
++#include "../Codec/Reader15693.h"
++
++#define TRIES       3
++#define FLAGS       (ISO15693_REQ_FLAG_DATARATE | ISO15693_REQ_FLAG_ADDRESS)
++#define UID_SIZE    ISO15693_GENERIC_UID_SIZE
++
++static ISO15693TagHead Head;
++
++/* Bytes of the answer without its checksum, 0 when nothing usable came back */
++static uint8_t Ask(uint8_t Flags, uint8_t Command, uint8_t Parameter) {
++    uint8_t Count = 2;
++    CodecBuffer[0] = Flags;
++    CodecBuffer[1] = Command;
++    if (Command != ISO15693_CMD_INVENTORY) {
++        memcpy(&CodecBuffer[2], Head.Uid, UID_SIZE);
++        Count += UID_SIZE;
++    }
++    if (Command != ISO15693_CMD_GET_SYS_INFO)
++        CodecBuffer[Count++] = Parameter;
++    ISO15693AppendCRC(CodecBuffer, Count);
++    for (uint8_t i = 0; i < TRIES; i++) {
++        int16_t Answer = Reader15693Exchange(Count + ISO15693_CRC16_SIZE) - ISO15693_CRC16_SIZE;
++        if (Answer > 0 && ISO15693CheckCRC(CodecBuffer2, Answer))
++            return Answer;
++    }
++    return 0;
++}
++
++static bool Refused(uint8_t Count) {
++    return Count < 2 || (CodecBuffer2[0] & ISO15693_RES_FLAG_ERROR);
++}
++
++/* The answer to an inventory is in CodecBuffer2 */
++static bool Read15693(void) {
++    uint16_t Blocks = 256, Block;
++    uint8_t Size = 0, Option = ISO15693_REQ_FLAG_OPTION, Count;
++    const uint8_t *Info = &CodecBuffer2[2 + UID_SIZE];
++
++    MemoryFill(CLONE_SCRATCH, 0);
++    memset(&Head, 0, sizeof(Head));
++    Head.Format = ISO15693TAG_FORMAT;
++    Head.Dsfid = CodecBuffer2[1];
++    memcpy(Head.Uid, &CodecBuffer2[2], UID_SIZE);
++    if (!Refused(Ask(FLAGS, ISO15693_CMD_GET_SYS_INFO, 0))) {
++        Head.Info = ISO15693TAG_INFO_KNOWN | (CodecBuffer2[1] & 0x0F);
++        if (Head.Info & 0x01)
++            Head.Dsfid = *Info++;
++        if (Head.Info & 0x02)
++            Head.Afi = *Info++;
++        if (Head.Info & 0x04) {
++            Blocks = *Info++ + 1;
++            Size = (*Info++ & 0x1F) + 1;
++        }
++        if (Head.Info & 0x08)
++            Head.IcReference = *Info;
++    }
++    for (Block = 0; Block < Blocks; Block++) {
++        if ((Block + 1) * Size > ISO15693TAG_DATA_SIZE)
++            return false;
++        Count = Ask(FLAGS | Option, ISO15693_CMD_READ_SINGLE, Block);
++        if (Refused(Count)) {
++            if (!Block && Option) { // perhaps only the security status is not known to this card
++                Option = 0;
++                Count = Ask(FLAGS, ISO15693_CMD_READ_SINGLE, Block);
++            }
++            if (Refused(Count)) {
++                if (!(Head.Info & 0x04))
++                    break; // that was the last one
++                if (!Count)
++                    return false; // the card is gone
++                continue; // protected, stays zero
++            }
++        }
++        if (Count == 1 + Size)
++            Option = 0;
++        Count -= Option ? 2 : 1;
++        if (!Size)
++            Size = Count;
++        if (Count != Size || Size > 32)
++            return false;
++        if (Option)
++            MemoryWriteBlock(&CodecBuffer2[1], CLONE_SCRATCH + ISO15693TAG_SECURITY + Block, 1);
++        MemoryWriteBlock(&CodecBuffer2[Option ? 2 : 1], CLONE_SCRATCH + ISO15693TAG_DATA + Block * Size, Size);
++    }
++    Head.LastBlock = Block ? Block - 1 : 0;
++    Head.LastByte = Size ? Size - 1 : 3;
++    MemoryWriteBlock(&Head, CLONE_SCRATCH, sizeof(Head));
++    return true;
++}
++
++/* The request is in CodecBuffer, the answer is a block with its checksum */
++static bool AskBlock(uint8_t Count) {
++    for (uint8_t i = 0; i < TRIES; i++) {
++        if (Reader15693Exchange(Count) == PICOPASS_BLOCK + 2 &&
++                !ISO15693CRC(CodecBuffer2, PICOPASS_BLOCK + 2, PICOPASS_CRC_PRESET))
++            return true;
++    }
++    return false;
++}
++
++static bool AskNumber(uint8_t Command, uint8_t Number) {
++    CodecBuffer[0] = Command;
++    CodecBuffer[1] = Number;
++    uint16_t Crc = ISO15693CRC(&CodecBuffer[1], 1, PICOPASS_CRC_PRESET);
++    CodecBuffer[2] = Crc & 0xFF;
++    CodecBuffer[3] = Crc >> 8;
++    return AskBlock(4);
++}
++
++/* The card is active. Blocks that need a key arrive as FF, like an unknown key in the emulation. */
++static bool ReadPicoPass(void) {
++    uint16_t Address = CLONE_SCRATCH;
++    CodecBuffer[0] = PICOPASS_READ;
++    if (!AskBlock(1))
++        return false;
++    CodecBuffer[0] = 0x80 | PICOPASS_SELECT;
++    memcpy(&CodecBuffer[1], CodecBuffer2, PICOPASS_BLOCK);
++    if (!AskBlock(1 + PICOPASS_BLOCK) || !AskNumber(PICOPASS_READ, PICOPASS_CONFIG))
++        return false;
++    MemoryFill(CLONE_SCRATCH, 0xFF);
++    uint8_t LastBlock = (CodecBuffer2[5] & 0x80) ? 255 : 31;
++    uint8_t Pages = (CodecBuffer2[4] & 0x10) ? 1 : LastBlock == 31 ? 8 : 4;
++    for (uint8_t Page = 0; Page < Pages; Page++) {
++        if (Page && !AskNumber(0x80 | PICOPASS_PAGESEL, Page))
++            break; // a card with fewer pages
++        uint8_t Block = 0;
++        do {
++            if (!AskNumber(PICOPASS_READ, Block))
++                return false;
++            MemoryWriteBlock(CodecBuffer2, Address, PICOPASS_BLOCK);
++            Address += PICOPASS_BLOCK;
++        } while (Block++ != LastBlock);
++    }
++    return true;
++}
++
++bool Clone15693(bool *Stored, uint8_t *Slot) {
++    ConfigurationEnum Config = CONFIG_NONE;
++    bool Found = false;
++    *Stored = false;
++    *Slot = 0;
++    if (Ask(ISO15693_REQ_FLAG_DATARATE | ISO15693_REQ_FLAG_INVENTORY | ISO15693_REQ_FLAG_NB_SLOTS,
++            ISO15693_CMD_INVENTORY, 0) == 2 + UID_SIZE) {
++        Found = true;
++        if (Read15693())
++            Config = CONFIG_ISO15693;
++    } else {
++        CodecBuffer[0] = PICOPASS_ACTALL;
++        if (Reader15693Exchange(1) == READER15693_SOF_ONLY) {
++            Found = true;
++            if (ReadPicoPass())
++                Config = CONFIG_ICLASS;
++        }
++    }
++    CodecReaderFieldStop();
++    if (Config != CONFIG_NONE)
++        *Stored = StandaloneCloneSave(Config, NULL, 0, NULL, 0, Slot);
++    else if (Found)
++        *Slot = STANDALONE_CLONE_INCOMPLETE;
++    return Found;
++}
++#endif
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/Clone15693.h
+@@ -0,0 +1,10 @@
++#ifndef CLONE15693_H_
++#define CLONE15693_H_
++#include <stdbool.h>
++#include <stdint.h>
++
++/* Copies the ISO 15693 or PicoPass card in the field to a free slot. False when there is none; otherwise
++ * Stored and Slot are the results of StandaloneCloneSave. */
++bool Clone15693(bool *Stored, uint8_t *Slot);
++
++#endif
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -1007,19 +1007,17 @@
+                                 CommandLineAppendData(MFUContents + i, 16);
+                         }
+                     } else { // clone
+                         Reader14443CurrentCommand = Reader14443_Do_Nothing;
+                         CodecReaderFieldStop();
+                         uint8_t slot;
+                         bool stored = StandaloneCloneSave(CONFIG_MF_ULTRALIGHT, NULL, 0, MFUContents, 64, &slot);
+                         char answer[48];
+-                        if (stored) snprintf_P(answer, sizeof(answer), PSTR("Card cloned to slot %u"), slot);
+-                        else if (slot) snprintf_P(answer, sizeof(answer), PSTR("Clone storage failed; slot %u needs review"), slot);
+-                        else snprintf_P(answer, sizeof(answer), PSTR("No erased non-reader slot available"));
++                        StandaloneCloneText(answer, sizeof(answer), stored, slot);
+                         CommandLinePendingTaskFinished(stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID, answer);
+                     }
+                     return 0;
+                 }
+                 Buffer[0] = 0x30; // MiFare Ultralight read command
+                 Buffer[1] = MFURead_CurrentAdress;
+                 ISO14443AAppendCRCA(Buffer, 2);
+ 
+@@ -1095,21 +1093,18 @@
+                     }
+ 
+                     if (cfgid > -1) { /* TODO: Consider wrapping strings with PSTR(...): */
+                         uint8_t slot;
+                         CodecReaderFieldStop();
+                         bool stored = StandaloneCloneSave(cfgid, CardCharacteristics.UID,
+                             CardCharacteristics.UIDSize == UIDSize_Single ? 4 : 7, NULL, 0, &slot);
+                         char answer[48];
+-                        if (stored) {
+-                            snprintf_P(answer, sizeof(answer), PSTR("Cloned to slot %u"), slot);
+-                            LEDHook(LED_SETTING_CHANGE, LED_BLINK_2X);
+-                        } else if (slot) snprintf_P(answer, sizeof(answer), PSTR("Clone storage failed; slot %u needs review"), slot);
+-                        else snprintf_P(answer, sizeof(answer), PSTR("No erased non-reader slot available"));
++                        StandaloneCloneText(answer, sizeof(answer), stored, slot);
++                        if (stored) LEDHook(LED_SETTING_CHANGE, LED_BLINK_2X);
+                         CommandLinePendingTaskFinished(stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID, answer);
+                     } else {
+                         CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "Clone unsupported!");
+                     }
+                 } else {
+                     CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "Multiple possibilities, not clonable!");
+                 }
+                 Reader14443CurrentCommand = Reader14443_Do_Nothing;
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -3,39 +3,56 @@
+  * DESFire staging is inactive in this configuration. No occupied-slot ring.
+  */
+ #include "StandaloneClone.h"
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+ #include "../Settings.h"
+ #include "../Memory.h"
+ #include "../Codec/Codec.h"
+ #include "Application.h"
++#include <stdio.h>
+ #include <string.h>
+ 
+-#define CLONE_SCRATCH MEMORY_SIZE_PER_SETTING
+ #define COPY_SIZE 32
+ 
+ static void CopyWindow(uint16_t target, uint16_t source) {
+     uint8_t buffer[COPY_SIZE];
+     for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += COPY_SIZE) {
+         MemoryReadBlock(buffer, source + offset, COPY_SIZE);
+         MemoryWriteBlock(buffer, target + offset, COPY_SIZE);
+     }
+ }
+ 
++static void SwapWindows(void) {
++    uint8_t first[COPY_SIZE], second[COPY_SIZE];
++    for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += COPY_SIZE) {
++        MemoryReadBlock(first, offset, COPY_SIZE);
++        MemoryReadBlock(second, CLONE_SCRATCH + offset, COPY_SIZE);
++        MemoryWriteBlock(second, offset, COPY_SIZE);
++        MemoryWriteBlock(first, CLONE_SCRATCH + offset, COPY_SIZE);
++    }
++}
++
+ static bool ValidClone(ConfigurationEnum config, const uint8_t *uid,
+                        uint8_t uid_length, const uint8_t *image, uint16_t image_length) {
+     if (image != NULL) {
+ #ifdef CONFIG_MF_ULTRALIGHT_SUPPORT
+         return config == CONFIG_MF_ULTRALIGHT && image_length == 64 && uid == NULL;
+ #else
+         return false;
+ #endif
+     }
+-    if (uid == NULL || image_length != 0) return false;
++    if (image_length != 0) return false;
++    if (uid == NULL) {
++#if defined(CONFIG_ISO15693_SUPPORT) && defined(CONFIG_ICLASS_SUPPORT)
++        return config == CONFIG_ISO15693 || config == CONFIG_ICLASS;
++#else
++        return false;
++#endif
++    }
+     switch (config) {
+ #ifdef CONFIG_MF_CLASSIC_MINI_4B_SUPPORT
+         case CONFIG_MF_CLASSIC_MINI_4B:
+ #endif
+ #ifdef CONFIG_MF_CLASSIC_1K_SUPPORT
+         case CONFIG_MF_CLASSIC_1K:
+ #endif
+ #ifdef CONFIG_MF_CLASSIC_4K_SUPPORT
+@@ -71,20 +88,22 @@
+         }
+     }
+     if (target == SETTINGS_COUNT) return false;
+ 
+     uint8_t local_uid[7];
+     if (uid != NULL) memcpy(local_uid, uid, uid_length);
+     *stored_slot = target + SETTINGS_FIRST;
+     CodecDeInit();
+-    CopyWindow(CLONE_SCRATCH, 0);
++    bool in_scratch = uid == NULL && image == NULL;
++    if (in_scratch) SwapWindows();
++    else CopyWindow(CLONE_SCRATCH, 0);
+     GlobalSettings.ActiveSettingIdx = target;
+     GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[target];
+-    MemoryRecall(); /* The selected slot was proven erased; no source store. */
++    if (!in_scratch) MemoryRecall(); /* The selected slot was proven erased; no source store. */
+     bool loaded = image == NULL || MemoryUploadBlock((void *)image, 0, image_length);
+     ConfigurationSetByIdForClone(config);
+     if (uid != NULL) {
+         ApplicationReset();
+         ApplicationSetUid(local_uid);
+     }
+     bool stored = loaded && MemoryStoreChecked();
+     if (!stored) GlobalSettings.Settings[target].Configuration = CONFIG_NONE;
+@@ -92,9 +111,16 @@
+     CodecDeInit();
+     GlobalSettings.ActiveSettingIdx = original;
+     GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[original];
+     CopyWindow(0, CLONE_SCRATCH);
+     ConfigurationSetByIdForClone(CONFIG_ISO14443A_READER);
+     if (stored) SETTING_UPDATE(GlobalSettings.Settings[target].Configuration);
+     return stored;
+ }
++
++void StandaloneCloneText(char *text, uint8_t size, bool stored, uint8_t slot) {
++    if (stored) snprintf_P(text, size, PSTR("Cloned to slot %u"), slot);
++    else if (slot == STANDALONE_CLONE_INCOMPLETE) snprintf_P(text, size, PSTR("Card left before it was read, nothing stored"));
++    else if (slot) snprintf_P(text, size, PSTR("Clone storage failed; slot %u needs review"), slot);
++    else snprintf_P(text, size, PSTR("No erased non-reader slot available"));
++}
+ #endif
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.h
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.h
+@@ -1,9 +1,16 @@
+ #ifndef STANDALONE_CLONE_H_
+ #define STANDALONE_CLONE_H_
+ #include "../Configuration.h"
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+ bool StandaloneCloneSave(ConfigurationEnum config, const uint8_t *uid,
+                          uint8_t uid_length, const uint8_t *image,
+                          uint16_t image_length, uint8_t *stored_slot);
++
++/* An ISO 15693 or PicoPass image comes from here: without uid and image */
++#define CLONE_SCRATCH MEMORY_SIZE_PER_SETTING
++#define STANDALONE_CLONE_INCOMPLETE 0xFF // instead of a slot: the card left while it was read
++
++/* What the terminal says about the result */
++void StandaloneCloneText(char *text, uint8_t size, bool stored, uint8_t slot);
+ #endif
+ #endif
+--- a/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
++++ b/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
+@@ -57,36 +57,37 @@
+ desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1   \
+ 				-DDESFIRE_CRYPTO1_SAVE_SPACE \
+ 				-finline-small-functions
+ desfire: TARGET_CUSTOM_BUILD_NAME:=DESFire
+ desfire: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+ desfire: custom-build
+ 
+ ## : MIFARE Classic, Ultralight, NTAG215, reader, sniffer and DESFire in one firmware.
+-## : The program needs more than 64 KB, so there are SLOTS card slots instead of eight.
++## : The program needs more than 64 KB, so there are SLOTS slots instead of eight. The first one is
++## : for the reader and the sniffers: it holds no card, and its place in flash belongs to the program.
+ ## : Without DESFIRE_CRYPTO1_SAVE_SPACE: it reads the wrong places of the Crypto1 tables.
+-SLOTS ?= 6
+-mifare-desfire: FLASH_DATA_SIZE:=$(shell printf '0x%X' $$(( $(SLOTS) * 0x2000 )))
+-mifare-desfire: FLASH_DATA_ADDR:=$(shell printf '0x%X' $$(( 0x20000 - $(SLOTS) * 0x2000 )))
++SLOTS ?= 5
++mifare-desfire: FLASH_DATA_SIZE:=$(shell printf '0x%X' $$(( ($(SLOTS) - 1) * 0x2000 )))
++mifare-desfire: FLASH_DATA_ADDR:=$(shell printf '0x%X' $$(( 0x20000 - ($(SLOTS) - 1) * 0x2000 )))
+ mifare-desfire: SUPPORTED_TAGS_BUILD:=-DCONFIG_MF_DESFIRE_SUPPORT \
+ 				-DCONFIG_MF_CLASSIC_MINI_4B_SUPPORT \
+ 				-DCONFIG_MF_CLASSIC_1K_SUPPORT      \
+ 				-DCONFIG_MF_CLASSIC_1K_7B_SUPPORT   \
+ 				-DCONFIG_MF_CLASSIC_4K_SUPPORT      \
+ 				-DCONFIG_MF_CLASSIC_4K_7B_SUPPORT   \
+ 				-DCONFIG_MF_ULTRALIGHT_SUPPORT      \
+ 				-DCONFIG_NTAG215_SUPPORT            \
+ 				-DCONFIG_ISO14443A_SNIFF_SUPPORT    \
+ 				-DCONFIG_ISO14443A_READER_SUPPORT    \
+ 				-DCONFIG_EMV_REPLAY_SUPPORT         \
+ 				-DCONFIG_ISO15693_SUPPORT           \
+ 				-DCONFIG_ICLASS_SUPPORT             \
+ 				-DCONFIG_VICINITY_SNIFF_SUPPORT
+-mifare-desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1 -finline-small-functions
++mifare-desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1 -finline-small-functions -DSLOT1_WITHOUT_MEMORY
+ mifare-desfire: TARGET_CUSTOM_BUILD_NAME:=MifareDESFire
+ mifare-desfire: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+ mifare-desfire: custom-build
+ 
+ desfire-dev: FLASH_DATA_SIZE_CONST:=08000 # Four settings (save some space): 4 * 0x2000
+ desfire-dev: FLASH_DATA_SIZE:=0x$(FLASH_DATA_SIZE_CONST)
+ desfire-dev: FLASH_DATA_SIZE_UPPER_CONST:=20000
+ desfire-dev: FLASH_DATA_ADDR:=0x$(shell echo $$(( 0x$(FLASH_DATA_SIZE_UPPER_CONST) - 0x$(FLASH_DATA_SIZE_CONST) )) | xargs -0 printf %X)
+--- a/Firmware/Chameleon-Mini/Configuration.c
++++ b/Firmware/Chameleon-Mini/Configuration.c
+@@ -662,16 +662,19 @@
+         return true;
+     }
+     return false;
+ }
+ 
+ bool ConfigurationSetByName(const char *Configuration, bool appInitRunOnce) {
+     MapIdType Id;
+     if (MapTextToId(ConfigurationMap, ARRAY_COUNT(ConfigurationMap), Configuration, &Id)) {
++        if (GlobalSettings.ActiveSettingIdx < MEMORY_FIRST_SETTING &&
++                pgm_read_word(&ConfigurationTable[Id].MemorySize))
++            return false; /* a card would be lost with the next change of the setting */
+         ConfigurationSetById(Id, appInitRunOnce);
+         LogEntry(LOG_INFO_CONFIG_SET, Configuration, StringLength(Configuration, CONFIGURATION_NAME_LENGTH_MAX - 1));
+         return true;
+     } else {
+         return false;
+     }
+ }
+ 
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -242,17 +242,18 @@
+ 		Application/CryptoTDEA-HWAccelerated.S \
+ 		Application/CryptoTDEA.c \
+ 		Application/CryptoAES128.c \
+ 		Application/CryptoAESExtended.c \
+ 		Application/CryptoCMAC.c
+ SRC         +=  Application/NTAG215.c
+ SRC         +=  Application/EMVReplay/EMVReplay.c
+ SRC         +=  Application/ISO15693Tag.c \
+-		Application/PicoPass.c
++		Application/PicoPass.c \
++		Application/Clone15693.c
+ SRC         +=  Application/Vicinity.c \
+ 		Application/Sl2s2002.c \
+ 		Application/TITagitstandard.c \
+ 		Application/TITagitplus.c \
+ 		Application/ISO15693-A.c \
+ 		Application/EM4233.c
+ SRC         +=  $(wildcard Application/DESFireCard/*.c)
+ SRC         +=  Tests/CryptoTests.c \
+--- a/Firmware/Chameleon-Mini/Memory.c
++++ b/Firmware/Chameleon-Mini/Memory.c
+@@ -384,56 +384,77 @@
+         return;
+     uint16_t ShiftedAddress = Address + GlobalSettings.ActiveSettingIdx * MEMORY_SIZE_PER_SETTING;
+     if (ShiftedAddress < Address)
+         return;
+     FRAMWrite(Buffer, ShiftedAddress, ByteCount);
+     LEDHook(LED_MEMORY_CHANGED, LED_ON);
+ }
+ 
++static bool InFlash(void) {
++    return GlobalSettings.ActiveSettingIdx >= MEMORY_FIRST_SETTING;
++}
++
++static uint32_t FlashPlace(uint8_t SettingIdx) {
++    return (uint32_t)(SettingIdx - MEMORY_FIRST_SETTING) * MEMORY_SIZE_PER_SETTING;
++}
++
++void MemoryFill(uint16_t Address, uint8_t Value) {
++    uint8_t Bytes[32];
++    memset(Bytes, Value, sizeof(Bytes));
++    for (uint16_t Offset = 0; Offset < MEMORY_SIZE_PER_SETTING; Offset += sizeof(Bytes))
++        FRAMWrite(Bytes, Address + Offset, sizeof(Bytes));
++}
++
+ void MemoryClear(void) {
+-    FlashErase((uint32_t) GlobalSettings.ActiveSettingIdx * MEMORY_SIZE_PER_SETTING, MEMORY_SIZE_PER_SETTING);
++    if (InFlash())
++        FlashErase(FlashPlace(GlobalSettings.ActiveSettingIdx), MEMORY_SIZE_PER_SETTING);
+     MemoryRecall();
+ }
+ 
+ void MemoryRecall(void) {
+     /* Recall memory from permanent flash */
+-    FlashToFRAM((uint32_t) GlobalSettings.ActiveSettingIdx * MEMORY_SIZE_PER_SETTING, MEMORY_SIZE_PER_SETTING);
++    if (InFlash())
++        FlashToFRAM(FlashPlace(GlobalSettings.ActiveSettingIdx), MEMORY_SIZE_PER_SETTING);
++    else
++        MemoryFill(0, 0xFF);
+     SystemTickClearFlag();
+ }
+ 
+ void MemoryStore(void) {
+     /* Store current memory into permanent flash */
+-    FRAMToFlash((uint32_t) GlobalSettings.ActiveSettingIdx * MEMORY_SIZE_PER_SETTING, MEMORY_SIZE_PER_SETTING);
++    if (InFlash())
++        FRAMToFlash(FlashPlace(GlobalSettings.ActiveSettingIdx), MEMORY_SIZE_PER_SETTING);
+ 
+     LEDHook(LED_MEMORY_CHANGED, LED_OFF);
+     LEDHook(LED_MEMORY_STORED, LED_PULSE);
+ 
+     SystemTickClearFlag();
+ }
+ 
+ /* Only a never-configured, physically erased destination is eligible for cloning. */
+ bool MemorySettingIsErased(uint8_t setting_index) {
+     if (setting_index == 0 || setting_index >= SETTINGS_COUNT) return false;
+     uint8_t buffer[32];
+     for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += sizeof(buffer)) {
+-        FlashRead(buffer, (uint32_t)setting_index * MEMORY_SIZE_PER_SETTING + offset, sizeof(buffer));
++        FlashRead(buffer, FlashPlace(setting_index) + offset, sizeof(buffer));
+         for (uint8_t i = 0; i < sizeof(buffer); ++i) {
+             if (buffer[i] != 0xff) return false;
+         }
+     }
+     return true;
+ }
+ 
+ bool MemoryStoreChecked(void) {
+     uint8_t expected[32], observed[32];
++    if (!InFlash()) return false;
+     MemoryStore();
+     for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += sizeof(expected)) {
+         FRAMRead(expected, offset, sizeof(expected));
+-        FlashRead(observed, (uint32_t)GlobalSettings.ActiveSettingIdx * MEMORY_SIZE_PER_SETTING + offset, sizeof(observed));
++        FlashRead(observed, FlashPlace(GlobalSettings.ActiveSettingIdx) + offset, sizeof(observed));
+         if (memcmp(expected, observed, sizeof(expected)) != 0) return false;
+     }
+     return true;
+ }
+ 
+ bool MemoryUploadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount) {
+     if (BlockAddress >= MEMORY_SIZE_PER_SETTING) {
+         /* Prevent writing out of bounds by silently ignoring it */
+--- a/Firmware/Chameleon-Mini/Memory.h
++++ b/Firmware/Chameleon-Mini/Memory.h
+@@ -8,25 +8,33 @@
+ #ifndef MEMORY_H_
+ #define MEMORY_H_
+ 
+ #define MEMORY_SIZE			(FLASH_DATA_SIZE) /* From Makefile */
+ #define MEMORY_INIT_VALUE		0x00
+ 
+ #define MEMORY_SIZE_PER_SETTING		8192
+ 
++/* The first setting with a place in flash */
++#ifdef SLOT1_WITHOUT_MEMORY
++#define MEMORY_FIRST_SETTING		1
++#else
++#define MEMORY_FIRST_SETTING		0
++#endif
++
+ #ifndef __ASSEMBLER__
+ #include "Common.h"
+ 
+ void MemoryInit(void);
+ void MemoryReadBlock(void *Buffer, uint16_t Address, uint16_t ByteCount);
+ void MemoryWriteBlock(const void *Buffer, uint16_t Address, uint16_t ByteCount);
+ void MemoryReadBlockInSetting(void *Buffer, uint16_t Address, uint16_t ByteCount);
+ void MemoryWriteBlockInSetting(const void *Buffer, uint16_t Address, uint16_t ByteCount);
+ void MemoryClear(void);
++void MemoryFill(uint16_t Address, uint8_t Value); /* a whole setting from this address on */
+ 
+ void MemoryRecall(void);
+ void MemoryStore(void);
+ bool MemorySettingIsErased(uint8_t setting_index);
+ bool MemoryStoreChecked(void);
+ 
+ /* For use with XModem */
+ bool MemoryUploadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount);
+--- a/Firmware/Chameleon-Mini/Settings.h
++++ b/Firmware/Chameleon-Mini/Settings.h
+@@ -17,17 +17,17 @@
+ #include <avr/eeprom.h>
+ 
+ /* NOTE: Free up extra space needed by DESFire configurations: */
+ #ifdef ENABLE_DESFIRE_GALLAGHER
+     #define SETTINGS_COUNT    MAX(1, (MEMORY_SIZE / MEMORY_SIZE_PER_SETTING) - 6)
+ #elif defined(ENABLE_DESFIRE_AES_EXTENDED)
+     #define SETTINGS_COUNT    MAX(1, (MEMORY_SIZE / MEMORY_SIZE_PER_SETTING) - 4)
+ #else
+-    #define SETTINGS_COUNT		(MEMORY_SIZE / MEMORY_SIZE_PER_SETTING)
++    #define SETTINGS_COUNT		(MEMORY_SIZE / MEMORY_SIZE_PER_SETTING + MEMORY_FIRST_SETTING)
+ #endif
+ #define SETTINGS_FIRST	(1)
+ #define SETTINGS_LAST		(SETTINGS_FIRST + SETTINGS_COUNT - 1)
+ 
+ /** Defines one setting.
+  *
+  * \note Some properties may change globally if this is defined in the Makefile.
+  */
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.c
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.c
+@@ -11,16 +11,18 @@
+ #include "../Random.h"
+ #include "../Memory.h"
+ #include "../System.h"
+ #include "../Button.h"
+ #include "../AntennaLevel.h"
+ #include "../Battery.h"
+ #include "../Codec/Codec.h"
+ #include "../Codec/Reader15693.h"
++#include "../Application/Clone15693.h"
++#include "../Application/StandaloneClone.h"
+ #include "../Application/Reader14443A.h"
+ #include "../Application/Sniff15693.h"
+ 
+ #ifdef CONFIG_ISO15693_SNIFF_SUPPORT
+ #include "../Codec/SniffISO15693.h"
+ #endif /*#ifdef CONFIG_ISO15693_SNIFF_SUPPORT*/
+ 
+ extern Reader14443Command Reader14443CurrentCommand;
+@@ -782,16 +784,25 @@
+ CommandStatusIdType CommandExecClone(char *OutMessage) {
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+ #else
+     ConfigurationSetById(CONFIG_ISO14443A_READER, false);
+ 
+     ApplicationReset();
+ 
++    bool Stored;
++    uint8_t Slot;
++    if (Clone15693(&Stored, &Slot)) {
++        StandaloneCloneText(OutMessage, TERMINAL_BUFFER_SIZE / 2, Stored, Slot);
++        if (Stored)
++            LEDHook(LED_SETTING_CHANGE, LED_BLINK_2X);
++        return Stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID;
++    }
++
+     Reader14443CurrentCommand = Reader14443_Identify_Clone;
+     Reader14443AAppInit();
+     Reader14443ACodecStart();
+     CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
+ 
+     return TIMEOUT_COMMAND;
+ #endif
+ }

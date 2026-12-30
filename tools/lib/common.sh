@@ -13,6 +13,14 @@ pause() { [ ! -t 0 ] || read -r -p "Press Enter to close "; }
 stop() { echo; echo "$*"; pause; exit 1; }
 wifi_net() { ip -4 route show scope link | awk '$3 ~ /^wl/ && $1 !~ /^169/ {print $1, $3; exit}'; } # network and interface
 wifi_ip() { ip -4 -brief address show up | awk '$1 ~ /^wl/ && NF > 2 {sub("/.*", "", $3); print $3; exit}'; }
+list_size() { # a list with one entry in each line. Some GB are not read only to count them
+	local size
+	size="$(stat -Lc %s "$1")" || return 1
+	[ "$size" -lt 1000000000 ] || { LC_ALL=C awk -v size="$size" 'BEGIN {printf "%.1f GB\n", size / 1e9}'; return; }
+	wc -lc < "$1" | LC_ALL=C awk '{
+		if ($1 < 1e6) printf "%d entries, ", $1; else printf "%.1f million entries, ", $1 / 1e6
+		if ($2 < 1e6) printf "%.0f KB\n", $2 / 1e3; else printf "%.0f MB\n", $2 / 1e6}'
+}
 mac() { echo "$1" | grep -qiE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; }
 number() { case "$1" in *[!0-9]*) stop "'$1' is not a channel number";; esac; }
 

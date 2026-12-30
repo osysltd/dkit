@@ -42,12 +42,35 @@ class Documents(unittest.TestCase):
 
     def read(self, options, file_reader=None):
         safe = types.SimpleNamespace(access_info={'method': 'PACE', 'credential_source': 'CAN',
-            'selected': {'mapping': 'ECDH-GM'}, 'active_authentication': 'not_performed', 'chip_authentication': 'not_performed'})
+            'selected': {'mapping': 'ECDH-GM'}}, mapping=None, card_security=None)
         with patch.object(passport, 'open_card', return_value=(safe, 'PACE')), \
              patch.object(passport, 'read_file', side_effect=lambda safe, number, *a, **k: (file_reader or self.files)(number, *a, **k)), \
              patch.object(document_auth, 'verify', side_effect=lambda *a, **k: copy.deepcopy(self.auth)) as verify:
             value = reader.exchange(options, str(self.root), self.result, lambda command: b'\x90\x00')
         return value, verify.call_args
+
+    def test_key_files_are_read_after_the_requested_groups_and_kept(self):
+        order = []
+        def files(number, *args, **kwargs):
+            order.append(number)
+            return {passport.COM: passport.do(0x60, passport.do(0x5C, b'\x61\x6e\x6f')),
+                    0x010E: b'\x6e\x01A', 0x010F: None}.get(number, self.files(number))
+        value, verified = self.read(self.options(groups='1'), files)
+        self.assertEqual(order, [passport.COM, 0x0101, passport.SOD, 0x010E, 0x010F])
+        self.assertEqual(value['status'], 'completed')
+        self.assertEqual(verified.kwargs['requested'], [1])
+        self.assertEqual({name: proof['reason'] for name, proof in verified.kwargs['proofs'].items()},
+                         {'chip_authentication': 'malformed_data', 'active_authentication': 'key_file_not_read'})
+        record = capture.load(value['capture'])
+        self.assertEqual(record['requested'], ['sod', 'dg1'])
+        self.assertEqual({obj['id']: obj['coverage'] for obj in record['objects']},
+                         {'dg1': 'complete', 'sod': 'complete', 'dg14': 'complete', 'dg15': 'unavailable'})
+
+    def test_interrupted_proof_keeps_the_document(self):
+        with patch.object(reader.document_chip, 'perform', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt) as caught:
+            self.read(self.options())
+        self.assertEqual(caught.exception.nfc_result['status'], 'interrupted')
+        self.assertEqual(caught.exception.nfc_result['complete_groups'], [1, 2])
 
     def test_explicit_groups_ignore_com_filter_and_capture_actual_backend(self):
         for backend in ('nfcd', 'pcsc', 'chameleon'):
@@ -178,7 +201,7 @@ class Documents(unittest.TestCase):
                 stop = KeyboardInterrupt()
                 stop.document_partial = b'\x31\x10AB'
                 with patch.object(passport, 'read_file', side_effect=stop):
-                    with patch.object(reader.nfc_capture, 'publish', side_effect=OSError('full')) if fail_capture else contextlib.nullcontext():
+                    with patch.object(reader.acquisition, 'publish', side_effect=OSError('full')) if fail_capture else contextlib.nullcontext():
                         with self.assertRaises(KeyboardInterrupt) as caught:
                             reader.exchange(self.options('inspect'), str(self.root), self.result, lambda command: b'\x90\x00')
                 self.assertIs(caught.exception, stop)

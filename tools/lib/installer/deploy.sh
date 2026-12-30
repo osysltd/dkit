@@ -3,8 +3,9 @@
 # end of deploy(), the former folder and every file that points into it come back.
 #
 # SRC is the folder tools of the repository, DEST the one on the phone, BIN the folder of the
-# commands. A tool that has files outside of DEST with a path into it lists them in MANAGED and
-# writes them in integrate(), with the path $APP_DEST. reload() makes the system read them again.
+# commands, COMPLETIONS the one for their Tab key. A tool that has files outside of DEST with a
+# path into it lists them in MANAGED and writes them in integrate(), with the path $APP_DEST.
+# reload() makes the system read them again.
 
 WORK=""    # new, old and saved: everything of one installation, next to DEST
 SAVED=()   # the files outside of DEST, their copies are saved/<number>
@@ -48,6 +49,10 @@ check_place() { # before anything is changed: is all this ours?
 	for n in dkit mon; do
 		[ -e "$BIN/$n" ] || [ -L "$BIN/$n" ] || continue
 		[ "$(readlink "$BIN/$n")" = "$DEST/dkit.sh" ] || die "$BIN/$n belongs to something else, nothing was changed"
+	done
+	for n in dkit mon; do
+		[ -e "$COMPLETIONS/$n" ] || [ -L "$COMPLETIONS/$n" ] || continue
+		[ "$(readlink "$COMPLETIONS/$n")" = "$DEST/lib/completion.sh" ] || die "$COMPLETIONS/$n belongs to something else, nothing was changed"
 	done
 	[ ! -L "$DEST" ] && { [ ! -e "$DEST" ] || [ -d "$DEST" ]; } || die "$DEST is not a folder, nothing was changed"
 	for pending in "$DEST".??????/pending; do
@@ -186,7 +191,7 @@ prepare_deploy() { # capture original state before the package manager can start
 	effects begin "$WORK/effects" "$DEST" || die "cannot read the installation ownership"
 	capture_desktop
 	for t in $(icon_names); do among "$t" "$DEPLOYED" || stale="$stale $t"; done
-	save "$BIN/dkit" "$BIN/mon"
+	save "$BIN/dkit" "$BIN/mon" "$COMPLETIONS/dkit" "$COMPLETIONS/mon"
 	for t in $DEPLOYED $stale; do SAVED_OWNER="$t" save "$APPS/dkit-$t.desktop" "$ICONS/$t.svg"; done
 	for t in $DEPLOYED; do capture_effects "$t"; done
 	CHANGED=yes
@@ -200,6 +205,8 @@ activate_deploy() {
 	mv -T "$WORK/new" "$DEST" || die "cannot write to $DEST"
 	touch "$WORK/activated" || die "cannot record activated installation"
 	ln -sfn "$DEST/dkit.sh" "$BIN/dkit" && ln -sfn "$DEST/dkit.sh" "$BIN/mon" || die "cannot write to $BIN"
+	mkdir -p "$COMPLETIONS" && ln -sfn "$DEST/lib/completion.sh" "$COMPLETIONS/dkit" && ln -sfn "$DEST/lib/completion.sh" "$COMPLETIONS/mon" ||
+		die "cannot write to $COMPLETIONS"
 	for t in $DEPLOYED; do hook "$t" integrate || die "the system does not use the new files of $t"; done
 	for t in $REQUESTED; do
 		(app_load "$SRC" "$t" && icon "$t" "$NAME" "$COMMENT" "$COLOR" "$ICON" "$BIN/dkit $t") || die "cannot write the icon of $t"
@@ -231,7 +238,7 @@ remove_deployment() { # the same recovery record covers removal, including icons
 	mkdir "$WORK/saved" || die "cannot save removal state"
 	effects tree "$DEST" > "$WORK/tree-before" && echo absent > "$WORK/tree-new" || die "cannot identify the installed tree"
 	effects begin "$WORK/effects" "$DEST" || die "cannot read the installation ownership"
-	save "$BIN/dkit" "$BIN/mon"
+	save "$BIN/dkit" "$BIN/mon" "$COMPLETIONS/dkit" "$COMPLETIONS/mon"
 	for t in $DEPLOYED; do SAVED_OWNER="$t" save "$APPS/dkit-$t.desktop" "$ICONS/$t.svg"; done
 	for t in $DEPLOYED; do SRC="$DEST" capture_effects "$t"; done
 	printf '%s\n' "$DEPLOYED" > "$WORK/deployed" && touch "$WORK/pending" || die "cannot record the pending removal"

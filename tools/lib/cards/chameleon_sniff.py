@@ -33,7 +33,7 @@ def live_sniff(port, command, ask, OUT, put_back, serial_error, s=None): # CONFI
     before_cfg, before_log = command('CONFIG?'), command('LOGMODE?')
     tty = sys.stdout.isatty()
     count, diagnostics, incomplete = 0, 0, False
-    buf, recent, binp, txtp, full = b'', [], None, None, None
+    buf, recent, binp, txtp, full, lost = b'', [], None, None, None, None
     warning = store.low_space(OUT)
 
     def redraw(): # the ring view: clear the screen and reprint the last `show` frames
@@ -89,13 +89,16 @@ def live_sniff(port, command, ask, OUT, put_back, serial_error, s=None): # CONFI
         pass
     except OSError as e:
         if isinstance(e, serial_error):
-            raise
-        full = e
+            if not txtp: # nothing was recorded yet
+                raise
+            lost = e # raised again below, after what was recorded is in the record of this run
+        else:
+            full = e
     finally:
         put_back(s, 'LOGMODE=' + (before_log or 'OFF'), 'CONFIG=' + before_cfg)
     if full:
         print('\nThe recording ended because it could not be written: %s.' % full.strerror)
-    if buf and (buf[0] in SNIFF_NAMES or buf[0] == GENERIC):
+    if lost or buf and (buf[0] in SNIFF_NAMES or buf[0] == GENERIC):
         incomplete = True
     print('\n%d frames. %d diagnostics. Saved:\n  %s\n  %s' % (count, diagnostics, binp, txtp))
     if s:
@@ -105,4 +108,6 @@ def live_sniff(port, command, ask, OUT, put_back, serial_error, s=None): # CONFI
         for name in (binp, txtp):
             if name:
                 s.keep(name)
+    if lost:
+        raise lost
 

@@ -58,6 +58,18 @@
           "afterSha256": "429fd33acdcf311eb621cb6a8f7af5814454855061777e7d6628a4a8b8b7626c"
         }
       ]
+    },
+    {
+      "path": "patches/05-unisniff-button-menu.patch",
+      "bytes": 2810,
+      "sha256": "3fa832dfdc20d33865d103cf55e7aaf70d6f23231d04e8f5190767d78cdbc6e4",
+      "files": [
+        {
+          "path": "armsrc/Standalone/hf_unisniff.c",
+          "beforeSha256": "750cbc7d71d4438752b31dba6bfa641d3828f9bcf2ea96beed7fc1d715b842d8",
+          "afterSha256": "75c93cccce949cac586e00f16453d3f474a396dc95c46146e424d2d9068cf135"
+        }
+      ]
     }
   ],
   "packages": [

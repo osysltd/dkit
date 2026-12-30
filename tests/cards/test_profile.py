@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'tools'))
-from lib.cards import capture, profile, nfc_capabilities
+from lib.cards import capture, profile, capabilities as card_capabilities
 
 
 class Profile(unittest.TestCase):
@@ -49,7 +49,7 @@ class Profile(unittest.TestCase):
 
     def test_capability_gate_and_strict_validation(self):
         value = profile.from_capture(self.captured(), ['message'], commands=['read_binary'], requires=['short_apdu'])
-        capabilities = nfc_capabilities.collect(lambda *args: (_ for _ in ()).throw(RuntimeError()))
+        capabilities = card_capabilities.collect(lambda *args: (_ for _ in ()).throw(RuntimeError()))
         self.assertTrue(profile.compatibility(value, capabilities)['compatible'])
         self.assertFalse(profile.compatibility(value, capabilities)['qualified'])
         value['requires'] = ['uid_control']
@@ -61,7 +61,7 @@ class Profile(unittest.TestCase):
                 profile.check(altered)
         capabilities['capabilities'][0]['extra'] = 1
         with self.assertRaises(ValueError):
-            nfc_capabilities.check(capabilities)
+            card_capabilities.check(capabilities)
 
 
 if __name__ == '__main__':

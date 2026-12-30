@@ -1,4 +1,4 @@
-"""NFC menu and file-only dispatcher do not activate RF."""
+"""Cards menu and file-only dispatcher do not activate RF."""
 import contextlib
 import importlib.util
 import io
@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('nfc_ui_test', ROOT / 'tools/apps/cards/nfc.py')
+spec = importlib.util.spec_from_file_location('nfc_ui_test', ROOT / 'tools/apps/cards/cards.py')
 nfc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nfc)
 
@@ -20,7 +20,7 @@ class Interface(unittest.TestCase):
         self.addCleanup(root.cleanup)
         self.root = root.name
         self.patches = [patch.object(nfc, 'OUT', self.root),
-                        patch.object(nfc, 'power', side_effect=AssertionError('unexpected RF activation')),
+                        patch.object(nfc.nfcd_transport, 'power', side_effect=AssertionError('unexpected RF activation')),
                         patch.object(nfc.nfc_lifecycle, 'ScreenInhibitor',
                                      side_effect=lambda *args: contextlib.nullcontext(types.SimpleNamespace(close=lambda: None)))]
         for item in self.patches:
@@ -76,8 +76,13 @@ class Interface(unittest.TestCase):
                 with nfc.operation(ForbiddenLease()):
                     self.fail('operation must not start')
 
+    def test_unified_session_uses_cards_domain_and_records_backend(self):
+        with nfc.record() as s:
+            self.assertEqual((s.manifest['domain'], s.manifest['tool']), ('cards', 'cards'))
+            self.assertIn('nfcd', [o.get('value') for o in s.observations if o['code'] == 'reader.backend'])
+
     def test_menu_profiles_create_and_show(self):
-        result, output = self.execute([], ['4', '5', 'A synthetic text'])
+        result, output = self.execute([], ['5', '5', 'A synthetic text'])
         self.assertEqual(result, 0)
         files = list(pathlib.Path(self.root, 'profiles').glob('*.json'))
         self.assertEqual(len(files), 1)
@@ -87,26 +92,26 @@ class Interface(unittest.TestCase):
         self.assertEqual(result, 0)
 
     def test_menu_capture_list_is_passive(self):
-        self.assertEqual(self.execute([], ['3'])[0], 0)
+        self.assertEqual(self.execute([], ['4'])[0], 0)
 
     def test_reader_and_diagnostics_use_existing_reader(self):
-        for choices, expected in [(['2', '', '', ''], ['inspect', '--backend', 'nfcd', '--profile', 'type4']),
-                                  (['6'], ['diagnose', '--full'])]:
+        for choices, expected in [(['2', '1', ''], ['inspect', '--backend', 'nfcd', '--profile', 'type4']),
+                                  (['6', '1'], ['diagnose', '--full'])]:
             with patch('builtins.input', side_effect=choices), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(nfc.menu(), expected)
 
     def test_menu_selects_inspection_profile_backend_and_exact_reader(self):
-        with patch('builtins.input', side_effect=['2', '1', '2', '2', 'Exact reader name', '1']), \
+        with patch('builtins.input', side_effect=['2', '2', '2', 'Exact reader name', '1']), \
                 contextlib.redirect_stdout(io.StringIO()):
             arguments = nfc.menu()
         self.assertEqual(arguments, ['inspect', '--backend', 'pcsc', '--profile', 'emv',
                                      '--reader', 'Exact reader name', '--directory', 'ppse'])
 
     def test_reader_menu_matrix_uses_the_published_parser(self):
-        for operation, op in (('inspect', '1'), ('read', '2')):
+        for operation, op in (('inspect', '2'), ('read', '1')):
             for profile, item in (('type4', '1'), ('emv', '2'), ('desfire', '3'), ('document', '4')):
                 for backend, choice in (('nfcd', '1'), ('pcsc', '2'), ('chameleon', '3')):
-                    answers = ['2', op, item, choice]
+                    answers = [op, item, choice]
                     selector = '  exact reader  ' if backend == 'pcsc' else '/dev/serial/by-id/exact'
                     if backend != 'nfcd':
                         answers.append(selector)
@@ -118,7 +123,7 @@ class Interface(unittest.TestCase):
                     with self.subTest(operation=operation, profile=profile, backend=backend), \
                             patch('builtins.input', side_effect=answers), contextlib.redirect_stdout(io.StringIO()):
                         arguments = nfc.menu()
-                        options = nfc.nfc_read.options(arguments[1:], arguments[0])
+                        options = nfc.card_read.options(arguments[1:], arguments[0])
                     self.assertEqual((options.operation, options.profile, options.backend), (operation, profile, backend))
                     self.assertEqual(options.allow_state_change, operation == 'read' and profile == 'emv')
                     self.assertFalse(options.full)
@@ -129,30 +134,30 @@ class Interface(unittest.TestCase):
     def test_declined_gpo_never_enters_dispatch_or_hardware(self):
         for answer in ('', 'no', 'y', 'yes please'):
             with self.subTest(answer=answer), \
-                    patch.object(nfc.nfc_read, 'options', side_effect=AssertionError('dispatch must not start')), \
-                    patch.object(nfc.nfc_reader, 'prepare', side_effect=AssertionError('reader must not open')):
-                result, output = self.execute([], ['2', '2', '2', '1', '1', answer])
+                    patch.object(nfc.card_read, 'options', side_effect=AssertionError('dispatch must not start')), \
+                    patch.object(nfc.card_reader, 'prepare', side_effect=AssertionError('reader must not open')):
+                result, output = self.execute([], ['1', '2', '1', '1', answer])
             self.assertEqual(result, 0)
             self.assertIn('Cancelled before opening', output)
 
     def test_document_menu_inspect_needs_no_access_or_consent(self):
-        with patch('builtins.input', side_effect=['2', '1', '4', '2', 'exact']), \
+        with patch('builtins.input', side_effect=['2', '4', '2', 'exact']), \
              contextlib.redirect_stdout(io.StringIO()):
             arguments = nfc.menu()
         self.assertEqual(arguments, ['inspect', '--backend', 'pcsc', '--profile', 'document', '--reader', 'exact'])
 
     def test_declined_document_read_never_enters_dispatch(self):
-        with patch.object(nfc.nfc_read, 'options', side_effect=AssertionError('dispatch must not start')), \
-             patch.object(nfc.nfc_reader, 'prepare', side_effect=AssertionError('reader must not open')):
-            result, output = self.execute([], ['2', '2', '4', '1', 'no'])
+        with patch.object(nfc.card_read, 'options', side_effect=AssertionError('dispatch must not start')), \
+             patch.object(nfc.card_reader, 'prepare', side_effect=AssertionError('reader must not open')):
+            result, output = self.execute([], ['1', '4', '1', 'no'])
         self.assertEqual(result, 0)
         self.assertIn('Cancelled before opening', output)
 
     def test_document_menu_read_uses_validated_file_before_external_dispatch(self):
         prepared, path = {'fixture': True}, self.document_access()
-        with patch.object(nfc, 'Gio', object()), patch.object(nfc.nfc_reader, 'prepare', return_value=prepared), \
-             patch.object(nfc.nfc_read, 'external', return_value={'status': 'completed'}) as external:
-            result, output = self.execute([], ['2', '2', '4', '2', 'exact', 'yes', path, '1,11', ''])
+        with patch.object(nfc, 'Gio', object()), patch.object(nfc.card_reader, 'prepare', return_value=prepared), \
+             patch.object(nfc.card_read, 'external', return_value={'status': 'completed'}) as external:
+            result, output = self.execute([], ['1', '4', '2', 'exact', 'yes', path, '1,11', ''])
         self.assertEqual(result, 0)
         options = external.call_args.args[0]
         self.assertEqual((options.operation, options.backend, options.profile), ('read', 'pcsc', 'document'))
@@ -166,7 +171,7 @@ class Interface(unittest.TestCase):
             for option in (['--allow-sensitive-read'], ['--access-file', self.document_access()],
                            ['--groups', '1,2'], ['--trust-store', 'private-path']):
                 with self.subTest(profile=profile, option=option[0]), self.assertRaises(ValueError):
-                    nfc.nfc_read.options(['--backend', 'nfcd', '--profile', profile, *option], 'inspect')
+                    nfc.card_read.options(['--backend', 'nfcd', '--profile', profile, *option], 'inspect')
 
     def test_document_prepare_uses_original_invocation_deadline(self):
         now = [0]
@@ -175,9 +180,9 @@ class Interface(unittest.TestCase):
             self.assertEqual(options.deadline, 1)
             now[0] = 2
             return opaque
-        with patch.object(nfc.nfc_read.time, 'monotonic', side_effect=lambda: now[0]), \
-             patch.object(nfc.nfc_read.document_read, 'prepare', side_effect=prepare):
-            options = nfc.nfc_read.options(['--backend', 'pcsc', '--reader', 'exact', '--profile', 'document',
+        with patch.object(nfc.card_read.time, 'monotonic', side_effect=lambda: now[0]), \
+             patch.object(nfc.card_read.document_read, 'prepare', side_effect=prepare):
+            options = nfc.card_read.options(['--backend', 'pcsc', '--reader', 'exact', '--profile', 'document',
                                           '--seconds', '1'], 'inspect')
             self.assertEqual(options.deadline, 1)
             self.assertIs(options.document_access, opaque)
@@ -188,25 +193,30 @@ class Interface(unittest.TestCase):
             comparison = nfc.passport.Result([1], [], [], [])
             authentication = {'structure': {'status': 'valid'}, 'signature': {'status': 'valid'},
                               'trust': {'status': 'unverifiable', 'reason': 'no_trust_store'},
+                              'active_authentication': {'status': 'valid'},
+                              'chip_authentication': {'status': 'unavailable', 'reason': 'not_offered'},
                               'access': {'method': method}}
             with nfc.Session('nfc', 'nfc', self.root, required=True) as record:
                 nfc.report_document(document, comparison, record, authentication)
             observation = next(item for item in record.observations if item['code'] == 'document.access_method')
             self.assertEqual(observation['value'], method.lower())
             self.assertEqual(authentication['access']['method'], method)
+            proofs = {item['code']: (item['value'], item['coverage']) for item in record.observations if item['code'].endswith('_authentication')}
+            self.assertEqual(proofs['document.active_authentication'][0], 'valid')
+            self.assertEqual(proofs['document.chip_authentication'], ('unavailable', 'unavailable'))
 
     def test_menu_validates_exact_selectors_before_prepare(self):
-        for answers in (['2', '1', '1', '2', ''], ['2', '1', '1', '3', ''],
-                        ['2', '1', '1', '2', 'reader\nother']):
-            with patch.object(nfc.nfc_reader, 'prepare', side_effect=AssertionError('reader must not open')):
+        for answers in (['2', '1', '2', ''], ['2', '1', '3', ''],
+                        ['2', '1', '2', 'reader\nother']):
+            with patch.object(nfc.card_reader, 'prepare', side_effect=AssertionError('reader must not open')):
                 with self.assertRaises(ValueError):
                     self.execute([], answers)
 
     def test_menu_emv_read_reaches_existing_external_dispatch(self):
         prepared = {'fixture': True}
-        with patch.object(nfc, 'Gio', object()), patch.object(nfc.nfc_reader, 'prepare', return_value=prepared) as prepare, \
-                patch.object(nfc.nfc_read, 'external', return_value={'status': 'completed'}) as external:
-            result, _ = self.execute([], ['2', '2', '2', '2', 'exact', '1', 'YES'])
+        with patch.object(nfc, 'Gio', object()), patch.object(nfc.card_reader, 'prepare', return_value=prepared) as prepare, \
+                patch.object(nfc.card_read, 'external', return_value={'status': 'completed'}) as external:
+            result, _ = self.execute([], ['1', '2', '2', 'exact', '1', 'YES'])
         self.assertEqual(result, 0)
         options = external.call_args.args[0]
         self.assertEqual((options.operation, options.backend, options.profile, options.reader), ('read', 'pcsc', 'emv', 'exact'))
@@ -214,15 +224,42 @@ class Interface(unittest.TestCase):
         self.assertEqual(prepare.call_args.args[0], options)
 
     def test_invalid_reader_menu_choice_fails_before_hardware(self):
-        for answers in (['2', '9'], ['2', '1', '9'], ['2', '1', '1', '9']):
+        for answers in (['2', '9'], ['2', '1', '9'], ['2', '2', '1', '9']):
             with self.assertRaises(ValueError):
                 self.execute([], answers)
 
     def test_profile_menu_never_silently_grants_write_consent(self):
-        with patch('builtins.input', side_effect=['5', 'a' * 32, '30']), contextlib.redirect_stdout(io.StringIO()):
+        with patch('builtins.input', side_effect=['5', '7', 'a' * 32, '30']), contextlib.redirect_stdout(io.StringIO()):
             args = nfc.menu()
         self.assertEqual(args, ['emulate', '--backend', 'nfcd', '--profile', 'a' * 32, '--duration', '30'])
         self.assertNotIn('--allow-write', args)
+
+    def test_back_returns_to_root_then_exits_without_hardware(self):
+        # Enter Inspect, back out at the profile prompt, then exit at the root menu.
+        result, output = self.execute([], ['2', '', ''])
+        self.assertEqual(result, 0)
+        self.assertGreaterEqual(output.count('Read a card'), 2)
+
+    def test_write_tag_and_automatic_read_reach_the_one_phone_loop(self):
+        for answers in (['3'], ['1', '5']):
+            with patch('builtins.input', side_effect=answers), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(nfc.menu(), ['read'])
+
+    def test_capabilities_menu_is_a_passive_backend_choice(self):
+        with patch('builtins.input', side_effect=['7', '2']), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(nfc.menu(), ['capabilities', '--backend', 'pcsc'])
+
+    def test_recovery_menu_selects_reader_or_inventory(self):
+        with patch('builtins.input', side_effect=['8', '2', 'exact reader']), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(nfc.menu(), ['recover', '--backend', 'pcsc', '--reader', 'exact reader'])
+        with patch('builtins.input', side_effect=['8', '4']), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(nfc.menu(), ['recover', '--backend', 'pcsc', '--inventory'])
+
+    def test_relay_menu_is_explicit_and_private(self):
+        with patch('builtins.input', side_effect=['5', '8', '/dev/serial/by-id/exact', '']), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(nfc.menu(), ['relay', '--chameleon', '/dev/serial/by-id/exact',
+                                          '--private-log', '--duration', '120'])
 
     def test_invalid_operation_cannot_reach_hardware(self):
         with self.assertRaises(ValueError):
@@ -239,7 +276,7 @@ class Interface(unittest.TestCase):
 
     def test_external_capabilities_choose_backend_without_gi_or_rf(self):
         for backend in ('pcsc', 'chameleon'):
-            with patch.object(nfc, 'Gio', None), patch.object(nfc.nfc_capabilities, 'collect',
+            with patch.object(nfc, 'Gio', None), patch.object(nfc.card_capabilities, 'collect',
                     return_value={'backend': backend}) as collect:
                 result, output = self.execute(['capabilities', '--backend', backend, '--json'])
             self.assertIsNone(result)
@@ -247,8 +284,8 @@ class Interface(unittest.TestCase):
             collect.assert_called_once_with(backend=backend)
 
     def test_saved_profile_keeps_identity_when_dispatched(self):
-        path, value = nfc.nfc_profiles.create(self.root, ['--text', 'saved intent'])
-        caps = nfc.nfc_capabilities.collect(lambda *args: (_ for _ in ()).throw(RuntimeError()))
+        path, value = nfc.type4_profiles.create(self.root, ['--text', 'saved intent'])
+        caps = nfc.card_capabilities.collect(lambda *args: (_ for _ in ()).throw(RuntimeError()))
         caps['supported_technologies'] = 1
         for item in caps['capabilities']:
             if item['id'] in value['requires']:
@@ -256,7 +293,7 @@ class Interface(unittest.TestCase):
         observed = []
         lease = contextlib.nullcontext()
         lease.track = Mock()
-        with patch.object(nfc, 'Gio', object()), patch.object(nfc.nfc_capabilities, 'collect', return_value=caps), \
+        with patch.object(nfc, 'Gio', object()), patch.object(nfc.card_capabilities, 'collect', return_value=caps), \
              patch.object(nfc.nfc_lifecycle, 'Lease', return_value=lease), \
              patch.object(nfc, 'emulate', side_effect=lambda active, _: observed.append(active)):
             self.execute(['emulate', '--backend', 'nfcd', '--profile', value['id'], '--duration', '15'])
@@ -289,14 +326,14 @@ class Interface(unittest.TestCase):
                     return bytes.fromhex('6A00') # Pinned nfcd app-routing constraint.
                 data, status = tag.process(*parsed)
                 return data + status.to_bytes(2, 'big')
-            options = nfc.nfc_read.options(['--backend', 'nfcd', '--profile', 'type4', '--seconds', '2'], operation)
+            options = nfc.card_read.options(['--backend', 'nfcd', '--profile', 'type4', '--seconds', '2'], operation)
             output = io.StringIO()
             with patch.object(nfc, 'here', return_value=(True, ['test-tag'])), \
-                 patch.object(nfc, 'sender', return_value=send), \
+                 patch.object(nfc.nfcd_transport, 'sender', return_value=send), \
                  patch.object(nfc, 'record', return_value=contextlib.nullcontext(result)), \
                  patch.object(nfc.apdu, 'Run', side_effect=AssertionError('raw logging was not enabled')), \
                  contextlib.redirect_stdout(output):
-                self.assertEqual(nfc.nfc_read.nfcd(options, self.root, nfc.record, nfc.here, nfc.sender, (nfc.DBusError,))['status'], 'completed')
+                self.assertEqual(nfc.card_read.nfcd(options, self.root, nfc.record, nfc.here, nfc.nfcd_transport.sender, (nfc.DBusError,))['status'], 'completed')
             records = list(pathlib.Path(self.root, 'captures').glob('*/capture.json'))
             self.assertTrue(records)
             observed = nfc.capture.load(records[-1])
@@ -305,11 +342,11 @@ class Interface(unittest.TestCase):
 
     def test_no_tag_sets_failed_execution(self):
         result = types.SimpleNamespace(warn=Mock(), end=Mock(), keep=Mock(), observe=Mock())
-        options = nfc.nfc_read.options(['--backend', 'nfcd', '--profile', 'type4', '--seconds', '1'], 'read')
+        options = nfc.card_read.options(['--backend', 'nfcd', '--profile', 'type4', '--seconds', '1'], 'read')
         options.deadline = 1
         with patch.object(nfc, 'record', return_value=contextlib.nullcontext(result)), \
              patch.object(nfc.time, 'monotonic', side_effect=[0, 2]), contextlib.redirect_stdout(io.StringIO()):
-            summary = nfc.nfc_read.nfcd(options, self.root, nfc.record, nfc.here, nfc.sender, (nfc.DBusError,))
+            summary = nfc.card_read.nfcd(options, self.root, nfc.record, nfc.here, nfc.nfcd_transport.sender, (nfc.DBusError,))
             self.assertEqual(summary['status'], 'timeout')
             observed = nfc.capture.load(summary['capture'])
             self.assertEqual((observed['requested'], observed['discovered'], observed['read']), (['ndef'], [], []))

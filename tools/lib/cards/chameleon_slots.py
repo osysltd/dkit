@@ -10,6 +10,9 @@ import sys
 import tempfile
 from lib import store
 
+READER = 'HF_READER' # what slot 1 is between two uses; the firmware reports this text for CONFIG_ISO14443A_READER
+SNIFFERS = ('ISO14443A_SNIFF', 'ISO15693_SNIFF')
+
 
 class Slots:
     def __init__(self, command, upload, download, folder, failure, identity=lambda: None, *, lock_path=None):
@@ -99,20 +102,20 @@ class Slots:
             try:
                 self.command('SETTING=1')
                 config = self.command('CONFIG?')
-                if config not in ('NONE', 'ISO14443A_READER', 'ISO14443A_SNIFF'):
+                if config not in ('NONE', READER, *SNIFFERS):
                     raise self.failure('reserved slot 1 contains a card or an unknown configuration')
-                self.command('CONFIG=ISO14443A_READER')
+                self.command('CONFIG=' + READER)
                 established = True
                 yield first
             except BaseException:
                 original_error = True
                 raise
             finally:
-                commands = ['SETTING=1', 'FIELD=0', 'CONFIG=ISO14443A_READER'] if established else []
+                commands = ['SETTING=1', 'FIELD=0', 'CONFIG=' + READER] if established else []
                 ok = self.restore(commands)
                 if established:
                     try:
-                        ok = self.active() == 1 and self.command('CONFIG?') == 'ISO14443A_READER' and ok
+                        ok = self.active() == 1 and self.command('CONFIG?') == READER and ok
                     except Exception:
                         ok = False
                 ok = self.restore(['SETTING=%d' % first]) and ok
@@ -223,7 +226,7 @@ class Slots:
     def write(self, slot, config, data, replace=False):
         slot = self.writable(slot)
         data = bytes(data)
-        if not isinstance(config, str) or not re.fullmatch('[A-Z0-9_]+', config) or config in ('NONE', 'ISO14443A_READER', 'ISO14443A_SNIFF') or len(data) > 65536:
+        if not isinstance(config, str) or not re.fullmatch('[A-Z0-9_]+', config) or config in ('NONE', READER, *SNIFFERS) or len(data) > 65536:
             raise self.failure('invalid emulation slot configuration or size')
         with self.lease():
             first = self.active()

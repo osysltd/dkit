@@ -17,7 +17,7 @@ spec = importlib.util.spec_from_file_location('nfc_backend_fixture', pathlib.Pat
 fixtures = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixtures)
 nfc = fixtures.nfc
-from lib.cards import apdu, nfc_apdu, nfc_reader
+from lib.cards import apdu, apdu_commands, reader as card_reader
 
 
 class Commands(unittest.TestCase):
@@ -122,13 +122,13 @@ class Commands(unittest.TestCase):
         with tempfile.TemporaryFile() as source:
             source.write(b'00A4040007D2760000850101\n'); source.seek(0)
             output = io.StringIO()
-            with patch.object(sys, 'stdin', source), patch.object(nfc_reader.chameleon_transport, 'load', return_value=module), \
-                 patch.object(nfc_reader.chameleon_transport.iso_dep, 'Card', card), \
+            with patch.object(sys, 'stdin', source), patch.object(card_reader.chameleon_transport, 'load', return_value=module), \
+                 patch.object(card_reader.chameleon_transport.iso_dep, 'Card', card), \
                  contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
                 code = nfc.entry(['apdu', '--backend', 'chameleon', '--port', '/dev/fixture', '--allow-state-change'])
         self.assertEqual(code, 0, output.getvalue())
         self.assertEqual(self.fixture.slot, 2)
-        self.assertEqual(self.fixture.configs, {1: 'ISO14443A_READER', 2: 'USER_CARD'})
+        self.assertEqual(self.fixture.configs, {1: 'HF_READER', 2: 'USER_CARD'})
         self.assertEqual(manager.depth, 0)
 
     def test_chameleon_serial_cleanup_failure_is_reported_once(self):
@@ -137,8 +137,8 @@ class Commands(unittest.TestCase):
         output = io.StringIO()
         with tempfile.TemporaryFile() as source:
             source.write(b'00A4040007D2760000850101\n'); source.seek(0)
-            with patch.object(sys, 'stdin', source), patch.object(nfc_reader.chameleon_transport, 'load', return_value=module), \
-                 patch.object(nfc_reader.chameleon_transport.iso_dep, 'Card', card), \
+            with patch.object(sys, 'stdin', source), patch.object(card_reader.chameleon_transport, 'load', return_value=module), \
+                 patch.object(card_reader.chameleon_transport.iso_dep, 'Card', card), \
                  contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
                 code = nfc.entry(['apdu', '--backend', 'chameleon', '--port', '/dev/fixture', '--allow-state-change'])
         self.assertEqual(code, 1)
@@ -167,11 +167,12 @@ class Commands(unittest.TestCase):
                 with tempfile.TemporaryFile() as source:
                     source.write(b'00A4040007D2760000850101\n'); source.seek(0)
                     output = io.StringIO()
-                    with patch.object(sys, 'stdin', source), patch.object(nfc, 'identity', return_value='fixture'), \
-                         patch.object(nfc, 'power', side_effect=switched), patch.object(nfc, 'nfc', side_effect=request), \
+                    with patch.object(sys, 'stdin', source), patch.object(nfc.nfcd_transport, 'identity', return_value='fixture'), \
+                         patch.object(nfc.nfcd_transport, 'power', side_effect=switched), patch.object(nfc.nfcd_transport, 'call', side_effect=request), \
                          patch.object(nfc, 'here', return_value=(True, ['tag'])), \
                          patch.object(nfc.nfc_lifecycle, 'Lease', side_effect=lease), \
                          patch.object(nfc, 'GLib', fixtures.types.SimpleNamespace(Variant=lambda signature, value: value)), \
+                         patch.object(nfc.nfcd_transport, 'GLib', fixtures.types.SimpleNamespace(Variant=lambda signature, value: value)), \
                          contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
                         code = nfc.entry(['apdu', '--backend', 'nfcd', '--allow-state-change',
                                           *(['--logical'] if logical else []), *(['--full'] if full else [])])
@@ -191,12 +192,12 @@ class Commands(unittest.TestCase):
     def test_primary_error_survives_serial_close_and_session_records_failed_cleanup(self):
         module, _, card = self.fixture.chameleon()
         self.fixture.fail_serial_close = True
-        options = nfc_apdu.options(['--backend', 'chameleon', '--port', '/dev/fixture', '--allow-state-change'])
+        options = apdu_commands.options(['--backend', 'chameleon', '--port', '/dev/fixture', '--allow-state-change'])
         prepared = {'module': module, 'path': 'unused'}
-        with patch.object(nfc_reader.chameleon_transport.iso_dep, 'Card', card), \
-             patch.object(nfc_apdu, 'exchange', side_effect=ValueError('private primary')):
+        with patch.object(card_reader.chameleon_transport.iso_dep, 'Card', card), \
+             patch.object(apdu_commands, 'exchange', side_effect=ValueError('private primary')):
             with self.assertRaises(ValueError) as found:
-                nfc_apdu.external(options, [bytes.fromhex('00A40000')], prepared,
+                apdu_commands.external(options, [bytes.fromhex('00A40000')], prepared,
                                   str(self.fixture.root), nfc.Gio, nfc.GLib)
         self.assertEqual(str(found.exception), 'private primary')
         self.assertEqual(found.exception.reader_cleanup, 'failed')
@@ -214,10 +215,10 @@ class Commands(unittest.TestCase):
         with tempfile.TemporaryFile() as source:
             source.write(b'00A40000\n'); source.seek(0)
             output = io.StringIO()
-            with patch.object(sys, 'stdin', source), patch.object(nfc_apdu.time, 'monotonic', side_effect=lambda: now[0]), \
-                 patch.object(nfc, 'identity', return_value='fixture'), patch.object(nfc, 'power', side_effect=power), \
-                 patch.object(nfc_reader.nfc_lifecycle, 'ScreenInhibitor', return_value=Screen()), \
-                 patch.object(nfc, 'nfc', side_effect=AssertionError('expired invocation sent a request')), \
+            with patch.object(sys, 'stdin', source), patch.object(apdu_commands.time, 'monotonic', side_effect=lambda: now[0]), \
+                 patch.object(nfc.nfcd_transport, 'identity', return_value='fixture'), patch.object(nfc.nfcd_transport, 'power', side_effect=power), \
+                 patch.object(card_reader.nfc_lifecycle, 'ScreenInhibitor', return_value=Screen()), \
+                 patch.object(nfc.nfcd_transport, 'call', side_effect=AssertionError('expired invocation sent a request')), \
                  contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
                 code = nfc.entry(['apdu', '--backend', 'nfcd', '--allow-state-change'])
         self.assertEqual(code, 1, output.getvalue())
@@ -229,10 +230,10 @@ class Commands(unittest.TestCase):
         with tempfile.TemporaryFile() as source:
             source.write(b'00A40000\n'); source.seek(0)
             output = io.StringIO()
-            with patch.object(sys, 'stdin', source), patch.object(nfc, 'identity', return_value='fixture'), \
+            with patch.object(sys, 'stdin', source), patch.object(nfc.nfcd_transport, 'identity', return_value='fixture'), \
                  patch.object(apdu.Run, 'start', side_effect=OSError('private journal failure')), \
-                 patch.object(nfc, 'power', side_effect=AssertionError('RF before journal')), \
-                 patch.object(nfc, 'nfc', side_effect=AssertionError('request before journal')), \
+                 patch.object(nfc.nfcd_transport, 'power', side_effect=AssertionError('RF before journal')), \
+                 patch.object(nfc.nfcd_transport, 'call', side_effect=AssertionError('request before journal')), \
                  contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
                 code = nfc.entry(['apdu', '--backend', 'nfcd', '--allow-state-change', '--full'])
         self.assertEqual(code, 1, output.getvalue())
@@ -241,7 +242,7 @@ class Commands(unittest.TestCase):
     def test_expired_reader_call_never_sends_command_and_cleanup_has_fresh_budget(self):
         now = [0]
         self.fixture.connect_hook = lambda: now.__setitem__(0, 31)
-        with patch.object(nfc_apdu.time, 'monotonic', side_effect=lambda: now[0]):
+        with patch.object(apdu_commands.time, 'monotonic', side_effect=lambda: now[0]):
             code, output = self.run_cli()
         self.assertEqual(code, 1, output)
         self.assertEqual(json.loads(output)['reason'], 'transport_timeout')
@@ -256,18 +257,18 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.fixture.events, [])
 
     def test_private_file_and_batch_bounds(self):
-        options = nfc_apdu.options(['--backend', 'nfcd', '--allow-state-change'])
+        options = apdu_commands.options(['--backend', 'nfcd', '--allow-state-change'])
         with tempfile.TemporaryFile() as source:
             source.write(b'00A40000\n'); source.seek(0)
             os.fchmod(source.fileno(), 0o644)
             with self.assertRaises(ValueError):
-                nfc_apdu.commands(options, source)
+                apdu_commands.commands(options, source)
         self.assertEqual(self.run_cli('00A40000\n' * 65)[0], 2)
-        self.assertEqual(self.run_cli('00A40000000001\n')[0], 2)
+        self.assertEqual(self.run_cli('00A4000000000201\n')[0], 2)
 
     def test_empty_or_stalled_stdin_never_activates_reader(self):
         self.assertEqual(self.run_cli('')[0], 2)
-        with patch.object(nfc_apdu.select, 'select', return_value=([], [], [])):
+        with patch.object(apdu_commands.select, 'select', return_value=([], [], [])):
             code, output = self.run_cli()
         self.assertEqual(code, 1, output)
         self.assertEqual(self.fixture.events, [])
@@ -276,33 +277,33 @@ class Commands(unittest.TestCase):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master); self.addCleanup(os.close, slave)
         original = termios.tcgetattr(slave)
-        options = nfc_apdu.options(['--backend', 'nfcd', '--allow-state-change'])
+        options = apdu_commands.options(['--backend', 'nfcd', '--allow-state-change'])
         source = os.fdopen(os.dup(slave), 'rb', buffering=0)
         self.addCleanup(source.close)
-        select_real = nfc_apdu.select.select
+        select_real = apdu_commands.select.select
         def ready(read, write, error, timeout):
             self.assertFalse(termios.tcgetattr(slave)[3] & termios.ECHO)
             os.write(master, b'00A40000\n\n')
             return select_real(read, write, error, timeout)
-        with patch.object(nfc_apdu.select, 'select', side_effect=ready), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(nfc_apdu.commands(options, source), [bytes.fromhex('00A40000')])
+        with patch.object(apdu_commands.select, 'select', side_effect=ready), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(apdu_commands.commands(options, source), [bytes.fromhex('00A40000')])
         self.assertEqual(termios.tcgetattr(slave), original)
-        with patch.object(nfc_apdu.termios, 'tcgetattr', side_effect=termios.error('hidden unavailable')):
-            with self.assertRaises(nfc_reader.Unavailable):
-                nfc_apdu.commands(options, source)
+        with patch.object(apdu_commands.termios, 'tcgetattr', side_effect=termios.error('hidden unavailable')):
+            with self.assertRaises(card_reader.Unavailable):
+                apdu_commands.commands(options, source)
 
     def test_terminal_timeout_discards_partial_private_command(self):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master); self.addCleanup(os.close, slave)
         original = termios.tcgetattr(slave)
-        options = nfc_apdu.options(['--backend', 'nfcd', '--allow-state-change'])
+        options = apdu_commands.options(['--backend', 'nfcd', '--allow-state-change'])
         with os.fdopen(os.dup(slave), 'rb', buffering=0) as source:
             def expired(*unused):
                 os.write(master, b'00A4')
                 return [], [], []
-            with patch.object(nfc_apdu.select, 'select', side_effect=expired), \
+            with patch.object(apdu_commands.select, 'select', side_effect=expired), \
                  contextlib.redirect_stderr(io.StringIO()), self.assertRaises(TimeoutError):
-                nfc_apdu.commands(options, source)
+                apdu_commands.commands(options, source)
         self.assertEqual(termios.tcgetattr(slave), original)
         os.write(master, b'\n')
         self.assertEqual(os.read(slave, 1024), b'\n', 'private input leaked into the next terminal read')
@@ -311,12 +312,12 @@ class Commands(unittest.TestCase):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master); self.addCleanup(os.close, slave)
         original = termios.tcgetattr(slave)
-        options = nfc_apdu.options(['--backend', 'nfcd', '--allow-state-change'])
+        options = apdu_commands.options(['--backend', 'nfcd', '--allow-state-change'])
         primary = OSError('synthetic prompt failure')
         try:
             with os.fdopen(os.dup(slave), 'rb', buffering=0) as source, \
                  patch('builtins.print', side_effect=primary), self.assertRaises(OSError) as raised:
-                nfc_apdu.commands(options, source)
+                apdu_commands.commands(options, source)
             self.assertIs(raised.exception, primary)
             self.assertEqual(termios.tcgetattr(slave), original)
         finally:
@@ -326,7 +327,7 @@ class Commands(unittest.TestCase):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master); self.addCleanup(os.close, slave)
         original, real_set = termios.tcgetattr(slave), termios.tcsetattr
-        options = nfc_apdu.options(['--backend', 'nfcd', '--allow-state-change'])
+        options = apdu_commands.options(['--backend', 'nfcd', '--allow-state-change'])
         primary, calls = TimeoutError('synthetic timeout'), []
         def settings(fd, when, values):
             calls.append(values)
@@ -338,10 +339,10 @@ class Commands(unittest.TestCase):
                 raise OSError('synthetic output failure')
         try:
             with os.fdopen(os.dup(slave), 'rb', buffering=0) as source, \
-                 patch.object(nfc_apdu.select, 'select', side_effect=primary), \
+                 patch.object(apdu_commands.select, 'select', side_effect=primary), \
                  patch.object(termios, 'tcsetattr', side_effect=settings), \
                  patch('builtins.print', side_effect=output), self.assertRaises(TimeoutError) as raised:
-                nfc_apdu.commands(options, source)
+                apdu_commands.commands(options, source)
             self.assertIs(raised.exception, primary)
             self.assertEqual(primary.reader_cleanup, 'failed')
             self.assertTrue(primary.input_cleanup_failed)
@@ -352,13 +353,13 @@ class Commands(unittest.TestCase):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master); self.addCleanup(os.close, slave)
         original = termios.tcgetattr(slave)
-        options = nfc_apdu.options(['--backend', 'nfcd', '--allow-state-change'])
+        options = apdu_commands.options(['--backend', 'nfcd', '--allow-state-change'])
         primary = TimeoutError('synthetic timeout')
         with os.fdopen(os.dup(slave), 'rb', buffering=0) as source, \
-             patch.object(nfc_apdu.select, 'select', side_effect=primary), \
+             patch.object(apdu_commands.select, 'select', side_effect=primary), \
              patch.object(termios, 'tcflush', side_effect=termios.error('synthetic flush failure')), \
              contextlib.redirect_stderr(io.StringIO()), self.assertRaises(TimeoutError) as raised:
-            nfc_apdu.commands(options, source)
+            apdu_commands.commands(options, source)
         self.assertIs(raised.exception, primary)
         self.assertEqual(primary.reader_cleanup, 'failed')
         self.assertTrue(primary.input_cleanup_failed)
@@ -370,7 +371,7 @@ class Commands(unittest.TestCase):
         original = termios.tcgetattr(slave)
         source = os.fdopen(os.dup(slave), 'rb', buffering=0)
         self.addCleanup(source.close)
-        real_select, real_set = nfc_apdu.select.select, termios.tcsetattr
+        real_select, real_set = apdu_commands.select.select, termios.tcsetattr
         calls = []
         def ready(read, write, error, timeout):
             os.write(master, b'invalid-private-input\n\n')
@@ -382,7 +383,7 @@ class Commands(unittest.TestCase):
             return real_set(fd, when, values)
         output = io.StringIO()
         try:
-            with patch.object(sys, 'stdin', source), patch.object(nfc_apdu.select, 'select', side_effect=ready), \
+            with patch.object(sys, 'stdin', source), patch.object(apdu_commands.select, 'select', side_effect=ready), \
                  patch.object(termios, 'tcsetattr', side_effect=settings), \
                  contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
                 code = nfc.entry(['apdu', '--backend', 'nfcd', '--allow-state-change'])
@@ -394,6 +395,23 @@ class Commands(unittest.TestCase):
         self.assertEqual(value['cleanup'], 'failed')
         self.assertNotIn('private', output.getvalue())
         self.assertEqual(self.fixture.events, [])
+
+
+class Usage(unittest.TestCase):
+    """The command moved from the old nfc tool to Cards; its help and errors must say so."""
+    def test_help_and_errors_name_the_cards_command(self):
+        from lib.cards import read as card_read
+        for build in (lambda: apdu_commands.options(['--help']), lambda: card_read.options(['--help'], 'read')):
+            out = io.StringIO()
+            with self.assertRaises(SystemExit), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                build()
+            self.assertIn('dkit cards', out.getvalue())
+            self.assertNotIn('dkit nfc', out.getvalue())
+        for build, hint in ((lambda: apdu_commands.options(['--bogus']), 'dkit cards apdu --help'),
+                            (lambda: card_read.options(['--bogus'], 'read'), 'dkit cards read --help')):
+            with self.assertRaises(ValueError) as caught:
+                build()
+            self.assertIn(hint, str(caught.exception))
 
 
 if __name__ == '__main__':

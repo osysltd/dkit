@@ -7,7 +7,7 @@ LIMITS = apdu.Limits(seconds=2, exchanges=1, response_bytes=258, frames=128, wtx
 
 
 def options(arguments):
-    parser = argparse.ArgumentParser(prog='dkit nfc relay')
+    parser = argparse.ArgumentParser(prog='dkit cards relay')
     parser.add_argument('--chameleon', required=True, metavar='PORT')
     parser.add_argument('--duration', type=int, default=120)
     parser.add_argument('--private-log', action='store_true', required=True,

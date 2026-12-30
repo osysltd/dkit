@@ -2,7 +2,8 @@
 import copy, json, glob, os, random, sys, types
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'test_chameleon.py'), encoding='utf-8').read()
 exec(src[:src.index('# a simulated Mini')])
-crc, checks = ns['crc_a'], 0
+from lib.cards.chameleon_device import crc_a
+crc, checks = crc_a, 0
 ns['time'] = types.SimpleNamespace(sleep=lambda s: None, strftime=ns['time'].strftime) # the simulated card needs no pauses
 def ok(x, what):
     global checks; checks += 1
@@ -46,10 +47,10 @@ class Port:
     lines = []
     def readline(s): return s.lines.pop(0).encode() + b'\r\n'
 EVERY, READER = [1, 2, 3, 4], '1' # slot 1 is reserved for the reader
-CONFIGS = 'ISO14443A_READER,MF_DESFIRE,MF_DESFIRE_2KEV1,MF_DESFIRE_4KEV1,MF_DESFIRE_4KEV2,MF_CLASSIC_1K'
+CONFIGS = 'HF_READER,MF_DESFIRE,MF_DESFIRE_2KEV1,MF_DESFIRE_4KEV1,MF_DESFIRE_4KEV2,MF_CLASSIC_1K'
 cloned = {} # the last card written into a slot: slot, config and the 8192-byte image
 def wire(card):
-    state = {'slot': READER, 'cfg': {READER: 'ISO14443A_READER'}, 'memory': {}}
+    state = {'slot': READER, 'cfg': {READER: 'HF_READER'}, 'memory': {}}
     def command(x):
         if x.startswith('SEND '):
             r = card.rf(H(x[5:]))

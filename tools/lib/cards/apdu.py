@@ -28,6 +28,9 @@ class Cancelled(KeyboardInterrupt):
 class MalformedResponse(ValueError):
     pass
 
+class Unsupported(ValueError):
+    """The transport cannot carry this command; nothing was sent."""
+
 @dataclass(frozen=True)
 class Limits:
     seconds: float = 30
@@ -93,10 +96,16 @@ def parse(text):
         return (*b, b'', 0)
     if len(b) == 5:
         return (*b[:4], b'', b[4] or 256)
-    if not b[4]:
-        raise ValueError('extended APDUs are not supported')
+    if not b[4]: # extended: three length bytes, then two
+        size = int.from_bytes(b[5:7], 'big')
+        if len(b) == 7:
+            return (*b[:4], b'', size or 65536)
+        data, rest = b[7:7 + size], b[7 + size:]
+        if not size or len(data) < size or len(rest) not in (0, 2):
+            raise ValueError('the extended length does not fit the data')
+        return (*b[:4], data, (int.from_bytes(rest, 'big') or 65536) if rest else 0)
     data, rest = b[5:5 + b[4]], b[5 + b[4]:]
-    if not b[4] or len(data) < b[4] or len(rest) > 1:
+    if len(data) < b[4] or len(rest) > 1:
         raise ValueError('the length byte %02X does not fit the data' % b[4])
     return (*b[:4], data, (rest[0] or 256) if rest else 0)
 
@@ -104,8 +113,11 @@ def encode(cla, ins, p1, p2, data=b'', le=0):
     if any(type(n) is not int or not 0 <= n <= 255 for n in (cla, ins, p1, p2)):
         raise ValueError('invalid APDU header')
     data = wire_bytes(data)
-    if len(data) > 255 or type(le) is not int or not 0 <= le <= 256:
-        raise ValueError('only short APDUs are supported')
+    if len(data) > 65535 or type(le) is not int or not 0 <= le <= 65536:
+        raise ValueError('the APDU is too long')
+    if len(data) > 255 or le > 256: # extended lengths, both or none
+        size = b'\0' + len(data).to_bytes(2, 'big') + data if data else b''
+        return bytes((cla, ins, p1, p2)) + size + ((b'' if data else b'\0') + (le & 65535).to_bytes(2, 'big') if le else b'')
     return bytes((cla, ins, p1, p2)) + (bytes((len(data),)) + data if data else b'') + (bytes((le & 255,)) if le else b'')
 
 def wire_bytes(value):
@@ -117,7 +129,7 @@ def wire_bytes(value):
 
 def command_bytes(value):
     value = wire_bytes(value)
-    if not 4 <= len(value) <= 261:
+    if not 4 <= len(value) <= MAX_APDU:
         raise ValueError('invalid or unsupported APDU size')
     parse(value.hex())
     return value
