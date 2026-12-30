@@ -12,7 +12,7 @@
 #   captures         PCAP and PCAPNG, see capture.py
 import datetime, json, os, re
 from lib.bluetooth import assessment, btreport
-from lib.cards import carddump, origins, passport
+from lib.cards import apdu, carddump, origins, passport
 from lib.reports import capture
 from lib.session import SMALL, Damaged, observation
 
@@ -87,6 +87,8 @@ def json_kind(value):
             return 'pm3_other', 'rfid', 'Proxmark3 file "%s", its contents are not supported' % carddump.text_of(kind.encode()[:30])
         if value.get('format') == assessment.FORMAT:
             return 'bluetooth_assessment', 'bluetooth', 'Bluetooth test'
+        if value.get('format') == apdu.FORMAT:
+            return 'apdu_result', 'nfc', 'APDU exchange result'
         if isinstance(value.get('devices'), list) and isinstance(value.get('source'), str) and isinstance(value.get('start'), (int, float)):
             return 'bluetooth_table', 'bluetooth', 'Bluetooth table'
     if isinstance(value, list) and value and all(isinstance(a, dict) and isinstance(a.get('records'), (list, dict)) and 'aid' in a for a in value):
@@ -123,8 +125,9 @@ def identify(path): # (Result without contents, the contents as far as they are 
             if kind:
                 made = 'proxmark' if isinstance(value, dict) and value.get('Created') == 'proxmark3' else source
                 r = Result(path, *kind, made)
-                if r.format == 'bluetooth_assessment':
-                    r.source = value['tool'] if value.get('tool') in BLUETOOTH else None
+                if r.format in ('bluetooth_assessment', 'apdu_result'):
+                    allowed = BLUETOOTH if r.format == 'bluetooth_assessment' else ('nfc', 'chameleon')
+                    r.source = value.get('tool') if value.get('tool') in allowed else None
                     r.when = local_time(value.get('start_utc'))
                 return r, value
         elif data[:10] == b'Bluetooth ':
@@ -278,6 +281,17 @@ def test(r, value): # the verdicts can be compared, but only with a run that exp
     if value['cleanup']['status'] in ('failed', 'unknown', 'pending'):
         r.warn('cleanup_' + value['cleanup']['status'])
 
+def apdu_result(r, value):
+    apdu.check(value)
+    r.title = 'APDU exchange: %s (%s)' % (value['execution'], value['backend'])
+    r.apdu_steps = value['steps']
+    r.partial = value['coverage'] != 'complete'
+    r.observations += apdu.observations(value)
+    # Commands are private and are deliberately absent from the result. Comparing
+    # byte positions or status sequences cannot establish equivalent requests.
+    if r.partial:
+        r.warn('apdu_exchange_incomplete')
+
 def packets(r, _):
     try:
         q = r.quality = capture.quality(r.path)
@@ -316,7 +330,8 @@ def packets(r, _):
         r.say('capture.signal_mean', None, scope='signal', coverage='unavailable', reason='not_in_file')
 
 READERS = {'classic': classic, 'type2': type2, 'pm3_lf': low_frequency, 'desfire': desfire, 'key_check': key_check, 'payment_card': payment,
-           'document': document, 'bluetooth_table': table, 'bluetooth_assessment': test, 'bluetooth_report': bluetooth, 'capture': packets}
+           'document': document, 'bluetooth_table': table, 'bluetooth_assessment': test, 'bluetooth_report': bluetooth, 'capture': packets,
+           'apdu_result': apdu_result}
 
 def read(path):
     """The Result of a file, Damaged if it is not what it says"""
@@ -365,6 +380,8 @@ def compare_items(a, b): # {label: (state, value)}: what cannot be compared is s
     return out
 
 def compare(a, b): # two Results: a Comparison, or Damaged with the reason why it makes no sense
+    if a.format == 'apdu_result' or b.format == 'apdu_result':
+        raise Damaged('APDU summaries do not establish that the same commands were sent; compare the private journals')
     if a.format != b.format or a.format not in READERS:
         raise Damaged('these are different or unsupported formats: %s and %s' % (a.title, b.title))
     if a.layout != b.layout and a.format == 'bluetooth_assessment':

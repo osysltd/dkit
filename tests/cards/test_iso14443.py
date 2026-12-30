@@ -181,11 +181,17 @@ for n, (ev, text, tries) in enumerate([(ev, text, text.strip().lower() == 'y' if
     ok((chip.tried > 0) == tries and bool(files) == tries and ('4 of 6 keys are known' in screen) == tries and ('were not tried' in screen) != tries and 'Applications: 332211 665544' in screen and end is None, '%02X, %r: %s' % (ev, text, screen))
 asked = []; ns['input'] = answer('y'); [auto(Desfire(CHIP, ev=0x33), 'G%d' % n) for n in (1, 2)]; ok(len(asked) == 2, 'asks for each card')
 asked = []; auto(Desfire(CHIP, ev=0x33), 'G3', keys=[]); ok(not asked, 'no question without keys')
-class Seen:
-    def __init__(s): s.got = []
-    def observe(s, name, value=None, unit=None, **more): s.got.append((name, value, more.get('coverage'), more.get('reason')))
-    def keep(s, path): pass
-ns['input'] = answer(None); seen = Seen(); wire(Card(Desfire(CHIP, ev=0x12), 0)); ns['handle_iso']('H1', EVERY, READER, [].append, LIST, seen); ok(('desfire.keys_checked', None, 'unavailable', 'declined') in seen.got, 'the record says why: %s' % seen.got)
+class Seen(ns['Session']):
+    def __init__(s):
+        super().__init__('rfid', 'chameleon', OUT)
+        s.got = []
+    def observe(s, name, value=None, unit=None, **more):
+        s.got.append((name, value, more.get('coverage'), more.get('reason')))
+        super().observe(name, value, unit, **more)
+ns['input'] = answer(None); wire(Card(Desfire(CHIP, ev=0x12), 0))
+with Seen() as seen:
+    ns['handle_iso']('H1', EVERY, READER, [].append, LIST, seen)
+ok(('desfire.keys_checked', None, 'unavailable', 'declined') in seen.got, 'the record says why: %s' % seen.got)
 # the clone written into the slot carries the identity, the applications and the keys that were found
 from lib.cards import desfire_image
 ns['input'] = answer('y'); cloned.clear(); wire(Card(Desfire(CHIP, ev=1), 0)); ns['handle_iso']('J1', EVERY, READER, [].append, LIST)

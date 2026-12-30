@@ -1,10 +1,11 @@
 # The part of nfc.sh that talks to the NFC service nfcd: waits for a card, says what it is, reads
 # tags, bank cards and passports, sends APDUs
-import contextlib, glob, json, os, pathlib, re, signal, sys, time
+import glob, json, os, pathlib, re, signal, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
 from gi.repository import Gio, GLib
 from lib import store
-from lib.cards import desfire, emv, ndef, passport
+from lib.cards import apdu, desfire, emv, ndef, passport
+from lib.cards.apdu import parse
 from lib.session import Session, closed
 
 NFCD = 'org.sailfishos.nfc.daemon'
@@ -29,21 +30,11 @@ def nfc(path, interface, method, args=None):
     return bus.call_sync(NFCD, path, 'org.sailfishos.nfc.' + interface, method, args, None, 0, 10000, None).unpack()
 
 def transmit(tag, cla, ins, p1, p2, data=b'', le=0):
-    reply, sw1, sw2 = nfc(tag, 'IsoDep', 'Transmit', GLib.Variant('(yyyyayu)', (cla, ins, p1, p2, data, le)))
-    return bytes(reply), sw1 << 8 | sw2
-
-def parse(text):
-    b = bytes.fromhex(text.replace(':', ' '))
-    if len(b) < 4:
-        raise ValueError('at least CLA INS P1 P2 are needed')
-    if len(b) == 4:
-        return (*b, b'', 0)
-    if len(b) == 5:
-        return (*b[:4], b'', b[4] or 256)
-    data, rest = b[5:5 + b[4]], b[5 + b[4]:]
-    if not b[4] or len(data) < b[4] or len(rest) > 1:
-        raise ValueError('the length byte %02X does not fit the data' % b[4])
-    return (*b[:4], data, (rest[0] or 256) if rest else 0)
+    def send():
+        reply, sw1, sw2 = nfc(tag, 'IsoDep', 'Transmit', GLib.Variant('(yyyyayu)', (cla, ins, p1, p2, data, le)))
+        return bytes(reply) + bytes((sw1, sw2))
+    response = apdu.exchange(apdu.encode(cla, ins, p1, p2, data, le), send)
+    return response[:-2], int.from_bytes(response[-2:], 'big')
 
 def sender(tag): # for the libraries: one APDU, the answer with its two status bytes
     def send(command):
@@ -432,7 +423,7 @@ def check_keys(tag, s=None):
     report_keys(results, s)
     print('%d keys checked. A known key should be replaced.' % len(results))
 
-def talk(tag, names, is_desfire): # until an empty line
+def talk(tag, names, is_desfire, s): # until an empty line
     more = [text for text, good in (('p reads the passport', 'passport or ID card' in names), ('k checks for known DESFire keys', is_desfire)) if good]
     print('Type an APDU' + ''.join(', ' + text for text in more) + '. Enter ends it.')
     while True:
@@ -441,17 +432,16 @@ def talk(tag, names, is_desfire): # until an empty line
             return
         if text.lower() == 'k' and is_desfire or text.lower() == 'p' and 'passport or ID card' in names:
             try:
-                with record() as s:
-                    check_keys(tag, s) if text.lower() == 'k' else read_passport(sender(tag), s)
+                check_keys(tag, s) if text.lower() == 'k' else read_passport(sender(tag), s)
             except (ValueError, passport.Refused) as e:
                 print('Stopped: %s.' % e)
             continue
         try:
-            apdu = parse(text)
+            command = parse(text)
         except ValueError as e:
             print('Not an APDU: %s' % e)
             continue
-        reply, sw = transmit(tag, *apdu)
+        reply, sw = transmit(tag, *command)
         if reply:
             print(reply.hex(' ').upper())
             print(''.join(chr(c) if 32 <= c < 127 else '.' for c in reply))
@@ -468,23 +458,21 @@ def record(): # the chip is switched off again by nfc.sh, which then completes t
 def main():
     print('Test only cards you own. Hold the card to the back of the phone and keep it there.')
     print('APDUs are typed in hex, for example 00A4040007A000000247100100 selects the passport application.')
-    print('Replies can contain the card number. A tag is saved, of other cards only what you agree to. Ctrl+C ends it.')
+    print('Full APDU commands and replies are saved beside the dumps, only for your user; they can contain card numbers, PINs and keys. Ctrl+C ends it.')
     print('\nWaiting for a card ...', flush=True)
-    since, tried = None, False
+    since = None
     while True:
         present, tags = here()
         if not present:
-            since, tried = None, False
+            since = None
         elif tags or time.time() - (since or time.time()) > 2:
             try:
                 if tags:
-                    # a card that stays there after an error is tried again, but recorded once
-                    with contextlib.nullcontext() if tried else record() as s:
-                        tried = True
+                    with record() as s, apdu.Run(s, 'nfcd', OUT):
                         names = describe(tags[0], s)
-                    if names is not None:
-                        talk(tags[0], names, desfire_command(tags[0], 0x60)[1] == 0xAF)
-                        return
+                        if names is not None:
+                            talk(tags[0], names, desfire_command(tags[0], 0x60)[1] == 0xAF, s)
+                            return
                 if not tags:
                     print('\nA card that nfcd does not know, for example MIFARE Classic.')
                 while here()[0]:
@@ -499,7 +487,7 @@ def main():
                     time.sleep(1)
                     continue
                 print('The card was removed.')
-            since, tried = None, False
+            since = None
             print('\nWaiting for a card ...', flush=True)
         else:
             since = since or time.time()

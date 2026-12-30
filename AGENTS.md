@@ -99,6 +99,17 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
   available space before writing. Stop on ambiguous targets or failed validation.
 - Keep Droidian on the SD card. Protect Volla OS, shared calibration data and
   the option to boot the original system. Preserve kernel update safeguards.
+- Chameleon slot 1 is reserved for `ISO14443A_READER`, not a saved card.
+  Reuse it for reader and sniffer checks; do not ask for an empty card slot
+  while this reserved reader slot is available. Do not store card dumps in
+  slot 1. Restore its reader configuration and the original active slot after
+  each check. Slots 2 and above hold the user's saved cards and must be preserved.
+- The Chameleon reader workflow must save the available data read from a card
+  both on the phone and in slots 2 and above. Use a free slot first; once those
+  slots are full, replace the oldest in a ring. This includes partial readouts
+  and card types without a dedicated emulator. Preserve and report what was
+  actually read; do not claim that saved public data reproduce protected card
+  functions. Slot 1 is always excluded from storage and rotation.
 - Formatting, repartitioning, flashing, erasing an installation or writing to
   real partitions requires explicit authorization covering the target and effect.
   Verify the target, data at risk and recovery path before proceeding.
@@ -177,6 +188,10 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
   still running. Then use `x23.sh read [lines]` to follow the screen. Put
   longer work in a script, copy it over the same connection with
   `scp -o ControlPath=/run/x23.sock` in WSL and run it in the shared shell.
+- Use `scp` over that existing connection for all file transfers to and from
+  the phone. Compare file hashes first and transfer only missing or changed
+  files and required dependencies. Do not use `rsync`, install transfer tools
+  on the phone or upload a full tools directory or archive to refresh a copy.
 - Keep this shell open between commands, checks and follow-up tasks, including
   after reporting completion. All chats share it, so run one command at a time
   and never interrupt a command that you did not start. Do not open a connection
@@ -270,6 +285,10 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
 - Rebuild maintained binaries from source. Never patch compiled files by hand.
   Record source, revision, toolchain and build steps for binary updates.
   Verify external inputs against trusted checksums when available.
+- Build cross-compiled device firmware on a host machine with the pinned
+  toolchain, never on the phone. The phone is a deployment target, not a build
+  host: flash only the resulting binary to it. This covers the Chameleon-Mini
+  firmware (host avr-gcc 5.4.0; the phone receives only the `.hex` and `.eep`).
 - Use [kernel.sh](drivers/toolchain/kernel.sh) for the target kernel. Check module
   version and required symbols. Separate [build and comparison](drivers/build-all.sh)
   from replacement of tracked binaries. Use `--update` only for an agreed update.
@@ -298,9 +317,15 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
   only after verification.
 - List every unresolved defect in the handoff with the blocker, next action
   and condition for closing it. During implementation or repair, also keep
-  these open items in `DEFECTS.md` at the repository root. Create it only
-  when needed. For read-only work, record findings in the response.
-  Redact sensitive details. Recording a defect never replaces fixing it.
+  confirmed defects that remain unfixed or still reproduce after a correction
+  in `DEFECTS.md` at the repository root. Create it only when needed. Missing,
+  blocked or unperformed checks and pending deployment are not defects by
+  themselves; track them in the task state and handoff, not in `DEFECTS.md`.
+  Once a correction passes its regression checks, remove that defect from the
+  file even if device verification or deployment remains pending. Keep the
+  task incomplete until all required verification and deployment succeed.
+  For read-only work, record findings in the response. Redact sensitive
+  details. Recording a defect never replaces fixing it.
 
 ### Failure investigation
 

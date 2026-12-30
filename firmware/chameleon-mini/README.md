@@ -4,11 +4,14 @@ Firmware for the ChameleonMini RevG (ATxmega128A4U, two LEDs), which emulates an
 NFC cards at 13.56 MHz. Based on the open-source NFC tool ChameleonMini:
 https://github.com/emsec/ChameleonMini
 
-`Chameleon-Mini-MifareDESFire` has six card slots and these card types:
+`Chameleon-Mini-MifareDESFire` has five card slots and these card types:
 
 - MIFARE Classic Mini, 1K and 4K, with 4 or 7 byte UID
 - MIFARE Ultralight, Ultralight C and EV1, NTAG215
 - MIFARE DESFire, DESFire EV1 2K and 4K, DESFire EV2 4K
+- EMV read-phase replay: replays the SELECT PPSE/AID, GPO and READ RECORD answers captured
+  from a bank card, and logs the terminal's GPO and dynamic challenges (GENERATE AC, INTERNAL
+  AUTHENTICATE, GET CHALLENGE) it cannot answer, for later reverse-engineering
 - reader and sniffer for ISO 14443A; the reader checks a MIFARE Classic card for known keys
   and reads its blocks with the found keys, so the auto mode can clone a card
 
@@ -29,7 +32,7 @@ and proximity check. `71` and `77` need an AES key.
 
 Tested on a ChameleonMini RevG with version `2026-12-28+Classic5`, unless it says otherwise:
 
-- USB: cards in all six slots stay the same after changing slots and after a restart, also
+- USB: cards in all five slots stay the same after changing slots and after a restart, also
   with DESFire cards next to MIFARE Classic.
 - DESFire EV1 4K and EV2 4K with the NFC of the phone, more than 6000 checks: logins with DES,
   3K3DES and AES keys and with `71` and `77`, all kinds of files in plain, with checksum and
@@ -59,7 +62,7 @@ It is made here. Its source is the open
 [pull request 351](https://github.com/emsec/ChameleonMini/pull/351) by maxieds, commit
 `b337a8f` of 2026-02-13, with the patches in `patches`. The project itself only has separate
 firmwares for MIFARE Classic and DESFire, because both together need more than 64 KB. The
-patches take the space from two of the eight card slots.
+patches, including the EMV read-phase replay, take the space from three of the eight card slots.
 
 The way back is the [official release](https://github.com/emsec/ChameleonMini/releases),
 `Chameleon-Mini.hex` and `Chameleon-Mini.eep`. It has eight slots and no DESFire.
@@ -94,6 +97,12 @@ Always write both files of the same firmware. The bootloader stays, so the devic
 written again if something goes wrong.
 
 ## Use
+
+**Slot 1 is reserved for the reader (`ISO14443A_READER`).** It is not a saved card
+and is available for reader and sniffer checks. Reuse it instead of requiring an
+empty card slot. Do not load or store card dumps in slot 1. After a temporary
+test, restore its reader configuration and the previously active slot. Slots 2
+and above hold saved cards; preserve their contents and settings.
 
 The icon **Chameleon** on the phone, or `dkit chameleon`: choose the slot and its card
 type, save the card to a file in `~/dkit-data` or load one, and type commands such as
@@ -135,7 +144,15 @@ device streams every captured frame to the phone as it happens instead of fillin
 log buffer (1284 bytes, which stops logging when full). Hold the device between a card and a
 reader; each frame is printed with its direction (reader or card) and saved to
 `~/dkit-data/chameleon-sniff-<date>.bin` and a decoded `.txt`. Nothing is capped. Ctrl+C ends
-it and restores the previous card type and log mode.
+it and restores the previous card type and log mode. A failed start also attempts to restore
+both settings and closes any output file already opened. If the device cannot be reached to
+restore a setting, the tool names that setting and records cleanup as failed.
+
+The auto mode also saves its full ISO-DEP APDU requests and responses in
+`~/dkit-data/auto`, beside the dumps, with a `.jsonl` journal and a `.result.json` summary.
+Both are private to the user and can contain secrets. The format and limits are described
+in [APDU journals](../../tools/README.md#more-about-nfc). This records exchanges made by the
+reader, not frames overheard by the sniffer or raw commands typed into the terminal.
 
 `download the sniffer log` instead fetches the log that `ISO14443A_SNIFF` fills in memory
 (`LOGMODE=MEMORY`) and saves it to `~/dkit-data`. Use it for a one-shot capture; for a long
@@ -161,13 +178,30 @@ is the licence of the firmware.
 ## Build
 
 The [source manifest](source-manifest.json) records the full upstream commit
-and the 13 patches in order. Use the [offline verifier](../../build/README.md)
+and the 14 patches in order. Use the [offline verifier](../../build/README.md)
 with local Git objects to check exact context and all intermediate hashes.
 Reject shifted, partial or already applied patches.
 
-The historical build used avr-gcc 5.4.0 and avr-libc 2.0.0 from Debian 12.
+Build on a Linux host, not on the phone. The phone is not a build host: compile
+the firmware on a workstation that has the pinned toolchain below, then copy only
+the resulting `.hex` and `.eep` to the phone and flash them over DFU.
+
+**Build only with the pinned toolchain: avr-gcc 5.4.0 and avr-libc 2.0.0 from
+Debian 12 (bookworm).** This is a requirement, not a preference, and the existing
+binary does not need rebuilding to change the toolchain. A newer toolchain does
+not build this source and must not be used to "fix" it: Debian 13 (trixie) ships
+avr-gcc 14, which turns the incompatible function-pointer assignment in
+`Application/CryptoAES128.c` (`CryptoAESEncryptBlock` into `CryptoSpec.cryptFunc`)
+from a warning into a hard compile error. gcc 5.4 only warns, which is why the
+recorded binary builds. If the system `avr-gcc` is not 5.4.0 (check `avr-gcc
+--version`), install or extract the Debian 12 `gcc-avr`, `binutils-avr` and
+`avr-libc` packages and put that toolchain first on `PATH`; do not edit the
+source to satisfy a newer compiler.
+
 The recorded build command assumes a separate source tree at commit
-`b337a8f` with the complete series already applied and verified. `BUILD_DATE` records which
+`b337a8f` with the complete series already applied and verified. Keep the escaped
+inner quotes in `BUILD_DATE` exactly as shown below: a plain `"..."` is stripped
+by make and fails with `'dkit' undeclared`. `BUILD_DATE` records which
 dkit kit this firmware belongs to: the 12 character hash of the installed tools (the value
 in `/usr/local/lib/dkit/version`, written by the tools installer) and the build date. It is a
 snapshot taken when the firmware is built, so install or update the tools first and build the
@@ -175,9 +209,11 @@ firmware after. With `DKIT` set to that tools hash:
 
 ```sh
 cd Firmware/Chameleon-Mini
-make mifare-desfire SLOTS=6 COMMIT_ID=b337a8f BUILD_DATE="\"dkit-$DKIT+$(date -u +%Y-%m-%d)\""
+make mifare-desfire SLOTS=5 COMMIT_ID=b337a8f BUILD_DATE="\"dkit-$DKIT+$(date -u +%Y-%m-%d)\""
 ```
 
-It takes 80100 of 81920 bytes. `SLOTS=5` leaves room for more. The message that
+It takes 83126 of 90112 bytes (`SLOTS=5`, the slot storage begins at `0x16000`). The EMV
+read-phase replay pushed the build past the 81920-byte boundary of a six-slot layout, so the
+build dropped from six slots to five; `SLOTS=4` would leave still more room. The message that
 it `excedes maximum allowed 65536` is wrong here: the check of the project does not know
 the new limit.

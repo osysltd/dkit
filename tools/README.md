@@ -206,10 +206,22 @@ The files can hold personal data, so only your user can read them.
 | Smart card | `smart-card` | Reads a chip card in a USB reader (CCID): the kind of card, the applications of a bank card, the certificates of a card for signing in. If such a card has a PIN, you can type it to see what the card shows only then; the tries that are left are shown, and it is not saved. The PIN of a bank card is never asked for, because it would show nothing more. It also works over SSH: `dkit smart-card`. |
 | Card dumps | `mfdread` | Shows a saved card without a reader: UID, SAK, keys, the rights of each block, values and text. It lists what NFC, Chameleon and Proxmark3 saved in `~/dkit-data`; `dkit mfdread file.bin` shows any other file. |
 
-The auto mode of **Chameleon** waits for a card, reads and clones a MIFARE Classic into a
-slot (Mini, 1K or 4K, with the matching type for a 7 byte UID) and copies it to the phone.
-It clones into the slots in turn, overwriting the one used before. Of a bank card it saves
-what the card shows without a PIN, without a question. A DESFire it also clones into a slot:
+The auto mode of **Chameleon** waits for a card and, for every type of card it is given (MIFARE
+Classic, Ultralight and NTAG, DESFire with DES, 3K3DES or AES keys, a bank card, and any other),
+reveals as much as the card discloses: at least the UID, the version, the application identifiers
+and every setting and value readable without a key. When the phone is connected it additionally
+tries the known keys for that card type and opens and decrypts what a matching key protects. It
+saves everything revealed on the phone and, where the firmware has an emulator for the type, writes
+it into a slot and emulates it; standalone, without key lists, it stores only what is readable
+without a key. It reads and clones a MIFARE Classic into a slot (Mini, 1K or 4K, with the matching
+type for a 7 byte UID) and copies it to the phone; it clones into the slots in turn, overwriting the
+one used before. Of a bank card it reads and saves what the card shows without a PIN, without a
+question, and writes that read phase — the application identifiers, the SELECT and GPO answers and
+the readable records, without the transaction history and without any key — into a slot that
+emulates it where the firmware has the EMV configuration. This is not a working payment card: a
+terminal also asks for a fresh cryptogram (GENERATE AC) and a dynamic signature, which need the
+card's secret keys and are in no readout, so the slot answers only the read phase and anything past
+it is declined. A DESFire it also clones into a slot:
 it reveals everything readable without a key (the version, the applications, and the settings
 and data of every file whose access is free) and, when key lists are present, checks the keys
 of the card and of each application. With a key it opens a secure channel (DES, 3K3DES or AES)
@@ -244,6 +256,37 @@ marks them, so a zero that was never read does not look like a zero of the card.
 Bank cards and passports are saved only if you say yes, readable only for your user. MIFARE
 Classic does not work with the chip of the phone, use the Chameleon or the Proxmark3. The login
 to passports was tested with the examples of the standard (ICAO 9303) and a simulated chip.
+
+**APDU journals.** NFC saves every APDU command and response automatically in the same folder
+as its dumps, `~/dkit-data`. Chameleon's auto mode saves its ISO-DEP APDUs beside its dumps
+in `~/dkit-data/auto`. The names start with `nfc-apdu-` or `chameleon-apdu-`, followed by the
+date and a run identifier. Each run has a `.jsonl` journal with the full bytes and a
+`.result.json` summary in the same format for both readers. Existing files are never replaced.
+Only your user can read the new files. Full APDUs can contain card numbers, PINs, keys and
+document data, even when you decline saving a separate card or passport dump.
+
+The journal records the request before sending it, then the response or error, UTC time,
+duration and status word (SW). Follow-up APDUs for `61xx` and `6Cxx` are separate exchanges;
+ISO-DEP radio retransmissions are part of the same exchange. If a journal cannot be written,
+no further APDU is sent in that run. A run is limited to 4096 APDUs; start another run to
+continue. Type 2 page operations and raw Chameleon terminal commands are not APDUs and are
+not included. A separate sniffer capture is not decoded into this journal.
+
+The summary says whether execution completed, failed or was interrupted, whether the exchange
+record is complete, and gives each command's status, duration and error. It makes no claim
+about the card's security. A summary left as `running` has no final result and may belong to
+a process that was killed. Reports lists and reads `.result.json` files and attaches the
+journal and summary to the session for checksum verification. Reports export leaves out the
+APDU bytes and filenames. APDU summaries are not compared as equivalent tests: they do not
+contain the commands needed to establish that the same requests were sent.
+
+Hardware checks are in `tests/cards/check_apdu_hardware.py`, with `--tools` pointing to
+the development copy or `/usr/local/lib/dkit`. `phone-card` checks one APDU on a physical
+ISO-DEP card; `nfcd` uses saved Chameleon fixtures whose UID check bytes are valid.
+Unlock the phone first. The check temporarily prevents idle sleep and releases that
+inhibitor on exit. Reader and sniffer checks use the reserved Chameleon slot 1 and
+restore it afterwards. `pm3-reader` reads an existing emulation; `chameleon-reader`
+uses Proxmark as a test emulator. Neither writes firmware or replaces saved cards.
 
 **Card dumps** reads the `.bin` and `.mfd` files of MIFARE Classic (Mini, 1K, 2K, 4K),
 Ultralight (also C and EV1) and NTAG210 to 216, from the Proxmark3 with or without its

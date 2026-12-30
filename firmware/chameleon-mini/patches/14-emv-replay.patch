@@ -1,0 +1,583 @@
+diff --git a/Firmware/Chameleon-Mini/Application/Application.h b/Firmware/Chameleon-Mini/Application/Application.h
+index 4b98f3b..19d070f 100644
+--- a/Firmware/Chameleon-Mini/Application/Application.h
++++ b/Firmware/Chameleon-Mini/Application/Application.h
+@@ -24,6 +24,7 @@
+ #include "NTAG215.h"
+ #include "EM4233.h"
+ #include "Sniff15693.h"
++#include "EMVReplay/EMVReplay.h"
+ 
+ /* Function wrappers */
+ INLINE void ApplicationInit(void) {
+diff --git a/Firmware/Chameleon-Mini/Application/EMVReplay/EMVReplay.c b/Firmware/Chameleon-Mini/Application/EMVReplay/EMVReplay.c
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/EMVReplay/EMVReplay.c
+@@ -0,0 +1,431 @@
++/*
++ * EMVReplay.c
++ *
++ * EMV read-phase replay application. See EMVReplay.h for the contract and the slot image layout.
++ *
++ * Self-contained ISO 14443-3A/4 card: it does its own anticollision (reusing the shared
++ * Application/ISO14443-3A.c primitives), answers RATS with the stored ATS, reassembles ISO 14443-4
++ * I-blocks and replays the captured read-phase answers (SELECT PPSE/AID, GPO, READ RECORD) for the
++ * applications stored in the slot image. The transport mirrors Application/DESFireCard, trimmed to
++ * what a bank card's read phase needs. The captured answers are stored without their trailing 90 00
++ * status word (lib/cards/emv.py good()); this file appends 90 00 to every replayed field.
++ *
++ * It carries no secret keys and cannot answer GENERATE AC or a DDA/CDA challenge. Those requests,
++ * and the GET PROCESSING OPTIONS the terminal sends, are written to the Chameleon log memory for
++ * later reverse-engineering (the phone reads them back with LOG?).
++ */
++
++#include "EMVReplay.h"
++
++#ifdef CONFIG_EMV_REPLAY_SUPPORT
++
++#include <string.h>
++#include <avr/pgmspace.h>
++
++#include "../../Common.h"
++#include "../../Memory.h"
++#include "../../Log.h"
++#include "../../Codec/Codec.h"
++#include "../../Codec/ISO14443-2A.h"
++#include "../ISO14443-3A.h"
++
++/* ISO 14443-4 PCB bits. */
++#define PCB_CHAIN            0x10
++#define PCB_CID              0x08
++#define PCB_NAD              0x04
++
++#define EMV_COMMAND_SIZE     520   /* a reassembled command, or a full response sent out in chunks */
++#define EMV_LAST_SIZE        256   /* one frame, for an R(NAK) retransmit */
++
++enum {
++    EMV_STATE_HALT,
++    EMV_STATE_IDLE,
++    EMV_STATE_READY1,
++    EMV_STATE_READY2,
++    EMV_STATE_ACTIVE,
++    EMV_STATE_PROTOCOL
++};
++
++/* Proximity Payment System Environment name, selected first by every contactless EMV reader. */
++static const uint8_t EMV_PPSE_NAME[] PROGMEM = {
++    '2', 'P', 'A', 'Y', '.', 'S', 'Y', 'S', '.', 'D', 'D', 'F', '0', '1'
++};
++#define EMV_PPSE_LEN 14
++
++/* Card identity presented in anticollision / RATS, loaded from the slot image in EMVReplayAppInit. */
++static uint8_t ShownUid[EMV_UID_SIZE];
++static uint8_t Atqa[2];
++static uint8_t Ats[EMV_ATS_MAX];
++
++/* ISO 14443-4 transport state. */
++static uint8_t State;
++static bool FromHalt;
++static uint8_t Cid, BlockNo;
++static uint8_t Command[EMV_COMMAND_SIZE];
++static uint16_t Chained;
++static uint8_t Last[EMV_LAST_SIZE];
++static uint16_t LastSize;
++static uint16_t RespLen, RespOff;              /* a response still being sent out in chained I-blocks */
++static uint16_t MaxFrame = CODEC_BUFFER_SIZE;  /* the reader's frame size from RATS, capped to the codec buffer */
++
++/* Index of the application selected by the last successful SELECT AID (0xFF = none / PPSE). */
++static uint8_t EMVSelectedApp = 0xFF;
++
++typedef struct {
++    uint16_t AidAt;
++    uint16_t FciAt, FciLen;
++    uint16_t GpoAt, GpoLen;
++    uint16_t RecPos;
++    uint8_t  AidLen;
++    uint8_t  RecCount;
++} EMVAppInfo;
++
++static uint8_t Rd8(uint16_t Address) {
++    uint8_t Value;
++    MemoryReadBlock(&Value, Address, 1);
++    return Value;
++}
++
++static uint16_t Rd16(uint16_t Address) {
++    uint8_t Bytes[2];
++    MemoryReadBlock(Bytes, Address, 2);
++    return (uint16_t) Bytes[0] | ((uint16_t) Bytes[1] << 8);
++}
++
++/* Walk the serialized application directory; fill apps[] and return the usable application count. */
++static uint8_t EMVScanApps(EMVAppInfo *apps) {
++    uint16_t pos = EMV_PPSE_OFFSET;
++    pos += 2 + Rd16(pos);                       /* skip the PPSE field */
++    if (pos >= MEMORY_SIZE_PER_SETTING) {
++        return 0;
++    }
++    uint8_t count = Rd8(pos++);
++    if (count > EMV_APP_COUNT) {
++        count = EMV_APP_COUNT;
++    }
++    for (uint8_t i = 0; i < count; i++) {
++        EMVAppInfo *a = &apps[i];
++        a->AidLen = Rd8(pos);
++        a->AidAt = pos + 1;
++        pos += 1 + a->AidLen;
++        a->FciLen = Rd16(pos);
++        a->FciAt = pos + 2;
++        pos += 2 + a->FciLen;
++        a->GpoLen = Rd16(pos);
++        a->GpoAt = pos + 2;
++        pos += 2 + a->GpoLen;
++        a->RecCount = Rd8(pos++);
++        a->RecPos = pos;
++        for (uint8_t r = 0; r < a->RecCount; r++) {
++            pos += 4 + Rd16(pos + 2);
++        }
++        if (pos > MEMORY_SIZE_PER_SETTING) {    /* truncated/corrupt image: stop at what parsed */
++            return i;
++        }
++    }
++    return count;
++}
++
++/* Copy a stored field (status word stripped) into the response buffer and append 90 00. */
++static uint16_t EMVField(uint8_t *Buffer, uint16_t Address, uint16_t Length) {
++    if (Length > EMV_FIELD_MAX) {
++        Length = EMV_FIELD_MAX;
++    }
++    MemoryReadBlock(Buffer, Address, Length);
++    Buffer[Length] = 0x90;
++    Buffer[Length + 1] = 0x00;
++    return Length + 2;
++}
++
++static uint16_t EMVStatus(uint8_t *Buffer, uint8_t Sw1, uint8_t Sw2) {
++    Buffer[0] = Sw1;
++    Buffer[1] = Sw2;
++    return 2;
++}
++
++/* Record a terminal request in the Chameleon log memory for later reverse-engineering (the phone
++ * reads it back with LOG?). The read-phase SELECT and READ RECORD are static and already in the
++ * slot; the captures worth keeping are the GPO (the PDOL values the terminal supplied) and the
++ * dynamic challenges this card cannot answer: GENERATE AC with the unpredictable number and amount,
++ * INTERNAL AUTHENTICATE, GET CHALLENGE. Called while Buffer still holds the incoming APDU. */
++static void EMVLog(const uint8_t *Buffer, uint16_t ByteCount) {
++    LogEntry(LOG_INFO_GENERIC, Buffer, (ByteCount > 0xFF) ? 0xFF : (uint8_t) ByteCount);
++}
++
++uint16_t EMVReplayProcessCommand(uint8_t *Buffer, uint16_t ByteCount) {
++    if (ByteCount < 4) {
++        return EMVStatus(Buffer, 0x67, 0x00);               /* wrong length */
++    }
++    uint8_t cla = Buffer[0], ins = Buffer[1], p1 = Buffer[2], p2 = Buffer[3];
++    EMVAppInfo apps[EMV_APP_COUNT];
++    uint8_t n = EMVScanApps(apps);
++
++    if (ins == 0xA4 && p1 == 0x04) {                        /* SELECT PPSE or AID */
++        uint8_t lc = (ByteCount >= 5) ? Buffer[4] : 0;
++        if (lc == 0 || (uint16_t) 5 + lc > ByteCount) {
++            return EMVStatus(Buffer, 0x67, 0x00);
++        }
++        uint8_t *name = &Buffer[5];
++        if (lc == EMV_PPSE_LEN && memcmp_P(name, EMV_PPSE_NAME, EMV_PPSE_LEN) == 0) {
++            EMVSelectedApp = 0xFF;
++            return EMVField(Buffer, EMV_PPSE_OFFSET + 2, Rd16(EMV_PPSE_OFFSET));
++        }
++        for (uint8_t i = 0; i < n; i++) {
++            if (apps[i].AidLen == lc) {
++                uint8_t aid[EMV_AID_MAX];
++                MemoryReadBlock(aid, apps[i].AidAt, apps[i].AidLen);
++                if (memcmp(aid, name, lc) == 0) {
++                    EMVSelectedApp = i;
++                    return EMVField(Buffer, apps[i].FciAt, apps[i].FciLen);
++                }
++            }
++        }
++        return EMVStatus(Buffer, 0x6A, 0x82);               /* application not found */
++    } else if (cla == 0x80 && ins == 0xA8) {                /* GET PROCESSING OPTIONS */
++        EMVLog(Buffer, ByteCount);                          /* terminal PDOL values */
++        if (EMVSelectedApp < n && apps[EMVSelectedApp].GpoLen > 0) {
++            return EMVField(Buffer, apps[EMVSelectedApp].GpoAt, apps[EMVSelectedApp].GpoLen);
++        }
++        return EMVStatus(Buffer, 0x69, 0x85);               /* conditions not satisfied */
++    } else if (ins == 0xB2) {                               /* READ RECORD */
++        if (EMVSelectedApp >= n) {
++            return EMVStatus(Buffer, 0x69, 0x85);
++        }
++        uint8_t sfi = p2 >> 3, number = p1;
++        uint16_t pos = apps[EMVSelectedApp].RecPos;
++        for (uint8_t r = 0; r < apps[EMVSelectedApp].RecCount; r++) {
++            uint8_t rsfi = Rd8(pos), rnumber = Rd8(pos + 1);
++            uint16_t rlen = Rd16(pos + 2);
++            if (rsfi == sfi && rnumber == number) {
++                return EMVField(Buffer, pos + 4, rlen);
++            }
++            pos += 4 + rlen;
++        }
++        return EMVStatus(Buffer, 0x6A, 0x83);               /* record not found */
++    }
++    EMVLog(Buffer, ByteCount);                              /* dynamic challenge (GENERATE AC, etc.) */
++    return EMVStatus(Buffer, 0x6D, 0x00);                   /* instruction not supported */
++}
++
++/* ---- ISO 14443-4 block transport (mirrors Application/DESFireCard, trimmed for EMV) ---- */
++
++static uint16_t Finish(uint8_t *Buffer, uint16_t Count) {
++    ISO14443AAppendCRCA(Buffer, Count);
++    Count += ISO14443A_CRCA_SIZE;
++    memcpy(Last, Buffer, MIN(Count, (uint16_t) sizeof(Last)));
++    LastSize = Count;
++    return Count;
++}
++
++/* Send the next slice of the pending response as an ISO 14443-4 I-block, with the chaining bit set
++ * when it does not fit one frame. Buffer is the codec buffer; Header is 1, or 2 when the reader
++ * addresses the card with a CID. Called for the first slice and again on each R(ACK). */
++static uint16_t SendChunk(uint8_t *Buffer, uint8_t Header, uint8_t CidByte) {
++    uint16_t cap = MaxFrame - ISO14443A_CRCA_SIZE - Header;
++    uint16_t n = RespLen - RespOff;
++    uint8_t chain = 0;
++    if (n > cap) {
++        n = cap;
++        chain = PCB_CHAIN;
++    }
++    Buffer[0] = 0x02 | BlockNo | chain | (Header == 2 ? PCB_CID : 0);
++    if (Header == 2) {
++        Buffer[1] = CidByte;
++    }
++    memcpy(&Buffer[Header], &Command[RespOff], n);
++    RespOff += n;
++    if (!chain) {
++        RespLen = 0;
++    }
++    return Finish(Buffer, Header + n);
++}
++
++static uint16_t ProcessBlock(uint8_t *Buffer, uint16_t Count) {
++    uint8_t Pcb = Buffer[0], Header = 1;
++    if (Pcb & PCB_CID) {
++        if (Count < 2 || (Buffer[1] & 0x0F) != Cid) {
++            return 0;
++        }
++        Header = 2;
++    }
++    if ((Pcb & 0xE2) == 0x02) {                             /* I-block carrying an APDU */
++        if (Pcb & PCB_NAD) {
++            return 0;
++        }
++        BlockNo = Pcb & 1;
++        Count -= Header;
++        if (Chained + Count > sizeof(Command)) {
++            Chained = 0;
++            return 0;
++        }
++        memcpy(&Command[Chained], &Buffer[Header], Count);
++        Chained += Count;
++        if (Pcb & PCB_CHAIN) {                              /* more blocks coming: ACK */
++            Buffer[0] = 0xA2 | (Pcb & PCB_CID) | BlockNo;
++            return Finish(Buffer, Header);
++        }
++        Count = Chained;
++        Chained = 0;
++        if (Count == 0) {
++            return Finish(Buffer, Header);
++        }
++        uint8_t CidByte = (Header == 2) ? Buffer[1] : 0;
++        RespLen = EMVReplayProcessCommand(Command, Count);  /* the full response, into Command */
++        RespOff = 0;
++        return SendChunk(Buffer, Header, CidByte);           /* one frame, or the first of a chain */
++    }
++    if ((Pcb & 0xE6) == 0xA2 && Count == Header) {          /* R-block: chain ACK, retransmit or presence */
++        uint8_t CidByte = (Header == 2) ? Buffer[1] : 0;
++        if (RespLen && !(Pcb & 0x10)) {                     /* R(ACK) mid-chain: send the next slice. The
++                                                               PCD acknowledges a chained block with the
++                                                               toggled block number (not ours), so accept
++                                                               any R(ACK); every slice keeps the command's
++                                                               block number, so BlockNo stays unchanged. */
++            return SendChunk(Buffer, Header, CidByte);
++        }
++        if ((Pcb & 1) == BlockNo && LastSize) {             /* R(NAK): resend the last frame */
++            memcpy(Buffer, Last, LastSize);
++            return LastSize;
++        }
++        if (Pcb & 0x10) {                                   /* presence check: R(NAK) with no last frame */
++            Buffer[0] = 0xA2 | (Pcb & PCB_CID) | BlockNo;
++            ISO14443AAppendCRCA(Buffer, Header);
++            return Header + ISO14443A_CRCA_SIZE;
++        }
++        return 0;
++    }
++    if ((Pcb & 0xF7) == 0xC2 && Count == Header) {          /* DESELECT */
++        State = EMV_STATE_HALT;
++        ISO14443AAppendCRCA(Buffer, Header);
++        return Header + ISO14443A_CRCA_SIZE;
++    }
++    return 0;
++}
++
++static void Activate(void) {
++    Chained = 0;
++    LastSize = 0;
++    Cid = 0;
++    BlockNo = 1;
++    EMVSelectedApp = 0xFF;
++    RespLen = 0;
++    RespOff = 0;
++}
++
++uint16_t EMVReplayAppProcess(uint8_t *Buffer, uint16_t BitCount) {
++    uint16_t Count = BitCount / BITS_PER_BYTE;
++    uint8_t Level[4];
++
++    /* REQA and WUPA are the only frames with seven bits. */
++    if (BitCount == 7 && (Buffer[0] == ISO14443A_CMD_WUPA ||
++                          (Buffer[0] == ISO14443A_CMD_REQA && State != EMV_STATE_HALT))) {
++        FromHalt = State == EMV_STATE_HALT;
++        State = EMV_STATE_READY1;
++        /* The lower byte comes first; its upper two bits give the UID size. */
++        Buffer[0] = Atqa[1];
++        Buffer[1] = Atqa[0];
++        return ISO14443A_ATQA_FRAME_SIZE;
++    }
++
++    switch (State) {
++        case EMV_STATE_READY1:
++        case EMV_STATE_READY2: {
++            bool First = State == EMV_STATE_READY1;
++            if (Buffer[0] != (First ? ISO14443A_CMD_SELECT_CL1 : ISO14443A_CMD_SELECT_CL2)) {
++                break;
++            }
++            if (First) {
++                Level[0] = ISO14443A_UID0_CT;
++                memcpy(&Level[1], &ShownUid[0], 3);
++            } else {
++                memcpy(Level, &ShownUid[3], 4);
++            }
++            if (ISO14443ASelect(Buffer, &BitCount, Level,
++                                First ? ISO14443A_SAK_INCOMPLETE : ISO14443A_SAK_COMPLETE_COMPLIANT)) {
++                State = First ? EMV_STATE_READY2 : EMV_STATE_ACTIVE;
++            }
++            return BitCount;
++        }
++        case EMV_STATE_ACTIVE:
++        case EMV_STATE_PROTOCOL:
++            if (Count < 1 + ISO14443A_CRCA_SIZE || BitCount % BITS_PER_BYTE ||
++                    !ISO14443ACheckCRCA(Buffer, Count - ISO14443A_CRCA_SIZE)) {
++                return ISO14443A_APP_NO_RESPONSE;
++            }
++            Count -= ISO14443A_CRCA_SIZE;
++            if (State == EMV_STATE_PROTOCOL) {
++                if (Count == 3 && (Buffer[0] & 0xF0) == 0xD0) {     /* PPS */
++                    if ((Buffer[1] & 0x10) && Buffer[2]) {
++                        return ISO14443A_APP_NO_RESPONSE;
++                    }
++                    ISO14443AAppendCRCA(Buffer, 1);
++                    return 3 * BITS_PER_BYTE;
++                }
++                uint16_t Size = ProcessBlock(Buffer, Count);
++                return Size ? Size * BITS_PER_BYTE : ISO14443A_APP_NO_RESPONSE;
++            }
++            if (Buffer[0] == 0xE0 && Count == 2) {                  /* RATS */
++                static const uint16_t FsdTable[] = {16, 24, 32, 40, 48, 64, 96, 128, 256};
++                uint8_t Fsdi = Buffer[1] >> 4;
++                Activate();
++                Cid = Buffer[1] & 0x0F;
++                MaxFrame = FsdTable[Fsdi > 8 ? 8 : Fsdi];   /* the reader's receive buffer limits a frame */
++                if (MaxFrame > CODEC_BUFFER_SIZE) {         /* and so does ours */
++                    MaxFrame = CODEC_BUFFER_SIZE;
++                }
++                uint8_t Size = Ats[0];
++                memcpy(Buffer, Ats, Size);
++                ISO14443AAppendCRCA(Buffer, Size);
++                State = EMV_STATE_PROTOCOL;
++                return (Size + ISO14443A_CRCA_SIZE) * BITS_PER_BYTE;
++            }
++            if (Buffer[0] == ISO14443A_CMD_HLTA && Count == 2) {
++                State = EMV_STATE_HALT;
++                return ISO14443A_APP_NO_RESPONSE;
++            }
++            break;
++        default:
++            return ISO14443A_APP_NO_RESPONSE;
++    }
++    State = FromHalt ? EMV_STATE_HALT : EMV_STATE_IDLE;
++    return ISO14443A_APP_NO_RESPONSE;
++}
++
++/* ---- what the rest of the firmware calls ---- */
++
++void EMVReplayAppInit(void) {
++    MemoryReadBlock(ShownUid, EMV_UID_OFFSET, EMV_UID_SIZE);
++    MemoryReadBlock(Atqa, EMV_ATQA_OFFSET, 2);
++    uint8_t AtsLen = Rd8(EMV_ATS_LEN_OFFSET);
++    if (AtsLen < 1 || AtsLen > EMV_ATS_MAX) {
++        AtsLen = 1;
++    }
++    MemoryReadBlock(Ats, EMV_ATS_OFFSET, AtsLen);
++    Ats[0] = AtsLen;                                        /* TL counts itself; keep it consistent */
++    State = EMV_STATE_IDLE;
++    FromHalt = false;
++    Activate();
++}
++
++void EMVReplayAppReset(void) {
++    State = EMV_STATE_IDLE;
++    FromHalt = false;
++    Activate();
++}
++
++void EMVReplayAppTask(void) {
++}
++
++void EMVReplayAppTick(void) {
++}
++
++void EMVReplayGetUid(ConfigurationUidType Uid) {
++    MemoryReadBlock(Uid, EMV_UID_OFFSET, EMV_UID_SIZE);
++}
++
++void EMVReplaySetUid(ConfigurationUidType Uid) {
++    MemoryWriteBlock(Uid, EMV_UID_OFFSET, EMV_UID_SIZE);
++    MemoryReadBlock(ShownUid, EMV_UID_OFFSET, EMV_UID_SIZE);
++}
++
++#endif /* CONFIG_EMV_REPLAY_SUPPORT */
+diff --git a/Firmware/Chameleon-Mini/Application/EMVReplay/EMVReplay.h b/Firmware/Chameleon-Mini/Application/EMVReplay/EMVReplay.h
+--- /dev/null
++++ b/Firmware/Chameleon-Mini/Application/EMVReplay/EMVReplay.h
+@@ -0,0 +1,52 @@
++/*
++ * EMVReplay.h
++ *
++ * EMV read-phase replay application for the dkit ChameleonMini firmware.
++ *
++ * The EMV_REPLAY configuration loads an 8192-byte slot image (magic 0xDF06, built by the host tool
++ * lib/cards/emv_image.py) and answers the contactless read phase of a bank card: SELECT PPSE,
++ * SELECT AID, GET PROCESSING OPTIONS and READ RECORD, replaying the exact bytes captured from the
++ * real card for every application. It carries no secret keys and cannot answer GENERATE AC or a
++ * DDA/CDA challenge, so a payment terminal declines it; a reader that only reads public data (PAN,
++ * track, records) accepts it.
++ *
++ * It is a self-contained ISO 14443-4 card: its own anticollision (reusing the shared
++ * Application/ISO14443-3A.c primitives), RATS/ATS and I-block transport, with no dependency on the
++ * DESFire application. The dkit "mifare-desfire" target builds it.
++ */
++
++#ifndef EMVREPLAY_H
++#define EMVREPLAY_H
++
++#include "../../Configuration.h"
++
++#ifdef CONFIG_EMV_REPLAY_SUPPORT
++
++/* Slot image layout (little-endian, see lib/cards/emv_image.py). */
++#define EMV_IMAGE_MAGIC      0xDF06
++#define EMV_UID_OFFSET       0x02
++#define EMV_UID_SIZE         7
++#define EMV_ATQA_OFFSET      0x09
++#define EMV_ATS_LEN_OFFSET   0x0B
++#define EMV_ATS_OFFSET       0x0C
++#define EMV_ATS_MAX          20
++#define EMV_PPSE_OFFSET      0x20
++#define EMV_APP_COUNT        8
++#define EMV_RECORD_COUNT     32
++#define EMV_AID_MAX          16
++#define EMV_FIELD_MAX        512
++
++void EMVReplayAppInit(void);
++void EMVReplayAppReset(void);
++void EMVReplayAppTask(void);
++void EMVReplayAppTick(void);
++uint16_t EMVReplayAppProcess(uint8_t *Buffer, uint16_t BitCount);
++void EMVReplayGetUid(ConfigurationUidType Uid);
++void EMVReplaySetUid(ConfigurationUidType Uid);
++
++/* APDU dispatcher invoked by the shared ISO 14443-4 transport (ActiveApduHandler hook). */
++uint16_t EMVReplayProcessCommand(uint8_t *Buffer, uint16_t ByteCount);
++
++#endif /* CONFIG_EMV_REPLAY_SUPPORT */
++
++#endif /* EMVREPLAY_H */
+diff --git a/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk b/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
+index d078fe2..e42f7d1 100644
+--- a/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
++++ b/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
+@@ -76,7 +76,8 @@ mifare-desfire: SUPPORTED_TAGS_BUILD:=-DCONFIG_MF_DESFIRE_SUPPORT \
+ 				-DCONFIG_MF_ULTRALIGHT_SUPPORT      \
+ 				-DCONFIG_NTAG215_SUPPORT            \
+ 				-DCONFIG_ISO14443A_SNIFF_SUPPORT    \
+-				-DCONFIG_ISO14443A_READER_SUPPORT
++				-DCONFIG_ISO14443A_READER_SUPPORT    \
++				-DCONFIG_EMV_REPLAY_SUPPORT
+ mifare-desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1 -finline-small-functions
+ mifare-desfire: TARGET_CUSTOM_BUILD_NAME:=MifareDESFire
+ mifare-desfire: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+diff --git a/Firmware/Chameleon-Mini/Configuration.c b/Firmware/Chameleon-Mini/Configuration.c
+index e099740..bb28790 100644
+--- a/Firmware/Chameleon-Mini/Configuration.c
++++ b/Firmware/Chameleon-Mini/Configuration.c
+@@ -74,6 +74,9 @@ static const MapEntryType PROGMEM ConfigurationMap[] = {
+     { .Id = CONFIG_MF_DESFIRE_4KEV1,            .Text = "MF_DESFIRE_4KEV1" },
+     { .Id = CONFIG_MF_DESFIRE_4KEV2,            .Text = "MF_DESFIRE_4KEV2" },
+ #endif
++#ifdef CONFIG_EMV_REPLAY_SUPPORT
++    { .Id = CONFIG_EMV_REPLAY,                  .Text = "EMV_REPLAY" },
++#endif
+ };
+ 
+ /* Include all Codecs and Applications */
+@@ -510,6 +513,25 @@ static const PROGMEM ConfigurationType ConfigurationTable[] = {
+         .ReadOnly = false
+     },
+ #endif
++#ifdef CONFIG_EMV_REPLAY_SUPPORT
++    [CONFIG_EMV_REPLAY] = {
++        .CodecInitFunc = ISO14443ACodecInit,
++        .CodecDeInitFunc = ISO14443ACodecDeInit,
++        .CodecTaskFunc = ISO14443ACodecTask,
++        .ApplicationInitFunc = EMVReplayAppInit,
++        .ApplicationInitRunOnceFunc = EMVReplayAppInit,
++        .ApplicationResetFunc = EMVReplayAppReset,
++        .ApplicationTaskFunc = EMVReplayAppTask,
++        .ApplicationTickFunc = EMVReplayAppTick,
++        .ApplicationProcessFunc = EMVReplayAppProcess,
++        .ApplicationGetUidFunc = EMVReplayGetUid,
++        .ApplicationSetUidFunc = EMVReplaySetUid,
++        .UidSize = ISO14443A_UID_SIZE_DOUBLE,
++        .MemorySize = MEMORY_SIZE_PER_SETTING,
++        .ReadOnly = false,
++        .TagFamily = TAG_FAMILY_ISO14443A
++    },
++#endif
+ };
+ 
+ ConfigurationType ActiveConfiguration;
+diff --git a/Firmware/Chameleon-Mini/Configuration.h b/Firmware/Chameleon-Mini/Configuration.h
+index 9a0f5ab..671e123 100644
+--- a/Firmware/Chameleon-Mini/Configuration.h
++++ b/Firmware/Chameleon-Mini/Configuration.h
+@@ -75,6 +75,9 @@ typedef enum  {
+     CONFIG_MF_DESFIRE_2KEV1,
+     CONFIG_MF_DESFIRE_4KEV1,
+     CONFIG_MF_DESFIRE_4KEV2,
++#endif
++#ifdef CONFIG_EMV_REPLAY_SUPPORT
++    CONFIG_EMV_REPLAY,
+ #endif
+     /* This HAS to be the last element */
+     CONFIG_COUNT
+diff --git a/Firmware/Chameleon-Mini/Makefile b/Firmware/Chameleon-Mini/Makefile
+index 5905451..c61a675 100644
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -250,6 +250,7 @@ SRC         +=  Application/MifareUltralight.c \
+ 		Application/CryptoAESExtended.c \
+ 		Application/CryptoCMAC.c
+ SRC         +=  Application/NTAG215.c
++SRC         +=  Application/EMVReplay/EMVReplay.c
+ SRC         +=  Application/Vicinity.c \
+ 		Application/Sl2s2002.c \
+ 		Application/TITagitstandard.c \

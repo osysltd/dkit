@@ -26,6 +26,8 @@ NAMES = { # code: what it means on the screen
     'bluetooth.scenario': 'Test', 'bluetooth.transport': 'Kind of Bluetooth', 'bluetooth.backend': 'Done with', 'bluetooth.operations': 'Operations',
     'bluetooth.rules_satisfied': 'As expected', 'bluetooth.rules_violated': 'NOT as expected', 'bluetooth.rules_inconclusive': 'No conclusion possible',
     'bluetooth.cases': 'Cases sent', 'bluetooth.campaign_end': 'Ended because', 'bluetooth.events': 'Events'}
+NAMES.update({'apdu.exchanges': 'APDU commands sent or attempted', 'apdu.replies': 'APDU replies received',
+              'apdu.errors': 'APDU exchanges without a complete reply', 'apdu.execution': 'APDU run'})
 CLEANUP = {'not_required': 'nothing had to be put back', 'pending': 'NOT YET PUT BACK', 'restored': 'everything was put back',
            'failed': 'NOT EVERYTHING WAS PUT BACK', 'unknown': 'not known if everything was put back'}
 FILES = {'present': 'there', 'changed': 'CHANGED since', 'missing': 'not there any more', 'refused': 'refused: outside of the data folder'}
@@ -142,6 +144,11 @@ def show_file(path):
     if r.format == 'bluetooth_assessment':
         for name, (_, value) in r.items.items():
             say('  %s: %s' % (session.plain(name, 200), words(value if isinstance(value, str) else value[0])), 4)
+    if r.format == 'apdu_result':
+        for step in r.apdu_steps:
+            say('  %d: %s, SW %s, %s ms' % (step['ordinal'], words(step['reason']),
+                '%04X' % step['status'] if step['status'] is not None else 'not received',
+                step['elapsed_ms'] if step['elapsed_ms'] is not None else 'not known'), 4)
     if r.format in ('classic', 'type2') and not path.endswith('.json'):
         print('Its data: dkit mfdread FILE')
     print()

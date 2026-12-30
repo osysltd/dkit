@@ -286,6 +286,48 @@
           "afterSha256": "d82078e1d5b32df8e60c2ce97843791bd3d3bd059ae0d3fa7c7191e0e0a921c1"
         }
       ]
+    },
+    {
+      "path": "patches/14-emv-replay.patch",
+      "bytes": 23377,
+      "sha256": "f055f31d8de80c3cdcf0da5de6b213d94d37b5d6c457ca4b379483d34e489943",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/Application.h",
+          "beforeSha256": "be5534029ba67b6e0d4a4a37c7c4d56f884fe7aee1ab5b0e1f480089c3b367d3",
+          "afterSha256": "1ecf8ce1268f3004b12d97da44db57a7e113d4ef487222a6cde39e67356fc60e"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/EMVReplay/EMVReplay.c",
+          "beforeSha256": null,
+          "afterSha256": "531817fce738a479d8f91c62748445e85da022296b038cd3afdfeadba7e0456e"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/EMVReplay/EMVReplay.h",
+          "beforeSha256": null,
+          "afterSha256": "76ef10b6da20f1185c713e3b6553630059d623d991e6d0b8b577af712cece2e9"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk",
+          "beforeSha256": "4538c1b83d975e811195f723b735b672ab7ab9767f1780864ce52990bd698add",
+          "afterSha256": "a93387a3f5ef52774c695970e78e9859d0e541f29d21f46ba93ee889e8b5abe9"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Configuration.c",
+          "beforeSha256": "f64ac655bb54c86475f2750de4ae3e6cf2485416d1c3c1885aa607e6c03ffa6d",
+          "afterSha256": "dfc86e44670e4d46978a91d11d93cc203ea9922947c6be89f48094afd8de4e8f"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Configuration.h",
+          "beforeSha256": "d445e28a9a0ca09b27e0570bebae16fca7ba9a16c8d494bdd1cc25057ce5083a",
+          "afterSha256": "3ff61225981e52d3f0198e10e1ec3bcec53ad4d49ce34929896cc807df38b502"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Makefile",
+          "beforeSha256": "9abfb4af3ab4b5e4749c9c17a37e3d4128d8cf06b4bd694ae8a4259e5c58a29f",
+          "afterSha256": "3877a9afd5d5c501ddd13fbb4ccc641fcdf752d6868eed715fd4db559cbbf544"
+        }
+      ]
     }
   ]
 }

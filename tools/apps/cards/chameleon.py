@@ -1,10 +1,10 @@
 # The part of chameleon.sh that talks to the device. Another port: chameleon.py /dev/ttyACM1
-import glob, json, os, pathlib, re, signal, sys, time
+import contextlib, glob, json, os, pathlib, re, signal, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
 import serial
 from serial.tools import list_ports
 from lib import store
-from lib.cards import carddump, desfire, desfire_image, emv, origins
+from lib.cards import apdu, carddump, desfire, desfire_image, emv, emv_image, iso_dep, origins
 from lib.session import Session, closed
 
 OUT = os.environ.get('OUT') or os.path.expanduser('~/dkit-data')
@@ -202,8 +202,6 @@ def live_sniff(s=None): # CONFIG=ISO14443A_SNIFF + LOGMODE=LIVE: stream every fr
     n = ask('Frames to keep on screen (Enter = 20): ')
     show = int(n) if n.isdigit() and int(n) > 0 else 20
     before_cfg, before_log = command('CONFIG?'), command('LOGMODE?')
-    command('CONFIG=ISO14443A_SNIFF')
-    command('LOGMODE=LIVE')
     tty = sys.stdout.isatty()
     count, buf, recent, binp, txtp, full = 0, b'', [], None, None, None
     warning = store.low_space(OUT)
@@ -220,9 +218,13 @@ def live_sniff(s=None): # CONFIG=ISO14443A_SNIFF + LOGMODE=LIVE: stream every fr
         sys.stdout.flush()
 
     try:
-        fb, binp = store.stream(path('sniff', 'bin'))
-        ft, txtp = store.stream(path('sniff', 'txt'))
-        with fb, ft:
+        command('CONFIG=ISO14443A_SNIFF')
+        command('LOGMODE=LIVE')
+        with contextlib.ExitStack() as streams:
+            fb, binp = store.stream(path('sniff', 'bin'))
+            streams.enter_context(fb)
+            ft, txtp = store.stream(path('sniff', 'txt'))
+            streams.enter_context(ft)
             if tty:
                 redraw()
             else:
@@ -307,7 +309,7 @@ def put_back(s, *commands): # the settings from before. s gets the result for th
     for text in commands:
         try:
             command(text)
-        except (Failed, OSError):
+        except Exception: # serial drivers can also raise low-level terminal errors
             left.append(text)
     if left:
         print('Not set back on the device: %s' % ', '.join(left))
@@ -560,54 +562,9 @@ def select_card(): # True if a card is selected
             return True
     return False
 
-class IsoCard:
+class IsoCard(iso_dep.Card):
     def __init__(self):
-        for _ in range(30):
-            self.ats = frame(b'\xE0\x40') if select_card() else None # blocks of up to 48 bytes fit into SEND
-            if self.ats:
-                break
-        else:
-            raise Failed('the card does not answer to ISO 14443-4 commands')
-        self.number = 0
-        size = self.ats[1] & 15 if len(self.ats) > 1 else 2
-        self.size = (16, 24, 32, 40, 48, 64)[min(size, 5)] - 3
-
-    def block(self, data): # one block and its answer, repeated if it was damaged
-        answer = frame(data)
-        for _ in range(4):
-            while answer and answer[0] & 0xF7 == 0xF2: # the card asks for more time
-                answer = frame(answer[:1] + bytes((answer[-1] & 0x3F,)))
-            if answer:
-                return answer
-            answer = frame(bytes((0xB2 | self.number,)))
-            if answer and answer[0] == 0xA2 | (self.number ^ 1): # it has not seen the block
-                answer = frame(data)
-        raise Failed('the card was moved')
-
-    def apdu(self, data):
-        while len(data) > self.size:
-            answer = self.block(bytes((0x12 | self.number,)) + data[:self.size])
-            if answer[0] != 0xA2 | self.number:
-                raise Failed('the card does not take a long command')
-            data = data[self.size:]
-            self.number ^= 1
-        answer, out = self.block(bytes((0x02 | self.number,)) + data), b''
-        while True:
-            if answer[0] & 0xEE != 0x02 or answer[0] & 1 != self.number:
-                raise Failed('the card answers out of order')
-            out += answer[1:]
-            self.number ^= 1
-            if not answer[0] & 0x10:
-                return out
-            answer = self.block(bytes((0xA2 | self.number,)))
-
-    def __call__(self, data): # an APDU, with the rest of a long answer and the right length
-        out = self.apdu(data)
-        if len(out) == 2 and out[0] == 0x6C:
-            out = self.apdu(data[:-1] + out[1:])
-        while len(out) >= 2 and out[-2] == 0x61:
-            out = out[:-2] + self.apdu(b'\x00\xC0\x00\x00' + out[-1:])
-        return out
+        super().__init__(frame, select_card, Failed)
 
 def native(card, code, data=b''): # one DESFire command: its answer and the status byte
     answer = card(bytes((0x90, code, 0, 0)) + (bytes((len(data),)) + data if data else b'') + b'\0')
@@ -711,7 +668,37 @@ def check_desfire(chip, uid, apps, keys, say, s=None): # tries the known keys, a
                 s.keep(name)
     return found
 
-def bank_card(card, uid, say, s=None): # False if it is another card
+EMV_CONFIG = 'EMV_REPLAY' # the firmware configuration that replays a captured bank card's read phase
+
+
+def clone_emv(apps, uid, ppse, ats, every, reader, say, s=None): # write the read phase into a slot and emulate it
+    try:
+        image = emv_image.build(apps, uid=bytes.fromhex(uid), ats=ats, ppse=ppse)
+    except ValueError as e:
+        say('  Not written to a slot: %s.' % e)
+        if s:
+            s.observe('emv.cloned', None, scope='card', source='chameleon', coverage='unavailable', reason='does_not_fit')
+        return
+    name = store.save('%s/auto/%s-%s-emv.bin' % (OUT, uid, time.strftime('%Y%m%d-%H%M%S')), image)
+    if EMV_CONFIG not in command('CONFIG=?').split(','):
+        say(Line('  Read phase saved: %s. This firmware has no %s, so no slot emulates it.' % (name, EMV_CONFIG),
+                 '  Read phase saved. This firmware has no %s, so no slot emulates it.' % EMV_CONFIG))
+        if s:
+            s.observe('emv.cloned', None, scope='card', source='chameleon', coverage='unavailable', reason='no_config')
+            s.keep(name)
+        return
+    slot = next_slot(every, reader)
+    keep_card(slot, EMV_CONFIG, image)
+    say(Line('  Read phase cloned into slot %d as %s, emulating. Not a working payment card. Saved %s'
+             % (slot, EMV_CONFIG, name),
+             '  Read phase cloned into slot %d as %s, emulating. Not a working payment card.' % (slot, EMV_CONFIG)))
+    if s:
+        s.observe('emv.cloned', slot, 'slot', scope='card', source='chameleon')
+        s.keep(name)
+
+
+def bank_card(card, uid, every, reader, say, s=None): # False if it is another card
+    ppse = emv.select(card, emv.PPSE) or b''
     apps = emv.read_card(card)
     for app in apps:
         say(Line('  %s %s, card %s, valid until %s, %d records' % (app['aid'], app['label'], emv.masked(app['number']),
@@ -731,6 +718,7 @@ def bank_card(card, uid, say, s=None): # False if it is another card
             s.observe('card.type', 'payment_card', scope='card', source='chameleon')
             s.observe('payment.applications', len(apps), 'applications', scope='card', source='card_reader')
             s.keep(name)
+        clone_emv(apps, uid, ppse, getattr(card, 'ats', b''), every, reader, say, s)
     return bool(apps)
 
 NTAG_PAGES = {0x11: 135} # GET_VERSION storage-size byte -> page count. 0x11 = NTAG215 (540 bytes)
@@ -800,11 +788,15 @@ def handle_ntag(uid, say, every, reader, s=None): # full NTAG215 dump into an em
         command('FIELD=0')
 
 def handle_iso(uid, every, reader, say, keys=(), s=None): # clones a DESFire into a slot, logs a bank card. keys: the known ones
+    with apdu.Run(s, 'chameleon', os.path.join(OUT, 'auto')) if s else contextlib.nullcontext():
+        read_iso(uid, every, reader, say, keys, s)
+
+def read_iso(uid, every, reader, say, keys, s):
     try:
         card = IsoCard()
         say(Line('  ISO 14443-4, ATS ' + card.ats.hex().upper(), '  ISO 14443-4'))
         # two kinds of card, and a wrong command may close the connection, so start again between them
-        if not show_desfire(card, uid, keys, every, reader, say, s) and not bank_card(IsoCard(), uid, say, s):
+        if not show_desfire(card, uid, keys, every, reader, say, s) and not bank_card(IsoCard(), uid, every, reader, say, s):
             say('  Not a DESFire and not a bank card.')
             if s:
                 s.observe('card.type', 'iso14443_4_a', scope='card', coverage='unsupported', reason='not_recognized', source='chameleon')
@@ -874,7 +866,7 @@ def auto():
     green = led_blink()
     try:
         command('CONFIG=ISO14443A_READER')
-        say('Auto mode. Hold a card to the device; it reads, clones and logs. Ctrl+C ends it.')
+        say('Auto mode. Hold a card to the device; it reads, clones and logs. Full APDUs are saved beside the dumps, only for your user. Ctrl+C ends it.')
         seen = None
         while True:
             answer = command('CHECK_KEYS 6000')
