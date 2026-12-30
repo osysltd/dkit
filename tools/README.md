@@ -234,6 +234,18 @@ they try a key. Only `y` is a yes; without it the version and the applications a
 shown. Until you answer, the auto mode waits. The log has no numbers of cards and
 no keys.
 
+The menu item **download and accumulate the device log** reads the Chameleon's own log memory —
+what every emulation, reader and sniffer run records: emulated-card commands, authentication
+attempts, the EMV read-phase challenges a cloned card cannot answer (GET PROCESSING OPTIONS,
+GENERATE AC and the like), and the sniffer's reader and card frames — and appends it to a growing
+record on the phone, `~/dkit-data/logs/chameleon-log.jsonl`, with a readable `.txt` beside it. Each
+download flushes the device's volatile log to its non-volatile half, decodes every entry (its
+timestamp, type and bytes, with command APDUs labelled), merges it without repeating what a
+re-download overlaps, then clears the device so logging continues; the device log stops recording
+when its memory is full, so clearing frees it. Set `LOGMODE=MEMORY` first (standalone or over USB)
+to record. Keys, nonces and the session IV are kept in the file but hidden in the readable copy,
+which, like every file under `~/dkit-data`, only your user can read.
+
 A saved MIFARE Classic has a second file, `.meta.json`. It says which bytes the card gave, which
 were calculated, which come from the key search and which could not be read. **Card dumps**
 marks them, so a zero that was never read does not look like a zero of the card.
@@ -270,7 +282,8 @@ duration and status word (SW). Follow-up APDUs for `61xx` and `6Cxx` are separat
 ISO-DEP radio retransmissions are part of the same exchange. If a journal cannot be written,
 no further APDU is sent in that run. A run is limited to 4096 APDUs; start another run to
 continue. Type 2 page operations and raw Chameleon terminal commands are not APDUs and are
-not included. A separate sniffer capture is not decoded into this journal.
+not included. A separate sniffer capture is not decoded into this journal; the device-log
+download above decodes it instead.
 
 The summary says whether execution completed, failed or was interrupted, whether the exchange
 record is complete, and gives each command's status, duration and error. It makes no claim

@@ -132,10 +132,12 @@ ok('4K 7B', ns['clone_config']('18', 'AABBCCDDEEFF00') == 'MF_CLASSIC_4K_7B')
 # the menu only offers what the firmware can do
 full = ns['build_menu']('NONE,ISO14443A_READER,ISO14443A_SNIFF,MF_CLASSIC_1K,MF_DETECTION_1K'.split(','))
 texts = [t for t, _ in full]
-ok('full menu has auto and logins and sniff', all(any(w in t for t in texts) for w in ('auto', 'logins', 'sniffer')), texts)
+ok('full menu has auto and logins', all(any(w in t for t in texts) for w in ('auto', 'logins')), texts)
 ok('full menu has a live sniff item', any('live sniff' in t for t in texts), texts)
+ok('full menu offers the device-log download', any('device log' in t for t in texts), texts)
 bare = [t for t, _ in ns['build_menu'](['NONE', 'MF_CLASSIC_1K'])]
 ok('a bare firmware hides reader items', not any('auto' in t or 'known keys' in t or 'logins' in t or 'sniff' in t for t in bare), bare)
+ok('the device-log download is offered on any firmware', any('device log' in t for t in bare), bare)
 
 # the live sniff stream parser: splits frames, resyncs past junk, keeps a partial tail
 ps = ns['parse_sniff_stream']

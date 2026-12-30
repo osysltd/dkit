@@ -4,7 +4,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folde
 import serial
 from serial.tools import list_ports
 from lib import store
-from lib.cards import apdu, carddump, desfire, desfire_image, emv, emv_image, iso_dep, origins
+from lib.cards import apdu, carddump, chlog, desfire, desfire_image, emv, emv_image, iso_dep, origins
 from lib.session import Session, closed
 
 OUT = os.environ.get('OUT') or os.path.expanduser('~/dkit-data')
@@ -265,20 +265,28 @@ def live_sniff(s=None): # CONFIG=ISO14443A_SNIFF + LOGMODE=LIVE: stream every fr
             if name:
                 s.keep(name)
 
-def download_log(s=None): # the log that the sniffer (CONFIG=ISO14443A_SNIFF) fills
+def device_log(s=None): # download the whole device log, accumulate it on the phone, free the device
     if command('LOGMODE?') == 'OFF':
-        print('Logging is off. Switch it on with LOGMODE=MEMORY, then sniff.')
-        return
+        print('Logging is off on the device. Switch it on with LOGMODE=MEMORY to record new '
+              'activity (emulation, reader and sniffer); downloading now returns only stored data.')
+    command('LOGSTORE')  # flush the volatile part into FRAM so entries in flight are not missed
     raw = receive('LOGDOWNLOAD')
-    if not raw.rstrip(b'\0'):
-        print('The log is empty. Set CONFIG=ISO14443A_SNIFF, hold the device '
-              'between a card and a reader, then download again.')
+    new = list(chlog.decode(raw))
+    if not new:
+        print('The device log is empty. Set LOGMODE=MEMORY, emulate or sniff a card, then download again.')
         return
-    name = store.save(path('sniff', 'bin'), raw)
+    binp = store.save(path('log', 'bin'), raw)  # the raw download, kept as evidence
+    jsonl, text = chlog.paths(OUT)
+    before = chlog.load(jsonl)
+    merged = chlog.accumulate(before, new, time.strftime('%Y-%m-%dT%H:%M:%S'))
+    chlog.write(jsonl, text, merged)
+    command('LOGCLEAR')  # only now that the store is written: free the device so logging continues
+    cats = ', '.join('%s %d' % kv for kv in sorted(chlog.counts(merged).items()))
+    print('Downloaded %d entries, %d new. The phone log now holds %d (%s).\n  Raw: %s\n  Readable: %s'
+          % (len(new), len(merged) - len(before), len(merged), cats, binp, text))
     if s:
-        s.observe('sniffer.log_bytes', len(raw), 'bytes', scope='device_log', source='chameleon')
-        s.keep(name)
-    print('Saved %d bytes: %s\nRead it with the Chameleon log tools or "logtools".' % (len(raw), name))
+        s.observe('device_log.entries', len(merged), 'entries', scope='device_log', source='chameleon')
+        s.keep(binp)
 
 def known_keys(kind): # every dkit key list for this card type (all Proxmark dicts) and your own, without repeats
     found = {}
@@ -932,7 +940,7 @@ def build_menu(configs): # only the items that the firmware on this device can d
         items.append(('check a MIFARE Classic card for known keys', check_keys))
     if 'ISO14443A_SNIFF' in configs:
         items.append(('live sniff to the phone', live_sniff))
-        items.append(('download the sniffer log', download_log))
+    items.append(('download and accumulate the device log', device_log))
     items.append(('type commands', type_commands))
     return items
 
@@ -955,7 +963,7 @@ def main():
             if not n.isdigit() or not 1 <= int(n) <= len(menu):
                 raise Failed('there is no ' + n)
             action = menu[int(n) - 1][1]
-            if action in (save_card, show_logins, check_keys, live_sniff, download_log):
+            if action in (save_card, show_logins, check_keys, live_sniff, device_log):
                 with Session('rfid', 'chameleon', OUT) as s:
                     s.know('adapter_model', 'Chameleon', 'usb_id')
                     s.know('firmware_version', command('VERSION?'), 'device_answer')

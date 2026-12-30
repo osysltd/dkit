@@ -113,7 +113,8 @@ example `DF_SETHDR=ATS 067500810280`, with the names `ATS`, `ATQA`, `ManuID`, `H
 
 The menu shows only what the firmware on the connected device can do: the reader items
 (`auto` and the key check) need `ISO14443A_READER`, recording reader logins needs
-`MF_DETECTION_1K`, and the sniffer log download needs `ISO14443A_SNIFF`.
+`MF_DETECTION_1K`, and the live sniff needs `ISO14443A_SNIFF`. The device-log download
+works on any firmware, since every configuration writes to the same log memory.
 
 `auto: read, clone and log cards` keeps the device in reader mode and waits for a card. When
 one arrives it reads what it can and writes a line to a log in `~/dkit-data/auto`: a MIFARE
@@ -154,9 +155,13 @@ Both are private to the user and can contain secrets. The format and limits are 
 in [APDU journals](../../tools/README.md#more-about-nfc). This records exchanges made by the
 reader, not frames overheard by the sniffer or raw commands typed into the terminal.
 
-`download the sniffer log` instead fetches the log that `ISO14443A_SNIFF` fills in memory
-(`LOGMODE=MEMORY`) and saves it to `~/dkit-data`. Use it for a one-shot capture; for a long
-one use the live sniff above.
+`download and accumulate the device log` instead fetches the whole log memory, which every
+emulation, reader and sniffer run fills while `LOGMODE=MEMORY` (emulated-card commands,
+authentication attempts, the EMV read-phase challenges a cloned card declines, and the sniffer's
+reader and card frames). It decodes each entry, appends it to a growing record on the phone
+(`~/dkit-data/logs/chameleon-log.jsonl` with a readable `.txt`), and clears the device so logging
+can continue. Use it for a one-shot capture or to collect what a slot logged while emulating; for a
+continuous reader-to-card trace use the live sniff above. See the [tools guide](../../tools/README.md#more-about-nfc).
 
 Recording the logins of a MIFARE Classic reader, to calculate its keys, needs the card type
 `MF_DETECTION_1K`. Only the firmware of the RfidResearchGroup has it, so with the firmware
