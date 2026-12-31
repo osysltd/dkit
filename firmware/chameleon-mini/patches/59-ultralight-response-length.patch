@@ -1,0 +1,21 @@
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -993,17 +993,17 @@
+                 if (MFUReadAddress != 0) {
+                     if (BitCount == 0) { // relaunch select protocol
+                         MFUReadAddress = 0; // reset read address
+                         Selected = false;
+                         ReaderState = STATE_IDLE;
+                         Reader14443ACodecStart();
+                         return 0;
+                     }
+-                    bool readPageAgain = (BitCount < 162) || !checkParityBits(Buffer, BitCount);
++                    bool readPageAgain = (BitCount != 162) || !checkParityBits(Buffer, BitCount);
+                     BitCount = removeParityBits(Buffer, BitCount);
+                     if (readPageAgain || ISO14443_CRCA(Buffer, 18)) { // the CRC function should return 0 if everything is ok
+                         MFUReadAddress -= 4;
+                     } else { // everything is ok for this page
+                         memcpy(MFUContents + (MFUReadAddress - 4) * 4, Buffer, 16);
+                     }
+                 } else {
+                     uint16_t RefATQA;

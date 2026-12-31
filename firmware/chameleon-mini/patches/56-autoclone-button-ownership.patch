@@ -1,0 +1,64 @@
+--- a/Firmware/Chameleon-Mini/Button.c
++++ b/Firmware/Chameleon-Mini/Button.c
+@@ -224,16 +224,20 @@
+ }
+ 
+ void ButtonInit(void) {
+     BUTTON_PORT.DIRCLR = BUTTON_MASK;
+     BUTTON_PORT.BUTTON_R_PINCTRL = PORT_OPC_PULLUP_gc;
+     BUTTON_PORT.BUTTON_L_PINCTRL = PORT_OPC_PULLUP_gc;
+ }
+ 
++bool ButtonIsPressed(void) {
++    return (BUTTON_PORT.IN & BUTTON_MASK) != BUTTON_MASK;
++}
++
+ static bool ButtonSuppressed;
+ 
+ void ButtonSuppressUntilRelease(void) {
+     ButtonSuppressed = true;
+ }
+ 
+ void ButtonTick(void) {
+     static uint8_t PressTicks, Pressed;
+--- a/Firmware/Chameleon-Mini/Button.h
++++ b/Firmware/Chameleon-Mini/Button.h
+@@ -40,16 +40,17 @@
+     BUTTON_ACTION_LEFT_LONG,
+ 
+     /* This has to be last element */
+     BUTTON_ACTION_COUNT
+ } ButtonActionEnum;
+ 
+ void ButtonInit(void);
+ void ButtonTick(void);
++bool ButtonIsPressed(void);
+ void ButtonSuppressUntilRelease(void);
+ 
+ void ButtonGetActionList(char *List, uint16_t BufferSize);
+ void ButtonSetActionById(ButtonTypeEnum Type, ButtonActionEnum Action);
+ void ButtonGetActionByName(ButtonTypeEnum Type, char *Action, uint16_t BufferSize);
+ bool ButtonSetActionByName(ButtonTypeEnum Type, const char *Action);
+ 
+ #endif /* BUTTON_H_ */
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -78,17 +78,17 @@
+         /* Bound standalone work even when the terminal timeout is disabled. */
+         if (++ReadTicks == 50) CommandLinePendingTaskBreak();
+         return;
+     }
+     if (++AutoTicks < 10) return;
+     AutoTicks = 0;
+     if (GlobalSettings.ActiveSettingIdx ||
+             GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER ||
+-            CommandLineIsBusy() || XModemIsActive() || LEDFeedbackTicks ||
++            CommandLineIsBusy() || XModemIsActive() || ButtonIsPressed() || LEDFeedbackTicks ||
+             USB_DeviceState == DEVICE_STATE_Configured)
+         return;
+     Automatic = true;
+     CommandExecute("CLONE");
+     if (!CloneRunning) Automatic = false;
+ }
+ 
+ #define COPY_SIZE 32

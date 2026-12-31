@@ -9,6 +9,7 @@ PACKAGES="aircrack-ng"
 ROOT=yes
 
 run() {
+	local result
 	echo "Networks and clients. With a channel it also records, for example a handshake."
 	c="$(ask "Channel, or Enter for all: ")"; number "$c"
 	i="$(external || echo "$WIFI")"
@@ -16,6 +17,11 @@ run() {
 	if [ -n "$c" ]; then
 		record "channel-$c"
 		airodump-ng -c "$c" -w "$F" --output-format pcap,csv "$i"
+		result=$?
+		if [ "$result" != 0 ]; then
+			echo "Airodump did not complete. Partial output: $F" >&2
+			return "$result"
+		fi
 		echo; echo "Saved: $F"
 	else
 		airodump-ng --band abg "$i"

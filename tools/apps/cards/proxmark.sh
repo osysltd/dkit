@@ -117,7 +117,12 @@ pm3_flash() {
 
 pm3_bank_card() { # --incognito: the client would keep the card number in its log otherwise
 	local pm3=("$PM3/bin/proxmark3" --incognito "$1" -c)
-	"${pm3[@]}" "emv reader" || { echo "The card was not read completely. Keep it still on the antenna and try again."; return 1; }
+	local result
+	"${pm3[@]}" "emv reader" || {
+		result=$?
+		echo "The card was not read completely. Keep it still on the antenna and try again."
+		return "$result"
+	}
 	echo "Saving reads the card once more and keeps the full card number."
 	[ "$(ask "Leave the card there and type yes to save it: ")" = yes ] || return 0
 	"${pm3[@]}" "emv scan --qvsdc" && echo "Files are in $PWD"
@@ -146,15 +151,21 @@ run() {
 	echo "  6  write the firmware"
 	echo "  7  bank card (EMV): what it shows without a PIN. This can raise its counter."
 	m="$(ask "Enter = 1: ")"
-	case "$m" in ''|[1-57]) tracked rfid; FACTS+=(--know adapter_model=usb_id=Proxmark3); before="$(mktemp)";; esac
 	case "$m" in
-	''|1) "$PM3/bin/proxmark3" "$port" -c "hf search";;
-	2) "$PM3/bin/proxmark3" "$port" -c "lf search";;
+	''|[1-57])
+		tracked rfid
+		FACTS+=(--know adapter_model=usb_id=Proxmark3)
+		before="$(mktemp)" || return $?
+		;;
+	esac
+	case "$m" in
+	''|1) "$PM3/bin/proxmark3" "$port" -c "hf search"; result=$?;;
+	2) "$PM3/bin/proxmark3" "$port" -c "lf search"; result=$?;;
 	3) "$PM3/bin/proxmark3" "$port" -c "hf mf autopwn"; echo; echo "Files are in $PWD";;
-	4) "$PM3/bin/proxmark3" "$port";;
-	5) "$PM3/bin/proxmark3" "$port" -c "hw version";;
-	6) pm3_flash "$port";;
-	7) pm3_bank_card "$port" || result=1;;
+	4) "$PM3/bin/proxmark3" "$port"; result=$?;;
+	5) "$PM3/bin/proxmark3" "$port" -c "hw version"; result=$?;;
+	6) pm3_flash "$port"; return $?;;
+	7) pm3_bank_card "$port"; result=$?;;
 	*) stop "There is no $m.";;
 	esac
 	[ -n "$before" ] || return 0

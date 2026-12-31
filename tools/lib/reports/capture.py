@@ -12,14 +12,12 @@ LINKS = {1: 'Ethernet', 105: 'Wi-Fi', 119: 'Wi-Fi with Prism header', 127: 'Wi-F
          192: 'PPI', 251: 'Bluetooth LE', 256: 'Bluetooth LE with PHDR header', 187: 'Bluetooth HCI', 201: 'Bluetooth HCI with direction',
          254: 'Bluetooth HCI of this phone'}
 MOST = 16 << 20 # bytes of one packet or block, more is damage
+BLOCK_HEADERS = {3: 4, 5: 12, 6: 20} # simple packet, interface statistics, enhanced packet
 PAUSE = 10 # seconds without a packet that are worth a line
 RADIOTAP = ((8, 8), (1, 1), (1, 1), (4, 2), (2, 2), (1, 1), (1, 1), (2, 2), (2, 2), (2, 2), (1, 1), (1, 1), (1, 1)) # size, alignment of fields 0 to 12
 
 class Damaged(ValueError):
     pass
-
-def is_capture(start):
-    return start[:4] in PCAP or start[:4] == PCAPNG
 
 def signals(link, raw): # [(unit, value)] of one packet
     if link == 256 and len(raw) >= 10:
@@ -92,14 +90,15 @@ class Quality:
         known = [i.dropped for i in self.interfaces if i.dropped is not None]
         return sum(known) if known else None, bool(known) and len(known) == len(self.interfaces)
 
-def pcap(f, start):
+def pcap(f, start, metadata_only):
     order, unit = PCAP[start[:4]]
     if len(start) < 24:
         raise Damaged('its header is not complete')
     q = Quality('pcap')
     one = Interface(struct.unpack_from(order + 'I', start, 20)[0] & 0xFFFF, unit)
     q.interfaces.append(one)
-    f.seek(24)
+    if metadata_only:
+        return q
     while head := f.read(16):
         if len(head) < 16:
             q.tail = 'truncated'
@@ -127,7 +126,7 @@ def options(order, data): # (number, value) of a PCAPNG block
 def counter(order, value):
     return struct.unpack(order + 'Q', value)[0] if len(value) == 8 else 0
 
-def pcapng(f):
+def pcapng(f, metadata_only=False):
     q, order, here = Quality('pcapng'), None, []
     f.seek(0)
     while head := f.read(8):
@@ -148,14 +147,23 @@ def pcapng(f):
         if size < 12 or size % 4 or size > MOST:
             q.tail = 'damaged'
             break
-        body = f.read(size - 8)
-        if len(body) < size - 8:
+        # Stop catalog and full reads at the same damaged block. Only the
+        # fixed header is needed to validate a packet without its payload.
+        length = size - 12
+        if metadata_only and kind != 1:
+            prefix = min(length, BLOCK_HEADERS.get(kind, 0))
+            body = f.read(prefix)
+            f.seek(length - prefix, 1)
+            footer = f.read(4)
+        else:
+            body = f.read(length + 4)
+            body, footer = body[:length], body[length:]
+        if len(footer) < 4:
             q.tail = 'truncated'
             break
-        if struct.unpack_from(order + 'I', body, size - 12)[0] != size:
+        if struct.unpack(order + 'I', footer)[0] != size:
             q.tail = 'damaged'
             break
-        body = body[:-4]
         if kind == 1 and len(body) >= 8:
             unit = 10**6
             for number, value in options(order, body[8:]):
@@ -163,20 +171,22 @@ def pcapng(f):
                     unit = 2 ** (value[0] & 127) if value[0] & 128 else 10 ** min(value[0], 30)
             here.append(Interface(struct.unpack_from(order + 'H', body)[0], unit))
             q.interfaces.append(here[-1])
-        elif kind in (3, 5, 6):
-            need = {3: 4, 5: 12, 6: 20}[kind]
+        elif kind in BLOCK_HEADERS:
             number = struct.unpack_from(order + 'I', body)[0] if kind != 3 and len(body) >= 4 else 0
-            if len(body) < need or number >= len(here):
+            if len(body) < BLOCK_HEADERS[kind] or number >= len(here):
                 q.tail = 'damaged'
                 break
-            one = here[number]
             if kind == 6:
-                high, low, size, original = struct.unpack_from(order + 'IIII', body, 4)
-                if size > len(body) - 20:
+                high, low, captured, original = struct.unpack_from(order + 'IIII', body, 4)
+                if captured > length - 20:
                     q.tail = 'damaged'
                     break
-                one.add(high << 32 | low, size, original, body[20:20 + size])
-                for option, value in options(order, body[20 + (size + 3) // 4 * 4:]):
+            if metadata_only:
+                continue
+            one = here[number]
+            if kind == 6:
+                one.add(high << 32 | low, captured, original, body[20:20 + captured])
+                for option, value in options(order, body[20 + (captured + 3) // 4 * 4:]):
                     if option == 4:
                         one.lost = getattr(one, 'lost', 0) + counter(order, value)
             elif kind == 3: # has no time
@@ -193,11 +203,12 @@ def pcapng(f):
             one.drop(one.lost)
     return q
 
-def quality(path):
-    with open(path, 'rb') as f:
-        start = f.read(24)
-        if start[:4] in PCAP:
-            return pcap(f, start)
-        if start[:4] == PCAPNG:
-            return pcapng(f)
-    raise Damaged('it is no PCAP or PCAPNG file')
+def quality(f, metadata_only=False):
+    """Read an open file from the start. Leave other formats ready to read."""
+    start = f.read(24)
+    if start[:4] in PCAP:
+        return pcap(f, start, metadata_only)
+    if start[:4] == PCAPNG:
+        return pcapng(f, metadata_only)
+    f.seek(0)
+    return None

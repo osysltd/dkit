@@ -34,6 +34,7 @@ class Application:
         self.aid = type4.AID if aid is None else bytes(aid)
         self.label = label
         self.object_id = self.watch_id = self.timer_id = None
+        self.signal_ids = []
         self.registered, self.loop, self.host, self.selected = False, None, None, False
         self.calls = self.sessions = self.selections = self.delivered = self.failed = self.sequence = 0
         self.pending, self.error = set(), None
@@ -130,6 +131,8 @@ class Application:
     def run(self, seconds):
         if type(seconds) not in (int, float) or not 0 < seconds <= 1800:
             raise ValueError('emulation duration must be 1..1800 seconds')
+        if self.timer_id is not None or self.signal_ids:
+            raise RuntimeError('Type 4 runtime cleanup remains incomplete')
         self.loop = self.GLib.MainLoop()
         deadline = time.monotonic() + seconds
         def tick():
@@ -138,32 +141,56 @@ class Application:
                 self.stop()
                 return False
             return True
-        self.timer_id = self.GLib.timeout_add(100, tick)
-        signal_sources = []
         def cancel():
             self.cancelled = True
             self.stop()
             return True
-        if hasattr(self.GLib, 'unix_signal_add'):
-            for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-                signal_sources.append(self.GLib.unix_signal_add(0, number, cancel))
+        failure = None
         try:
+            self.timer_id = self.GLib.timeout_add(100, tick)
+            if hasattr(self.GLib, 'unix_signal_add'):
+                for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                    self.signal_ids.append(self.GLib.unix_signal_add(0, number, cancel))
             if self.error is None and not self.cancelled:
                 self.loop.run()
+            if self.cancelled:
+                raise KeyboardInterrupt
+            if self.error:
+                raise RuntimeError('Type 4 emulation stopped: ' + self.error)
+        except BaseException as error:
+            failure = error
         finally:
-            if self.timer_id is not None:
-                self.GLib.source_remove(self.timer_id)
-                self.timer_id = None
-            for identifier in signal_sources:
-                self.GLib.source_remove(identifier)
+            cleanup_errors = self.remove_sources()
             self.loop = None
-        if self.cancelled:
-            raise KeyboardInterrupt
-        if self.error:
-            raise RuntimeError('Type 4 emulation stopped: ' + self.error)
+        if cleanup_errors:
+            if failure is None:
+                failure = RuntimeError('Type 4 runtime cleanup failed')
+                failure.reader_cleanup_only = True
+            failure.reader_cleanup = 'failed'
+        if failure is not None:
+            raise failure
+
+    def remove_sources(self):
+        """Retain failed owned handles so close() can retry their release."""
+        errors = []
+        if self.timer_id is not None:
+            try:
+                self.GLib.source_remove(self.timer_id)
+            except Exception as error:
+                errors.append(error)
+            else:
+                self.timer_id = None
+        for identifier in self.signal_ids[:]:
+            try:
+                self.GLib.source_remove(identifier)
+            except Exception as error:
+                errors.append(error)
+            else:
+                self.signal_ids.remove(identifier)
+        return errors
 
     def close(self):
-        errors = []
+        errors = self.remove_sources()
         self.stop()
         if self.watch_id is not None:
             try:

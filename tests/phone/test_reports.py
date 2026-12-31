@@ -29,11 +29,17 @@ flat = lambda t: ' '.join(t.split())
 
 # --- captures
 def pcap(packets, order='<', magic=0xA1B2C3D4, link=1): return struct.pack(order + 'IHHiIII', magic, 2, 4, 0, 0, 65535, link) + b''.join(struct.pack(order + 'IIII', s, u, len(d), n or len(d)) + d for s, u, d, n in packets)
-def q(data): return capture.quality(put('q.cap', data))
+def q(data): return capture.quality(io.BytesIO(data))
 plain = [(100, 0, b'abcd', 0), (101, 500000, b'abcd', 9), (100, 900000, b'abcd', 0), (130, 0, b'abcd', 0)]
 for order, magic in (('<', 0xA1B2C3D4), ('>', 0xA1B2C3D4), ('<', 0xA1B23C4D), ('>', 0xA1B23C4D)):
     x = q(pcap(plain, order, magic)); i = x.interfaces[0]
     ok('pcap %s %x' % (order, magic), (x.packets, x.shortened, x.tail, i.backwards, i.pauses, x.dropped, x.seconds) == (4, 1, '', 1, 1, (None, False), 30.0), vars(i))
+    path = put('flags-%s-%x.pcap' % ('le' if order == '<' else 'be', magic),
+               pcap(plain, order, magic, link=0x24000000 | 256))
+    ok('pcap flags do not hide Bluetooth %s %x' % (order, magic),
+       results.read(path).domain == 'bluetooth' and
+       path in {r.path for r, _ in results.catalog(D, 'bluetooth')} and
+       path not in {r.path for r, _ in results.catalog(D, 'wifi')})
 whole = pcap(plain)
 for cut in range(25, len(whole)): x = q(whole[:cut]); ok('cut at %d' % cut, x.tail == ('' if (cut - 24) % 20 == 0 else 'truncated') and x.packets == (cut - 24) // 20)
 ok('damaged size', q(pcap(plain[:1]) + struct.pack('<IIII', 1, 1, 1 << 30, 1)).tail == 'damaged'); ok('only a header', q(pcap([])).seconds is None and q(pcap([])).packets == 0)
@@ -48,6 +54,48 @@ shb = lambda o='<': block(0x0A0D0D0A, struct.pack(o + 'IHHq', 0x1A2B3C4D, 1, 0, 
 idb = lambda link, res=None, o='<': block(1, struct.pack(o + 'HHI', link, 0, 0) + (opt(9, bytes([res]), o) if res is not None else b''), o)
 epb = lambda n, t, d, extra=b'', o='<': block(6, struct.pack(o + 'IIIII', n, t >> 32, t & 0xFFFFFFFF, len(d), len(d)) + d + bytes(-len(d) % 4) + extra, o)
 isb = lambda n, o='<', **c: block(5, struct.pack(o + 'III', n, 0, 0) + b''.join(opt(x, struct.pack(o + 'Q', v), o) for x, v in ((5, c.get('drop')), (7, c.get('system')), (4, c.get('got'))) if v is not None), o)
+for order in '<>':
+    for link in (1, 127, 187, 201, 251, 254, 256):
+        # A later section may introduce a different interface and byte order.
+        other = '>' if order == '<' else '<'
+        data = shb(order) + idb(1, o=order) + epb(0, 1, b'payload', o=order) + shb(other) + idb(link, o=other)
+        path = put('catalog-%s-%d.pcapng' % ('le' if order == '<' else 'be', link), data)
+        domain = 'bluetooth' if link in results.BLUETOOTH_LINKS else 'wifi'
+        ok('pcapng catalog domain %s %d' % (order, link),
+           path in {r.path for r, _ in results.catalog(D, domain)} and
+           path not in {r.path for r, _ in results.catalog(D, 'wifi' if domain == 'bluetooth' else 'bluetooth')})
+class CountedCapture(io.BytesIO):
+    def __init__(self, value):
+        super().__init__(value)
+        self.bytes_read = 0
+
+    def read(self, size=-1):
+        value = super().read(size)
+        self.bytes_read += len(value)
+        return value
+
+large = shb() + idb(1) + epb(0, 1, bytes(8 << 20)) + shb('>') + idb(254, o='>')
+metadata = CountedCapture(large)
+meta_quality = capture.quality(metadata, metadata_only=True)
+ok('catalog skips payload but finds later section', [i.link for i in meta_quality.interfaces] == [1, 254] and
+   metadata.bytes_read < 256 and not meta_quality.tail, (metadata.bytes_read, meta_quality.tail))
+ok('metadata scan detects truncated footer', capture.pcapng(io.BytesIO(large[:-1]), metadata_only=True).tail == 'truncated')
+for label, damaged in (('unknown interface', epb(1, 1, b'x')),
+                       ('invalid length', block(6, struct.pack('<IIIII', 0, 0, 1, 8, 8))),
+                       ('short statistics', block(5, bytes(4))),
+                       ('empty simple packet', block(3, b''))):
+    path = put('damaged-' + label + '.pcapng', shb() + idb(1) + damaged + idb(256))
+    result = results.read(path)
+    ok('catalog stops at ' + label, result.partial and result.domain == 'wifi' and
+       path in {r.path for r, _ in results.catalog(D, 'wifi')} and
+       path not in {r.path for r, _ in results.catalog(D, 'bluetooth')})
+full_capture = put('comparison-full.pcap', pcap(plain))
+short_capture = put('comparison-cut.pcap', pcap(plain)[:25])
+comparison = flat(said(reports.compare, full_capture, short_capture))
+ok('truncated capture comparison caveat', 'Only in the first' in comparison and
+   'what is missing there may still exist' in comparison, comparison)
+ok('complete capture comparison has no caveat',
+   'what is missing there may still exist' not in flat(said(reports.compare, full_capture, full_capture)))
 for o in '<>':
     x = q(shb(o) + idb(127, o=o) + idb(127, 9, o) + epb(0, 10**6, dbm, o=o) + epb(1, 4 * 10**9, db, o=o) + isb(0, o, drop=3, system=2) + isb(0, o, drop=5, system=2, got=9))
     ok('pcapng ' + o, (x.packets, x.seconds, x.dropped, x.tail) == (2, 3.0, (7, False), ''), (x.packets, x.seconds, x.dropped, x.tail))

@@ -1,9 +1,10 @@
 """The serial port of the ButteRFly dongle, and what happens to the dongle when it is closed.
 
-The firmware restarts itself as soon as the DTR line drops, and by default Linux drops it with the last close.
-While it restarts, the dongle refuses thousands of USB transfers. If the port is closed in that moment, the USB driver
-of the X23 can free the same memory twice, and the phone crashes. So the line stays up after a normal end. It still
-drops if a program is killed or the dongle could not be stopped, because the dongle would then go on announcing itself.
+The firmware restarts when DTR drops; Linux normally drops it on the last close.
+A restart during serial-port teardown has triggered an X23 kernel USB allocator
+failure. The exact cause remains unconfirmed. Release attempts to retain DTR even
+if an earlier stop action failed; that does not prove that radio activity stopped.
+If the process ends before release, DTR can still drop and trigger a reset.
 
 As a program: keeps the line up for a program of WHAD that is started next."""
 import glob
@@ -34,7 +35,7 @@ def _drop(fd, wanted):
         now = termios.tcgetattr(fd)
         now[2] = now[2] | termios.HUPCL if wanted else now[2] & ~termios.HUPCL
         termios.tcsetattr(fd, termios.TCSANOW, now)
-    except (OSError, termios.error): # the dongle was unplugged
+    except (OSError, termios.error): # The port setting cannot be verified, including after unplugging.
         pass
 
 
@@ -64,7 +65,7 @@ def hold(owner):
 
 
 def release(owner):
-    """After the dongle was stopped and before its port is closed: it does not restart"""
+    """Attempt to retain DTR before closing this owner's guard handles."""
     with _lock:
         errors = []
         for fd in _held.pop(owner, []):

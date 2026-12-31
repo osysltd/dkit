@@ -1,7 +1,18 @@
 """Caller-only fixture: real PC/SC leases and Native dispatch, no worker process."""
+import importlib.util
+from pathlib import Path
 import threading
 import time
 from lib.cards import apdu, pcsc_ownership as owned, pcsc_worker
+
+
+def load_smart_card():
+    """Import the application without invoking its CLI or sharing its globals between callers."""
+    path = Path(__file__).resolve().parents[2] / 'tools/apps/cards/smart-card.py'
+    spec = importlib.util.spec_from_file_location('smart_card', path)
+    app = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(app)
+    return app
 
 
 class Factory:

@@ -19,8 +19,8 @@ def initialize(action, stage):
         raise ValueError('invalid WHAD initialization stage')
     try:
         return action()
-    except Problem:
-        raise  # Busy or unresolved cleanup already has its own outcome.
+    except (Problem, EOFError):
+        raise  # An interruption, Busy or unresolved cleanup retains its outcome.
     except Exception as error:
         causes, current = [], error
         for _ in range(4):
@@ -105,7 +105,12 @@ class Owner:
             try:
                 self.close()
             except Problem as cleanup:
-                raise Problem('%s; %s' % (type(primary).__name__, cleanup), 'dongle_cleanup_pending') from primary
+                if not isinstance(primary, Exception) or isinstance(primary, EOFError):
+                    primary.bluetooth_cleanup_failure = 'dongle'
+                    raise primary from cleanup
+                failed = Problem('%s; %s' % (type(primary).__name__, cleanup), 'dongle_cleanup_pending')
+                failed.bluetooth_cleanup_failure = 'dongle'
+                raise failed from primary
             raise
 
     def close(self, *before, seconds=4):

@@ -27,6 +27,7 @@ MOCK = r'''
 #define ISR_SHARED void
 #define PSTR(s) (s)
 #define snprintf_P snprintf
+#define strcpy_P strcpy
 #define parity_even_bit(x) ((uint8_t)__builtin_parity((uint8_t)(x)))
 #define BITS_PER_BYTE 8
 
@@ -71,6 +72,7 @@ MOCK = r'''
 #define ADC_CH_INPUTMODE_SINGLEENDED_gc 1
 #define DAC_REFSEL_INT1V_gc 0
 #define ANTENNA_LEVEL_OFFSET 190
+#define CODEC_MAXIMUM_THRESHOLD 0xFFF
 
 typedef struct {
     uint8_t CTRLA, CTRLB, CTRLC, CTRLD, INTCTRLA, INTCTRLB, INTFLAGS;
@@ -190,6 +192,20 @@ void MemoryRecall(void);
 bool MemoryUploadBlock(void *, uint32_t, uint16_t);
 bool MemoryStoreChecked(void);
 bool MemorySettingIsErased(uint8_t);
+bool MemorySettingMatches(uint8_t,uint16_t);
+#define LED_FEEDBACK_GREEN_FIRST 1
+#define DEVICE_STATE_Configured 4
+extern uint8_t LEDFeedbackTicks,USB_DeviceState;
+void LEDFeedback(bool,uint8_t);
+void LEDFeedbackSequence(uint8_t,uint8_t,uint8_t);
+bool CommandLineIsBusy(void);
+bool XModemIsActive(void);
+void CommandLinePendingTaskBreak(void);
+void CommandLinePendingTaskCancel(void);
+void CommandExecute(const char *);
+void ButtonSuppressUntilRelease(void);
+bool ButtonIsPressed(void);
+bool SettingsSetActiveById(uint8_t);
 '''
 
 DEVICE = r'''
@@ -200,6 +216,17 @@ DEVICE = r'''
 #include "Application/PicoPass.h"
 #include "Application/Clone15693.h"
 #define API __attribute__((visibility("default")))
+uint8_t LEDFeedbackTicks,USB_DeviceState;
+void LEDFeedback(bool green,uint8_t count){(void)green;(void)count;}
+void LEDFeedbackSequence(uint8_t r,uint8_t g,uint8_t flags){(void)r;(void)g;(void)flags;}
+bool CommandLineIsBusy(void){return false;}
+bool XModemIsActive(void){return false;}
+void CommandLinePendingTaskBreak(void){}
+void CommandLinePendingTaskCancel(void){}
+void CommandExecute(const char *command){(void)command;}
+void ButtonSuppressUntilRelease(void){}
+bool ButtonIsPressed(void){return false;}
+bool SettingsSetActiveById(uint8_t slot){(void)slot;return true;}
 Timer TCD0, TCE0;
 __typeof__(AWEXC) AWEXC; __typeof__(PORTB) PORTB; __typeof__(ACA) ACA; __typeof__(EVSYS) EVSYS;
 __typeof__(ADCA) ADCA = {.CH1RES = 1290, .CH2RES = 1190}; __typeof__(DACB) DACB;
@@ -219,6 +246,8 @@ static uint8_t fram[32768], flash[4][8192];
 static uint8_t journal[65536];
 static unsigned journal_size;
 static unsigned timer_returned;
+static int reply_command = -1, reply_block, reply_size;
+static uint8_t reply_data[256];
 static void (*world)(void);
 static enum {OFF, READER, ISO15693, ICLASS, SNIFFER} role;
 
@@ -249,6 +278,7 @@ void MemoryFill(uint16_t at, uint8_t value) {assert(at <= sizeof(fram) - 8192); 
 void MemoryRecall(void) {assert(GlobalSettings.ActiveSettingIdx); memcpy(fram, flash[GlobalSettings.ActiveSettingIdx - 1], 8192);}
 bool MemoryUploadBlock(void *in, uint32_t at, uint16_t n) {memcpy(fram + at, in, n); return true;}
 bool MemoryStoreChecked(void) {assert(GlobalSettings.ActiveSettingIdx); memcpy(flash[GlobalSettings.ActiveSettingIdx - 1], fram, 8192); return true;}
+bool MemorySettingMatches(uint8_t slot,uint16_t bytes){assert(bytes&&bytes<=8192);return !memcmp(flash[slot-1],fram,bytes);}
 bool MemorySettingIsErased(uint8_t slot) {
     for (int i = 0; i < 8192; i++) if (flash[slot - 1][i] != 0xFF) return false;
     return true;
@@ -257,6 +287,11 @@ void ConfigurationSetByIdForClone(ConfigurationEnum config) {GlobalSettings.Acti
 void ApplicationReset(void) {}
 void ApplicationSetUid(uint8_t *uid) {(void)uid;}
 uint16_t ApplicationProcess(uint8_t *frame, uint16_t count) {
+    if (role == ISO15693 && count > 1 && frame[1] == reply_command &&
+            (reply_block < 0 || (count > 2 && frame[count - 3] == reply_block))) {
+        memcpy(frame, reply_data, reply_size);
+        return reply_size;
+    }
     return role == ICLASS ? PicoPassAppProcess(frame, count) : ISO15693TagAppProcess(frame, count);
 }
 void ISO15693AppendCRC(uint8_t *frame, uint16_t n) {
@@ -359,6 +394,23 @@ API unsigned log_size(void) {return journal_size;}
 API int static_load(void) {return loadmod && subcarrier_mode == CODEC_SUBCARRIERMOD_OFF;}
 API unsigned timers_returned(void) {return timer_returned;}
 API void read_only(int on) {ActiveConfiguration.ReadOnly = on;}
+API void reply(int command, int block, const uint8_t *data, int count) {
+    assert(count >= 0 && count <= 254);
+    reply_command = command; reply_block = block; reply_size = count;
+    memcpy(reply_data, data, count);
+}
+API unsigned threshold(unsigned signal, unsigned noise, unsigned pulses) {
+    ADCA.CH1RES = signal; ADCA.CH2RES = noise;
+    Reader15693SniffStart();
+    if (pulses) isr_func_CODEC_TIMER_LOADMOD_CCA_VECT();
+    if (pulses > 1) isr_func_CODEC_TIMER_LOADMOD_CCA_VECT();
+    unsigned value = DACB.CH0DATA;
+    Reader15693SniffStop();
+    return value;
+}
+API unsigned checksum(const uint8_t *data, unsigned count) {
+    return ISO15693CRC(data, count, 0xFFFF);
+}
 API void field_off(void) {CodecReaderFieldStop();}
 API void uid(int set, uint8_t *bytes) {
     if (role == ICLASS) (set ? PicoPassSetUid : PicoPassGetUid)(bytes);

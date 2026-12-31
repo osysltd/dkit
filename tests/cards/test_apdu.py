@@ -238,7 +238,15 @@ with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.Stri
         ok('Chameleon chained reply unchanged', card(bytes.fromhex('00A4040001AA00')) == b'abcd\x90\0')
     value, events = read(cham)
     ok('Chameleon journals each wire APDU', len(value['steps']) == 2 and events[3]['command'] == '00C0000002')
-    ok('both transports share one format', results.read(phone.result).format == results.read(cham.result).format == 'apdu_result')
+    with apdu.Run(None, 'pcsc', folder) as pcsc:
+        apdu.exchange(COMMAND, lambda: REPLY)
+    catalog = {item.path: item.source for item, _ in results.catalog(folder, 'nfc')}
+    reports = [(source, results.read(saved.result)) for saved, source in
+               ((phone, 'nfc'), (cham, 'chameleon'), (pcsc, 'smart-card'))]
+
+for source, report in reports:
+    ok('Reports identifies the ' + source + ' APDU result',
+       report.format == 'apdu_result' and report.source == catalog.get(report.path) == source)
 
 print('%d checks, %d failed' % (checks, bad))
 sys.exit(bool(bad))

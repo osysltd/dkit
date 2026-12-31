@@ -466,7 +466,19 @@ class PairedClient:
         self.bus, self.adapter, self.address, self.patience = bus, adapter, address, patience
         self.generation, self.mtu, self.path = 0, 23, find(bus, adapter, address)
         self.stop = bus.listen(BLUEZ, OBJECTS, None, self.moved)
-        self.connect()
+        try:
+            self.connect()
+        except BaseException as primary:
+            try:
+                self.close()
+            except Exception as cleanup:
+                if not isinstance(primary, Exception) or isinstance(primary, EOFError):
+                    primary.bluetooth_cleanup_failure = 'connection'
+                    raise primary from cleanup
+                failed = Problem('The failed Bluetooth connection could not be released.', 'connection_cleanup_failed')
+                failed.bluetooth_cleanup_failure = 'connection'
+                raise failed from primary
+            raise
 
     def moved(self, _path, values):
         if isinstance(values[0], str) and values[0].startswith(self.path + '/service'):
@@ -499,11 +511,13 @@ class PairedClient:
         self.bus.wait(5, lambda: not self.device('Connected'))
 
     def close(self):
-        self.stop()
         try:
-            self.disconnect()
-        except gatt.Lost:
-            pass # the device is not known any more
+            self.stop()
+        finally:
+            try:
+                self.disconnect()
+            except gatt.Lost:
+                pass # the device is not known any more
 
     def attributes(self):
         found, services, values = self.bus.objects(), {}, {}

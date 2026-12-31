@@ -1,11 +1,4 @@
 # Private preparation and rollback for the paired kernel/source build trees.
-tree_lock() {
-	[ -d "$W" ] && [ ! -L "$W" ] || { echo "Unsafe build workspace: $W" >&2; return 1; }
-	[ ! -L "$W/.build.lock" ] || { echo "Linked build lock" >&2; return 1; }
-	if [ "$(readlink /proc/self/fd/9 2>/dev/null || :)" != "$W/.build.lock" ]; then exec 9>"$W/.build.lock"; fi
-	flock -n 9 || { echo "Another build owns $W" >&2; return 1; }
-}
-
 tree_recover() {
 	local path had_k had_src name had
 	[ ! -L "$W/.tree-recovery" ] || return 1
@@ -30,7 +23,7 @@ tree_recover() {
 }
 
 tree_begin() {
-	tree_lock
+	workspace_lock
 	tree_recover
 	TREE_STAGE=$(mktemp -d "$W/.tree.XXXXXXXX")
 	trap 'tree_finish $?' EXIT

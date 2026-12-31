@@ -10,7 +10,7 @@ def _path(folder, kind, extension):
 
 SNIFF_NAMES = {0x44: 'reader', 0x45: 'reader+parity', 0x46: 'card', 0x47: 'card+parity'}
 GENERIC = 0x10
-DIAGNOSTIC = re.compile(rb'SNIFF [RC] (?:PARTIAL bits=[0-9]{1,4} reason=(?:overflow|record_length)|'
+DIAGNOSTIC = re.compile(rb'SNIFF [RC] (?:PARTIAL bits=[0-9]{1,4} reason=(?:overflow|record_length|damaged)|'
                         rb'LOST reason=buffer_busy|PREFIX offset=[0-9]{1,3} [0-9A-F]{0,128})')
 
 def parse_sniff_stream(buf): # (remaining bytes, list of (code, tick, data)); resyncs past junk
@@ -33,7 +33,7 @@ def live_sniff(port, command, ask, OUT, put_back, serial_error, s=None): # CONFI
     before_cfg, before_log = command('CONFIG?'), command('LOGMODE?')
     tty = sys.stdout.isatty()
     count, diagnostics, incomplete = 0, 0, False
-    buf, recent, binp, txtp, full, lost = b'', [], None, None, None, None
+    buf, recent, binp, txtp, write_error, lost = b'', [], None, None, None, None
     warning = store.low_space(OUT)
 
     def redraw(): # the ring view: clear the screen and reprint the last `show` frames
@@ -60,7 +60,11 @@ def live_sniff(port, command, ask, OUT, put_back, serial_error, s=None): # CONFI
             else:
                 print('Live sniff to the phone. Raw stream, frames and diagnostics are saved. Ctrl+C ends it.' + (' WARNING: ' + warning if warning else ''))
             while True:
-                chunk = port.read(256)
+                try:
+                    chunk = port.read(256)
+                except serial_error as error:
+                    lost = error  # Preserve the disconnect even if closing an output also fails.
+                    break
                 if not chunk:
                     continue
                 fb.write(chunk)
@@ -89,25 +93,31 @@ def live_sniff(port, command, ask, OUT, put_back, serial_error, s=None): # CONFI
         pass
     except OSError as e:
         if isinstance(e, serial_error):
-            if not txtp: # nothing was recorded yet
-                raise
-            lost = e # raised again below, after what was recorded is in the record of this run
-        else:
-            full = e
+            raise
+        write_error = e
     finally:
         put_back(s, 'LOGMODE=' + (before_log or 'OFF'), 'CONFIG=' + before_cfg)
-    if full:
-        print('\nThe recording ended because it could not be written: %s.' % full.strerror)
+    if write_error:
+        print('\nThe recording ended because it could not be written: %s.' % (write_error.strerror or 'I/O error'))
     if lost or buf and (buf[0] in SNIFF_NAMES or buf[0] == GENERIC):
         incomplete = True
-    print('\n%d frames. %d diagnostics. Saved:\n  %s\n  %s' % (count, diagnostics, binp, txtp))
+    outputs = [name for name in (binp, txtp) if name]
+    summary = '\n%d frames. %d diagnostics.' % (count, diagnostics)
+    if outputs:
+        summary += (' Partial files:' if write_error else ' Saved:') + '\n  ' + '\n  '.join(outputs)
+    print(summary)
     if s:
-        limited = {'coverage': 'partial', 'reason': 'write_failed' if full else 'sniff_loss'} if full or incomplete else {}
+        limited = {}
+        if write_error:
+            s.execution = 'failed'
+            limited = {'coverage': 'partial', 'reason': 'write_failed'}
+        elif incomplete:
+            limited = {'coverage': 'partial', 'reason': 'sniff_loss'}
         s.observe('sniffer.frames', count, 'frames', scope='recording', source='chameleon', **limited)
-        s.observe('sniffer.diagnostics', diagnostics, 'records', scope='recording', source='chameleon')
-        for name in (binp, txtp):
-            if name:
-                s.keep(name)
+        s.observe('sniffer.diagnostics', diagnostics, 'records', scope='recording', source='chameleon',
+                  **(limited if write_error else {}))
+        for name in outputs:
+            s.keep(name)
     if lost:
         raise lost
 

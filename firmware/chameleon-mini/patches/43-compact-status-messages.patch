@@ -1,0 +1,167 @@
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -440,73 +440,85 @@
+ #endif
+ #if defined(CONFIG_MF_DESFIRE_SUPPORT) && !defined(DISABLE_DESFIRE_TERMINAL_COMMANDS)
+     {
+         .Command        = Name_SET_HEADER,
+         .ExecFunc       = NO_FUNCTION,
+         .ExecParamFunc  = NO_FUNCTION,
+         .SetFunc        = CommandDESFireSetHeaderProperty,
+         .GetFunc        = NO_FUNCTION
+     },
+ #endif
+     {
+         /* This has to be last element */
+         .Command    = Name_LIST_END,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     }
+ };
+ 
+-#define STATUS_TABLE_ENTRY(Id, Text) \
+-  { Id, STRINGIFY(Id) ":" Text }
++/* Status text has its exact length in flash, just like command names. */
++#define STATUS_TEXT(Id, Text) STRINGIFY(Id) ":" Text
++static const char Status_COMMAND_INFO_OK_ID[] PROGMEM = STATUS_TEXT(COMMAND_INFO_OK_ID, COMMAND_INFO_OK);
++static const char Status_COMMAND_INFO_OK_WITH_TEXT_ID[] PROGMEM = STATUS_TEXT(COMMAND_INFO_OK_WITH_TEXT_ID, COMMAND_INFO_OK_WITH_TEXT);
++static const char Status_COMMAND_INFO_XMODEM_WAIT_ID[] PROGMEM = STATUS_TEXT(COMMAND_INFO_XMODEM_WAIT_ID, COMMAND_INFO_XMODEM_WAIT);
++static const char Status_COMMAND_ERR_UNKNOWN_CMD_ID[] PROGMEM = STATUS_TEXT(COMMAND_ERR_UNKNOWN_CMD_ID, COMMAND_ERR_UNKNOWN_CMD);
++static const char Status_COMMAND_ERR_INVALID_USAGE_ID[] PROGMEM = STATUS_TEXT(COMMAND_ERR_INVALID_USAGE_ID, COMMAND_ERR_INVALID_USAGE);
++static const char Status_COMMAND_ERR_INVALID_PARAM_ID[] PROGMEM = STATUS_TEXT(COMMAND_ERR_INVALID_PARAM_ID, COMMAND_ERR_INVALID_PARAM);
++static const char Status_COMMAND_INFO_FALSE_ID[] PROGMEM = STATUS_TEXT(COMMAND_INFO_FALSE_ID, COMMAND_INFO_FALSE);
++static const char Status_COMMAND_INFO_TRUE_ID[] PROGMEM = STATUS_TEXT(COMMAND_INFO_TRUE_ID, COMMAND_INFO_TRUE);
++static const char Status_COMMAND_ERR_TIMEOUT_ID[] PROGMEM = STATUS_TEXT(COMMAND_ERR_TIMEOUT_ID, COMMAND_ERR_TIMEOUT);
++
++#define STATUS_TABLE_ENTRY(Id) \
++  { Id, Status_##Id }
+ 
+ typedef struct {
+     CommandStatusIdType Id;
+-    CommandStatusMessageType Message;
++    const char *Message;
+ } CommandStatusType;
+ 
+ static const CommandStatusType PROGMEM StatusTable[] = {
+-    STATUS_TABLE_ENTRY(COMMAND_INFO_OK_ID, COMMAND_INFO_OK),
+-    STATUS_TABLE_ENTRY(COMMAND_INFO_OK_WITH_TEXT_ID, COMMAND_INFO_OK_WITH_TEXT),
+-    STATUS_TABLE_ENTRY(COMMAND_INFO_XMODEM_WAIT_ID, COMMAND_INFO_XMODEM_WAIT),
+-    STATUS_TABLE_ENTRY(COMMAND_ERR_UNKNOWN_CMD_ID, COMMAND_ERR_UNKNOWN_CMD),
+-    STATUS_TABLE_ENTRY(COMMAND_ERR_INVALID_USAGE_ID, COMMAND_ERR_INVALID_USAGE),
+-    STATUS_TABLE_ENTRY(COMMAND_ERR_INVALID_PARAM_ID, COMMAND_ERR_INVALID_PARAM),
+-    STATUS_TABLE_ENTRY(COMMAND_INFO_FALSE_ID, COMMAND_INFO_FALSE),
+-    STATUS_TABLE_ENTRY(COMMAND_INFO_TRUE_ID, COMMAND_INFO_TRUE),
+-    STATUS_TABLE_ENTRY(COMMAND_ERR_TIMEOUT_ID, COMMAND_ERR_TIMEOUT),
++    STATUS_TABLE_ENTRY(COMMAND_INFO_OK_ID),
++    STATUS_TABLE_ENTRY(COMMAND_INFO_OK_WITH_TEXT_ID),
++    STATUS_TABLE_ENTRY(COMMAND_INFO_XMODEM_WAIT_ID),
++    STATUS_TABLE_ENTRY(COMMAND_ERR_UNKNOWN_CMD_ID),
++    STATUS_TABLE_ENTRY(COMMAND_ERR_INVALID_USAGE_ID),
++    STATUS_TABLE_ENTRY(COMMAND_ERR_INVALID_PARAM_ID),
++    STATUS_TABLE_ENTRY(COMMAND_INFO_FALSE_ID),
++    STATUS_TABLE_ENTRY(COMMAND_INFO_TRUE_ID),
++    STATUS_TABLE_ENTRY(COMMAND_ERR_TIMEOUT_ID),
+ };
+ 
+ uint16_t TerminalBufferIdx = 0;
+ 
+ void (*CommandLinePendingTaskTimeout)(void) = NO_FUNCTION;  // gets called on Timeout
+ const char *CommandLinePendingTaskTimeoutMessage = NULL; // optional fixed PROGMEM reply
+ static bool TaskPending = false;
+ static uint16_t TaskPendingSince;
+ 
+ static const char *GetStatusMessageP(CommandStatusIdType StatusId) {
+     uint8_t i;
+ 
+     for (i = 0; i < ARRAY_COUNT(StatusTable); i++) {
+         if (pgm_read_byte(&StatusTable[i].Id) == StatusId)
+-            return StatusTable[i].Message;
++            return pgm_read_ptr(&StatusTable[i].Message);
+     }
+ 
+     return (void *) 0;
+ }
+ 
+ static CommandStatusIdType CallCommandFunc(
+     const CommandEntryType *CommandEntry, char CommandDelimiter, char *pParam) {
+     char *pTerminalBuffer = (char *) TerminalBuffer;
+     CommandStatusIdType Status = COMMAND_ERR_INVALID_USAGE_ID;
+ 
+     /* Retire the previous pending owner before registering a new handler. */
+     CommandLinePendingTaskBreak();
+ 
+     /* Call appropriate function depending on CommandDelimiter */
+     if (CommandDelimiter == CHAR_GET_MODE) {
+         CommandGetFuncType GetFunc = pgm_read_ptr(&CommandEntry->GetFunc);
+         if (GetFunc != NO_FUNCTION) {
+             Status = GetFunc(pTerminalBuffer);
+         }
+     } else if (CommandDelimiter == CHAR_SET_MODE) {
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.h
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.h
+@@ -1,63 +1,61 @@
+ 
+ 
+ #ifndef COMMANDS_H_
+ #define COMMANDS_H_
+ 
+ #include "../Common.h"
+ 
+-#define MAX_STATUS_LENGTH           32
+ 
+ 
+ #define COMMAND_INFO_OK_ID              100
+ #define COMMAND_INFO_OK                 "OK"
+ #define COMMAND_INFO_OK_WITH_TEXT_ID    101
+ #define COMMAND_INFO_OK_WITH_TEXT       "OK WITH TEXT"
+ #define COMMAND_INFO_XMODEM_WAIT_ID     110
+ #define COMMAND_INFO_XMODEM_WAIT        "WAITING FOR XMODEM"
+ #define COMMAND_INFO_FALSE_ID			      120
+ #define COMMAND_INFO_FALSE			        "FALSE"
+ #define COMMAND_INFO_TRUE_ID			      121
+ #define COMMAND_INFO_TRUE			          "TRUE"
+ #define COMMAND_ERR_UNKNOWN_CMD_ID      200
+ #define COMMAND_ERR_UNKNOWN_CMD         "UNKNOWN COMMAND"
+ #define COMMAND_ERR_INVALID_USAGE_ID    201
+ #define COMMAND_ERR_INVALID_USAGE       "INVALID COMMAND USAGE"
+ #define COMMAND_ERR_INVALID_PARAM_ID    202
+ #define COMMAND_ERR_INVALID_PARAM       "INVALID PARAMETER"
+ #define COMMAND_ERR_TIMEOUT_ID		      203
+ #define COMMAND_ERR_TIMEOUT			        "TIMEOUT"
+ 
+ // this is just for the CommandLine module to know that this is a timeout command:
+ #define TIMEOUT_COMMAND				          255
+ 
+ 
+ #define COMMAND_CHAR_TRUE           '1'
+ #define COMMAND_CHAR_FALSE          '0'
+ #define COMMAND_CHAR_SUGGEST		    '?' /* <CMD>=? for help */
+ 
+ #define COMMAND_UID_BUFSIZE         32
+ 
+ #define COMMAND_IS_SUGGEST_STRING(x) ( ((x)[0] == COMMAND_CHAR_SUGGEST) && ((x)[1] == '\0') )
+ 
+ typedef uint8_t CommandStatusIdType;
+-typedef const char CommandStatusMessageType[MAX_STATUS_LENGTH];
+ 
+ typedef CommandStatusIdType(*CommandExecFuncType)(char *OutMessage);
+ typedef CommandStatusIdType(*CommandExecParamFuncType)(char *OutMessage, const char *InParams);
+ typedef CommandStatusIdType(*CommandSetFuncType)(char *OutMessage, const char *InParam);
+ typedef CommandStatusIdType(*CommandGetFuncType)(char *OutParam);
+ 
+ typedef struct {
+     const char *Command; /* PROGMEM name, read through pgm_read_ptr */
+     CommandExecFuncType ExecFunc;
+     CommandExecParamFuncType ExecParamFunc;
+     CommandSetFuncType SetFunc;
+     CommandGetFuncType GetFunc;
+ } CommandEntryType;
+ 
+ #define COMMAND_VERSION       "VERSION"
+ CommandStatusIdType CommandGetVersion(char *OutParam);
+ 
+ #define COMMAND_CONFIG        "CONFIG"
+ CommandStatusIdType CommandGetConfig(char *OutParam);
+ CommandStatusIdType CommandSetConfig(char *OutMessage, const char *InParam);

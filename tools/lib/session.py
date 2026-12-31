@@ -6,7 +6,7 @@
 #
 # Scripts use it as a program, see main(). Required operation records fail closed;
 # explicitly optional observations remain best effort.
-import argparse, contextlib, errno, hashlib, json, os, pathlib, platform, re, secrets, stat, sys, time
+import argparse, contextlib, datetime, errno, hashlib, json, os, pathlib, platform, re, secrets, stat, sys, time
 if __name__ == '__main__': # started as a program, not imported
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from lib import store
@@ -74,6 +74,14 @@ def started(pid): # when this process started, so that a number that is used aga
 def writer(pid=None):
     pid = pid or os.getpid()
     return {'pid': pid, 'started': started(pid), 'boot': boot_id(), 'monotonic': time.monotonic()}
+
+def valid_writer(who):
+    """Recovery requires a complete identity before checking whether the owner is alive."""
+    return (isinstance(who, dict) and set(who) == {'pid', 'started', 'boot', 'monotonic'}
+            and type(who['pid']) is int and who['pid'] > 0
+            and type(who['started']) is int and who['started'] >= 0
+            and isinstance(who['boot'], str) and bool(who['boot'])
+            and is_number(who['monotonic']) and 0 <= who['monotonic'] <= sys.float_info.max)
 
 def alive(who):
     return (isinstance(who, dict) and isinstance(who.get('pid'), int) and who.get('started') is not None
@@ -360,8 +368,15 @@ def checked_manifest(value, name):
     for key, allowed in (('execution', EXECUTION), ('cleanup', CLEANUP), ('coverage', COVERAGE)):
         one_of(value.get(key), allowed, key)
     for key in ('start_utc', 'end_utc'):
-        if value.get(key) is not None and not (isinstance(value[key], str) and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', value[key])):
+        stamp = value.get(key)
+        if stamp is None:
+            continue
+        if not (isinstance(stamp, str) and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', stamp)):
             raise Damaged('%s is no time' % key)
+        try:
+            datetime.datetime.strptime(stamp, '%Y-%m-%dT%H:%M:%SZ')
+        except ValueError:
+            raise Damaged('%s is no time' % key) from None
     if value.get('elapsed_seconds') is not None and not is_number(value['elapsed_seconds']):
         raise Damaged('elapsed_seconds is no number')
     if value.get('tool_version') is not None and not isinstance(value['tool_version'], str):
@@ -426,7 +441,9 @@ def details(root, name):
             problems.append(str(e))
         try:
             found = load(os.path.join(folder, 'observations.json')).get('observations')
-            for o in found if isinstance(found, list) else ():
+            if not isinstance(found, list):
+                raise Damaged('observations.json has no observations list')
+            for o in found:
                 if not isinstance(o, dict):
                     raise Damaged('an observation is damaged')
                 observations.append(observation(o.get('code'), o.get('value'), o.get('unit'), o.get('scope'), o.get('coverage'),

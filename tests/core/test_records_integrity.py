@@ -208,5 +208,57 @@ exec bash "$1" reports verify "$2"''', 'fixture', str(ROOT / 'tools/dkit.sh'), r
     result = report([], broken=True)
     ok('malformed manifest CLI exits one', result.returncode == 1 and 'Traceback' not in result.stderr, result)
 
+    # Calendar-invalid metadata must be isolated before a viewer formats it.
+    report([baseline])
+    unaffected_id = report.record_id
+    result = report([baseline])
+    healthy_id = report.record_id
+    healthy_path = root / 'sessions' / healthy_id / 'manifest.json'
+    valid_manifest = json.loads(healthy_path.read_text())
+    for key in ('start_utc', 'end_utc'):
+        for value in ('2026-19-01T00:00:00Z', '2026-02-29T00:00:00Z',
+                      '2026-01-01T29:00:00Z', '2026-04-31T00:00:00Z'):
+            manifest = {**valid_manifest, key: value}
+            healthy_path.write_text(json.dumps(manifest))
+            problems = []
+            found = session.summaries(str(root), problems=problems)
+            ok('invalid %s %s is isolated' % (key, value),
+               healthy_id not in {m['id'] for m in found} and
+               unaffected_id in {m['id'] for m in found} and
+               any(name == healthy_id and key in message for name, message in problems))
+            shown = subprocess.run([sys.executable, str(ROOT / 'tools/apps/phone/reports.py'),
+                                    'show', healthy_id], env={**os.environ, 'OUT': str(root)},
+                                   capture_output=True, text=True, timeout=20)
+            ok('invalid calendar show is controlled', shown.returncode != 0 and
+               'Traceback' not in shown.stderr, shown)
+    listed = subprocess.run([sys.executable, str(ROOT / 'tools/apps/phone/reports.py'), 'list'],
+                            env={**os.environ, 'OUT': str(root)}, capture_output=True, text=True, timeout=20)
+    ok('actual list isolates malformed metadata and retains healthy records',
+       listed.returncode == 0 and unaffected_id[:8] in listed.stdout and
+       'Traceback' not in listed.stderr, listed)
+    healthy_path.write_text(json.dumps({**valid_manifest, 'start_utc': None, 'end_utc': None}))
+    ok('null timestamps remain supported',
+       session.details(str(root), healthy_id)[0]['start_utc'] is None)
+    healthy_path.write_text(json.dumps({**valid_manifest, 'start_utc': '2024-02-29T00:00:00Z'}))
+    ok('valid leap day remains supported',
+       session.details(str(root), healthy_id)[0]['start_utc'] == '2024-02-29T00:00:00Z')
+    healthy_path.write_text(json.dumps(valid_manifest))
+    for payload in ({}, {'observations': None}, {'observations': {}},
+                    {'observations': 7}, {'observations': 'invalid'}):
+        observations_path = root / 'sessions' / healthy_id / 'observations.json'
+        observations_path.write_text(json.dumps({'schema_version': 1, **payload}))
+        verified = subprocess.run([sys.executable, str(ROOT / 'tools/apps/phone/reports.py'),
+                                   'verify', healthy_id], env={**os.environ, 'OUT': str(root)},
+                                  capture_output=True, text=True, timeout=20)
+        ok('malformed observations fail evidence verification: %r' % payload,
+           verified.returncode == 2 and 'observations list' in verified.stdout and
+           'Verified: 1' in verified.stdout, verified)
+    observations_path.write_text(json.dumps({'schema_version': 1, 'observations': []}))
+    ok('valid empty observation list remains accepted',
+       session.details(str(root), healthy_id)[3] == [])
+    verified = subprocess.run([sys.executable, str(ROOT / 'tools/apps/phone/reports.py'), 'verify', healthy_id],
+                              env={**os.environ, 'OUT': str(root)}, capture_output=True, text=True, timeout=20)
+    ok('actual verify accepts valid empty observations with verified artifact', verified.returncode == 0, verified)
+
 print('%d checks, %d failed' % (checks, failed))
 sys.exit(bool(failed))

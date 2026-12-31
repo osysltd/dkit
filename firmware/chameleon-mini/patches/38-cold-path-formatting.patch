@@ -1,0 +1,53 @@
+--- a/Firmware/Chameleon-Mini/Codec/ISO15693.c
++++ b/Firmware/Chameleon-Mini/Codec/ISO15693.c
+@@ -622,6 +622,14 @@
+     DACB.CTRLC = DAC_REFSEL_INT1V_gc; /* like the converter that measures the signal */
+ }
+ 
++/* Keep the diagnostic template in flash and share its formatting between both directions. */
++static void SniffPartial(char Side) {
++    char Text[sizeof("SNIFF C PARTIAL bits=0 reason=damaged")];
++    strcpy_P(Text, PSTR("SNIFF C PARTIAL bits=0 reason=damaged"));
++    Text[6] = Side;
++    LogEntry(LOG_INFO_GENERIC, Text, sizeof(Text) - 1);
++}
++
+ /* A request is written down while the answer arrives. Bare ends of frame are only listened to. */
+ static void SniffTask(void) {
+     static bool Listening;
+@@ -629,7 +637,7 @@
+         Flags.DemodFinished = 0;
+         Listening = (ByteCount || Flags.SlotMarker) && !Flags.InvalidFrame;
+         if (Flags.InvalidFrame)
+-            LogEntry(LOG_INFO_GENERIC, "SNIFF R PARTIAL bits=0 reason=damaged", sizeof("SNIFF R PARTIAL bits=0 reason=damaged") - 1);
++            SniffPartial('R');
+         if (ByteCount) {
+             LEDHook(LED_CODEC_RX, LED_PULSE);
+             LogEntry(LOG_INFO_CODEC_SNI_READER_DATA, CodecBuffer, ByteCount);
+@@ -645,7 +653,7 @@
+         if (Count >= 0)
+             LogEntry(LOG_INFO_CODEC_SNI_CARD_DATA, CodecBuffer2, Count);
+         else if (Count == READER15693_DAMAGED)
+-            LogEntry(LOG_INFO_GENERIC, "SNIFF C PARTIAL bits=0 reason=damaged", sizeof("SNIFF C PARTIAL bits=0 reason=damaged") - 1);
++            SniffPartial('C');
+         StartISO15693Demod();
+     }
+ }
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -118,9 +118,11 @@
+ }
+ 
+ void StandaloneCloneText(char *text, uint8_t size, bool stored, uint8_t slot) {
+-    if (stored) snprintf_P(text, size, PSTR("Cloned to slot %u"), slot);
+-    else if (slot == STANDALONE_CLONE_INCOMPLETE) snprintf_P(text, size, PSTR("Card left before it was read, nothing stored"));
+-    else if (slot) snprintf_P(text, size, PSTR("Clone storage failed; slot %u needs review"), slot);
+-    else snprintf_P(text, size, PSTR("No erased non-reader slot available"));
++    const char *Format;
++    if (stored) Format = PSTR("Cloned to slot %u");
++    else if (slot == STANDALONE_CLONE_INCOMPLETE) Format = PSTR("Card left before it was read, nothing stored");
++    else if (slot) Format = PSTR("Clone storage failed; slot %u needs review");
++    else Format = PSTR("No erased non-reader slot available");
++    snprintf_P(text, size, Format, slot);
+ }
+ #endif

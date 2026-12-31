@@ -170,6 +170,20 @@ class Run:
             execution, reason, self.code = 'failed', getattr(error, 'reason', None) or 'internal_error', getattr(error, 'code', None) or FAILED
             if isinstance(error, Problem):
                 self.say(str(error))
+        # A constructor may fail before its caller can register a close action.
+        # Recoverable backend errors are sometimes wrapped; keep that evidence.
+        current, seen = error, set()
+        for _ in range(8):
+            if current is None or id(current) in seen:
+                break
+            seen.add(id(current))
+            failed = getattr(current, 'bluetooth_cleanup_failure', None)
+            if failed in ('connection', 'obex_session', 'local_capture', 'dongle'):
+                resource = {'kind': 'session', 'name': failed, 'state': 'failed'}
+                if resource not in self.value['cleanup']['resources']:
+                    self.value['cleanup']['resources'].append(resource)
+                self.value['cleanup']['status'] = 'failed'
+            current = current.__cause__
         cleanup = self.value['cleanup']['status']
         if cleanup in ('failed', 'unknown'):
             self.code = FAILED

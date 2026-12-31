@@ -1,0 +1,69 @@
+--- a/Firmware/Chameleon-Mini/Codec/ISO14443-2A.c
++++ b/Firmware/Chameleon-Mini/Codec/ISO14443-2A.c
+@@ -164,57 +164,64 @@
+             /* Determine if we did not receive a multiple of 8 bits.
+              * If this is the case, right-align the remaining data and
+              * store it into the buffer. */
+             uint8_t RemainingBits = BitCount % 8;
+             if (RemainingBits != 0) {
+                 uint8_t NewDataRegister = DataRegister;
+ 
+                 while (RemainingBits++ < 8) {
+                     /* Pad with zeroes to right-align. */
+                     NewDataRegister >>= 1;
+                 }
+ 
+-                /* TODO: Prevent buffer overflow */
++                /* A partial final byte fits below the data/parity boundary. */
+                 *CodecBufferPtr = NewDataRegister;
+             }
+ 
+             /* Signal, that we have finished sampling */
+             Flags.DemodFinished = 1;
+         } else {
+             /* Otherwise, we check the two sample bits from the bit before. */
+             uint8_t BitSample = SampleRegister & 0xC;
+             uint8_t Bit = 0;
+ 
+             if (BitSample != (0x0 << 2)) {
+                 /* We have a valid bit. decode and process it. */
+                 if (BitSample & (0x1 << 2)) {
+                     /* 01 sequence or 11 sequence -> This is a zero bit */
+                     Bit = 0;
+                 } else {
+                     /* 10 sequence -> This is a one bit */
+                     Bit = 1;
+                 }
+ 
+                 if (StateRegister == DEMOD_DATA_BIT) {
++                    if (BitCount == ISO14443A_BUFFER_PARITY_OFFSET * 8) {
++                        /* Discard the whole oversized frame, including its valid prefix. */
++                        CODEC_TIMER_SAMPLING.CTRLA = TC_CLKSEL_OFF_gc;
++                        CODEC_TIMER_SAMPLING.INTCTRLB = TC_CCAINTLVL_OFF_gc;
++                        BitCount = 0;
++                        Flags.DemodFinished = 1;
++                        return;
++                    }
+                     /* This is a data bit, so shift it into the data register and
+                      * hold a local copy of it. */
+                     uint8_t NewDataRegister = DataRegister >> 1;
+                     NewDataRegister |= (Bit ? 0x80 : 0x00);
+                     DataRegister = NewDataRegister;
+ 
+                     /* Update bitcount */
+                     uint16_t NewBitCount = ++BitCount;
+                     if ((NewBitCount & 0x07) == 0) {
+                         /* We have reached a byte boundary! Store the data register. */
+-                        /* TODO: Prevent buffer overflow */
+                         *CodecBufferPtr++ = NewDataRegister;
+ 
+                         /* Store bit for determining FDT at EOC and enable parity
+                          * handling on next bit. */
+                         StateRegister = DEMOD_PARITY_BIT;
+                     }
+ 
+                 } else if (StateRegister == DEMOD_PARITY_BIT) {
+                     /* This is a parity bit. Store it */
+                     *ParityBufferPtr++ = Bit;
+                     StateRegister = DEMOD_DATA_BIT;
+                 } else {

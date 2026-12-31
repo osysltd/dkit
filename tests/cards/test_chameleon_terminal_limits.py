@@ -27,6 +27,7 @@ HEADER = r'''
 #define INLINE static inline
 #define strcmp_P strcmp
 #define pgm_read_byte(p) (*(const char *)(p))
+#define pgm_read_ptr(p) (*(p))
 #define IS_COMMAND_DELIMITER(c) ((c) == '?' || (c) == '=' || (c) == ' ' || (c) == '\0')
 #define STATUS_MESSAGE_TRAILER "\r\n"
 #define OPTIONAL_ANSWER_TRAILER "\r\n"

@@ -37,8 +37,8 @@ class DriverBuilds(unittest.TestCase):
             if (ROOT / "drivers" / extra).exists():
                 shutil.copy(ROOT / "drivers" / extra, drivers)
         self.script(drivers / "toolchain/kernel.sh",
-                    'W="%s"\nRELEASE=test-kernel\nHOST_PATH=$PATH\n'
-                    'COMMIT=0123456789abcdef\nverify_inputs() { return 0; }' % self.work)
+                    '. "%s/drivers/toolchain/kernel.sh"\nexport PATH="$HOST_PATH"\nW="%s"\nRELEASE=test-kernel\nHOST_PATH=$PATH\n'
+                    'COMMIT=0123456789abcdef\nverify_inputs() { return 0; }' % (ROOT, self.work))
         self.script(drivers / "toolchain/03-unpack.sh", "exit 0")
         (self.work / "k").mkdir()
         (self.work / "k/Module.symvers").write_text("0x1234 provided vmlinux EXPORT_SYMBOL\n")
@@ -94,7 +94,8 @@ class DriverBuilds(unittest.TestCase):
         script.parent.mkdir(parents=True)
         shutil.copy(ROOT / "drivers/wlan_mt6789/build/04-build.sh", script)
         shutil.copy(ROOT / "drivers/wlan_mt6789/build/tree.sh", script.parent)
-        self.script(self.root / "drivers/toolchain/kernel.sh", 'W="%s"\nverify_inputs() { return 0; }' % self.work)
+        self.script(self.root / "drivers/toolchain/kernel.sh",
+                    '. "%s/drivers/toolchain/kernel.sh"\nexport PATH="$HOST_PATH"\nW="%s"\nverify_inputs() { return 0; }' % (ROOT, self.work))
         module = self.work / "k/drivers/misc/mediatek/connectivity/wlan/core/gen4m/wlan_drv_gen4m_6789.ko"
         module.parent.mkdir(parents=True)
         module.write_text("stale compiler output")

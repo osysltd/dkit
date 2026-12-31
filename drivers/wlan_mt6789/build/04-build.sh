@@ -3,7 +3,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../../toolchain/kernel.sh"
 . "$(dirname "$0")/tree.sh"
-tree_lock
+workspace_lock
 tree_recover
 name=${1:?usage: 04-build.sh NAME [make-option] [log-lines]}
 [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Invalid output name" >&2; exit 2; }

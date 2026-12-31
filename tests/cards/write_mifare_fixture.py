@@ -50,6 +50,7 @@ uint16_t Reader_FWT;
 static void (*CommandLinePendingTaskTimeout)(void);
 static const char *CommandLinePendingTaskTimeoutMessage;
 static bool TaskPending;
+static void StandaloneCloneObserve(bool present) {(void)present;}
 static uint16_t TaskPendingSince;
 static unsigned crypt_bits, nibbles, byte_calls;
 static uint8_t setup_key[6];
@@ -291,11 +292,11 @@ static void timeout_cases(void) {
         assert(dispatch(CommandExecParamWriteMf,params)==TIMEOUT_COMMAND);
         if(phase) assert(authenticate(wire,false,true));
         if(phase==2) {wire[0]=ack(10);assert(Reader14443A_ReadMf(wire,4)==162);}
-        Timeout();done(false);
+        Timeout(true);done(false);
         CommandLinePendingTaskBreak();assert(replies==1);
     }
     reset();assert(dispatch(CommandExecParamReadMf,"600401A0A1A2A3A4A5")==TIMEOUT_COMMAND);
-    Timeout();assert(!strcmp(output,"203:TIMEOUT\r\n")&&replies==1);
+    Timeout(true);assert(!strcmp(output,"203:TIMEOUT\r\n")&&replies==1);
     assert(!CommandLinePendingTaskTimeoutMessage&&!TaskPending);
 }
 static void replacement(void) {}
@@ -307,7 +308,7 @@ static void replace_callback(void) {
 static void reentrant(void) {
     reset();TaskPending=true;CommandLinePendingTaskTimeout=replace_callback;
     CommandLinePendingTaskTimeoutMessage="WRITEFAILED";
-    Timeout();assert(TaskPending&&CommandLinePendingTaskTimeout==replacement);
+    Timeout(true);assert(TaskPending&&CommandLinePendingTaskTimeout==replacement);
     assert(!strcmp(CommandLinePendingTaskTimeoutMessage,"NEW"));
     assert(replies==1&&!strcmp(output,"101:OK WITH TEXT\r\nWRITEFAILED\r\n"));
     TaskPending=false;CommandLinePendingTaskBreak();

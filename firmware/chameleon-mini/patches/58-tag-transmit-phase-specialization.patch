@@ -1,0 +1,204 @@
+--- a/Firmware/Chameleon-Mini/Codec/ISO14443-2A.c
++++ b/Firmware/Chameleon-Mini/Codec/ISO14443-2A.c
+@@ -251,105 +251,116 @@
+  * interrupt can observe a torn two-byte pointer. Auto/custom specialization
+  * removes mode tests from the per-half-bit deadline. */
+ static void TagTxData0Auto(void);
+ static void TagTxData0Custom(void);
+ static void TagTxLastDataAuto(void);
+ static void TagTxLastDataCustom(void);
+ static void TagTxData1Auto(void);
+ static void TagTxData1Custom(void);
+ static void TagTxParity0Auto(void);
+ static void TagTxParity0Custom(void);
+ static void TagTxParity1Auto(void);
+ static void TagTxParity1Custom(void);
+-static void TagTxStart1Auto(void);
+-static void TagTxStart1Custom(void);
++static void TagTxLastData1Auto(void);
++static void TagTxLastData1Custom(void);
++static void TagTxStart1(void);
+ static void TagTxStop0(void);
+ static void TagTxStop1(void);
+ static void TagTxFinish(void);
+ 
+ INLINE void TagTxData(bool custom, bool last) {
+     if (DataRegister & 1) {
+         CodecSetLoadmodState(true);
+         if (!custom) {
+             if (last) {
+                 TxParityLatch = ~ParityRegister;
+             } else {
+                 ParityRegister = ~ParityRegister;
+             }
+         }
+     } else {
+         CodecSetLoadmodState(false);
+         if (!custom && last) {
+             TxParityLatch = ParityRegister;
+         }
+     }
+     if (last) {
+         if (custom) {
+-            TxParityLatch = *ParityBufferPtr;
++            volatile uint8_t *next = ParityBufferPtr;
++            uint8_t parity = *next++;
++            ParityBufferPtr = next;
++            TxParityLatch = parity;
+         }
+-        /* Retire a full byte on its final DATA0 half; partial bytes skip parity. */
+-        uint16_t remaining = TxBytesLeft - 1;
+-        TxBytesLeft = remaining;
+-        TxHasMore = (uint8_t)remaining | (uint8_t)(remaining >> 8);
+-    }
+-    isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxData1Custom : TagTxData1Auto;
++        /* DATA1 for a complete byte is specialized; prepare the next byte now. */
++        TxBitsLeft = TX_FULL_BYTE_COUNT;
++        isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxLastData1Custom : TagTxLastData1Auto;
++    } else {
++        isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxData1Custom : TagTxData1Auto;
++    }
+ }
+ static ISR_SHARED TagTxData0Auto(void) {
+     TagTxData(false, false);
+ }
+ static ISR_SHARED TagTxData0Custom(void) {
+     TagTxData(true, false);
+ }
+ 
+ static ISR_SHARED TagTxLastDataAuto(void) {
+     TagTxData(false, true);
+ }
+ static ISR_SHARED TagTxLastDataCustom(void) {
+     TagTxData(true, true);
+ }
+ 
+ INLINE void TagTxData1(bool custom) {
+     uint8_t data = DataRegister;
+     CodecSetLoadmodState(!(data & 1));
+     DataRegister = data >> 1;
+     uint8_t left = TxBitsLeft - TX_BIT_COUNT_UNIT;
+     TxBitsLeft = left;
+-    if (left >= TX_BIT_COUNT_UNIT) {
+-        if (left == TX_BIT_COUNT_UNIT) {
+-            isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxLastDataCustom : TagTxLastDataAuto;
+-        } else {
+-            isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxData0Custom : TagTxData0Auto;
+-        }
++    if (left > TX_BIT_COUNT_UNIT) {
++        isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxData0Custom : TagTxData0Auto;
+     } else if (left & TX_PARTIAL_FLAG) {
+         isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = TagTxStop0;
+     } else {
+-        /* Prepare the normal next-byte count while this half has spare cycles. */
+-        TxBitsLeft = TX_FULL_BYTE_COUNT;
+-        isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxParity0Custom : TagTxParity0Auto;
++        /* Complete bytes reach their specialized DATA1 through LastData0. */
++        isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxLastDataCustom : TagTxLastDataAuto;
+     }
+ }
+ static ISR_SHARED TagTxData1Auto(void) {
+     TagTxData1(false);
+ }
+ static ISR_SHARED TagTxData1Custom(void) {
+     TagTxData1(true);
+ }
+ 
++INLINE void TagTxLastData1(bool custom) {
++    uint8_t data = DataRegister;
++    CodecSetLoadmodState(!(data & 1));
++    DataRegister = data >> 1;
++    uint16_t remaining = TxBytesLeft - 1;
++    TxBytesLeft = remaining;
++    TxHasMore = (uint8_t)remaining | (uint8_t)(remaining >> 8);
++    isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxParity0Custom : TagTxParity0Auto;
++}
++static ISR_SHARED TagTxLastData1Auto(void) {
++    TagTxLastData1(false);
++}
++static ISR_SHARED TagTxLastData1Custom(void) {
++    TagTxLastData1(true);
++}
++
+ INLINE void TagTxParity0(bool custom) {
+     CodecSetLoadmodState(TxParityLatch != 0);
+-    if (custom) {
+-        volatile uint8_t *parity = ParityBufferPtr;
+-        ParityBufferPtr = parity + 1;
+-    }
+-    /* The final DATA0 already decremented TxBytesLeft. Only its last byte
++    /* The final DATA1 already decremented TxBytesLeft. Only its last byte
+      * can override the next-byte count prepared by DATA1. */
+     if (TxBytesLeft == 1) {
+         TxBitsLeft = TxLastBits;
+     }
+     if (!custom) {
+         ParityRegister = 0xFF;
+     }
+     isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxParity1Custom : TagTxParity1Auto;
+ }
+ static ISR_SHARED TagTxParity0Auto(void) {
+     TagTxParity0(false);
+ }
+@@ -368,32 +379,27 @@
+     uint8_t data = *next++;
+     CodecBufferPtr = next;
+     DataRegister = data;
+     isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = custom ? TagTxData0Custom : TagTxData0Auto;
+ }
+ static ISR_SHARED TagTxParity1Auto(void) {
+     TagTxParity1(false);
+ }
+ static ISR_SHARED TagTxParity1Custom(void) {
+     TagTxParity1(true);
+ }
+ 
+-static ISR_SHARED TagTxStart1Auto(void) {
++static ISR_SHARED TagTxStart1(void) {
+     CodecSetLoadmodState(false);
+-    isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = TagTxData0Auto;
+-}
+-
+-static ISR_SHARED TagTxStart1Custom(void) {
+-    CodecSetLoadmodState(false);
+-    isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = TagTxData0Custom;
++    isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = (TxCustom & 1) ? TagTxData0Custom : TagTxData0Auto;
+ }
+ 
+ static ISR_SHARED TagTxStop0(void) {
+     CodecSetLoadmodState(false);
+     isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = TagTxStop1;
+ }
+ 
+ static ISR_SHARED TagTxStop1(void) {
+     CodecSetLoadmodState(false);
+     isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = TagTxFinish;
+ }
+ 
+@@ -401,25 +407,25 @@
+     CODEC_TIMER_LOADMOD.CTRLA = TC_CLKSEL_OFF_gc;
+     CODEC_TIMER_LOADMOD.INTCTRLA = 0;
+     CodecSetSubcarrier(CODEC_SUBCARRIERMOD_OFF, ISO14443A_SUBCARRIER_DIVIDER);
+     isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = isr_ISO14443_2A_CODEC_TIMER_LOADMOD_OVF_VECT;
+     Flags.LoadmodFinished = 1;
+ }
+ 
+ ISR_SHARED isr_ISO14443_2A_CODEC_TIMER_LOADMOD_OVF_VECT(void) {
+     if (StateRegister == LOADMOD_START) {
+         CodecSetLoadmodState(true);
+         CodecStartSubcarrier();
+         CODEC_TIMER_LOADMOD.PER = ISO14443A_BIT_RATE_CYCLES / 2 - 1;
+-        isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = (TxCustom & 1) ? TagTxStart1Custom : TagTxStart1Auto;
++        isr_func_CODEC_TIMER_LOADMOD_OVF_VECT = TagTxStart1;
+     } else if (StateRegister == LOADMOD_FDT) {
+         CODEC_TIMER_LOADMOD.PER = ISO14443A_BIT_GRID_CYCLES - 1;
+     }
+ }
+ 
+ void ISO14443ACodecInit(void) {
+     /* Initialize some global vars and start looking out for reader commands */
+     Flags.DemodFinished = 0;
+     Flags.LoadmodFinished = 0;
+ 
+     isr_func_TCD0_CCC_vect = &isr_Reader14443_2A_TCD0_CCC_vect;
+     isr_func_CODEC_DEMOD_IN_INT0_VECT = &isr_ISO14443_2A_TCD0_CCC_vect;

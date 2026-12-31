@@ -84,7 +84,7 @@ class Readiness(unittest.TestCase):
                  patch.object(nfc.time, 'monotonic', side_effect=lambda: runtime.now), \
                  patch.object(nfc.nfc_lifecycle.session, 'settle'):
                 if error:
-                    with self.assertRaisesRegex(RuntimeError, error):
+                    with self.assertRaisesRegex(RuntimeError, error) as raised:
                         with lease:
                             nfc.nfcd_transport.host_mode(lease)
                 else:
@@ -95,6 +95,8 @@ class Readiness(unittest.TestCase):
             self.assertFalse(pathlib.Path(lease.state_path).exists())
             self.assertEqual([name for name, options in runtime.calls][-2:],
                              ['ReleaseTechs', 'ReleaseMode'])
+            if error:
+                return raised.exception
 
     def test_ready_state_returns_without_waiting(self):
         runtime = Runtime([adapter(True, 8)])
@@ -161,7 +163,9 @@ class Readiness(unittest.TestCase):
                 runtime.bus.signal_unsubscribe = unsubscribe
                 errors = io.StringIO()
                 with contextlib.redirect_stderr(errors):
-                    self.exercise(runtime, 'primary query failed')
+                    primary = self.exercise(runtime, 'primary query failed')
+                self.assertEqual(getattr(primary, 'reader_cleanup', None), 'failed')
+                self.assertFalse(getattr(primary, 'reader_cleanup_only', False))
                 self.assertEqual(runtime.removed, [19])
                 self.assertEqual(runtime.unsubscribed, [17])
                 self.assertIn('NFC readiness cleanup failed', errors.getvalue())
@@ -178,8 +182,18 @@ class Readiness(unittest.TestCase):
         runtime.bus.signal_unsubscribe = unsubscribe
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
-            self.exercise(runtime, 'NFC readiness cleanup failed')
+            failure = self.exercise(runtime, 'NFC readiness cleanup failed')
+        self.assertEqual(getattr(failure, 'reader_cleanup', None), 'failed')
+        self.assertTrue(getattr(failure, 'reader_cleanup_only', False))
         self.assertIn('subscription cleanup failed', errors.getvalue())
+
+    def test_cleanup_diagnostic_cannot_replace_the_primary_error(self):
+        runtime = Runtime([RuntimeError('primary query failed')])
+        with patch.object(runtime.glib, 'source_remove', side_effect=RuntimeError('timer failed')), \
+             patch('builtins.print', side_effect=OSError('diagnostic unavailable')):
+            primary = self.exercise(runtime, 'primary query failed')
+        self.assertEqual(getattr(primary, 'reader_cleanup', None), 'failed')
+        self.assertEqual(runtime.unsubscribed, [17])
 
     def test_readiness_query_obeys_remaining_dbus_timeout(self):
         connection = types.SimpleNamespace(call_sync=lambda *args: calls.append(args) or

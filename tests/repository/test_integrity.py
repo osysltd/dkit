@@ -339,7 +339,7 @@ class Integrity(unittest.TestCase):
         toolchain.mkdir(parents=True)
         shutil.copyfile(ROOT / "drivers/toolchain/02-get.sh", toolchain / "02-get.sh")
         (toolchain / "kernel.sh").write_text(
-            'W="$TEST_BUILD"\nHOST_PATH=$PATH\nverify_inputs() { [ "$1" = drivers/toolchain ]; }\n')
+            '. "%s/drivers/toolchain/kernel.sh"\nexport PATH="$HOST_PATH"\nW="$TEST_BUILD"\nverify_inputs() { [ "$1" = drivers/toolchain ]; }\n' % ROOT)
         (toolchain / "source-manifest.json").write_text(json.dumps({"packages": [dict(
             **record("input.deb", OLD), url="https://example.invalid/unreachable")]}))
         cache = self.root / "kernel cache/dl"
@@ -362,8 +362,8 @@ class Integrity(unittest.TestCase):
         tools.mkdir(parents=True)
         shutil.copy(ROOT / "drivers/build-all.sh", drivers)
         (tools / "kernel.sh").write_text(
-            'W="$(dirname "$D")/scratch"\nHOST_PATH=$PATH\n'
-            'verify_inputs() { echo "$X23_OFFLINE $GIT_NO_LAZY_FETCH $1"; return 1; }\n')
+            '. "%s/drivers/toolchain/kernel.sh"\nexport PATH="$HOST_PATH"\nW="$(dirname "$D")/scratch"\n'
+            'verify_inputs() { echo "$X23_OFFLINE $GIT_NO_LAZY_FETCH $1"; return 1; }\n' % ROOT)
         fake = self.root / "id"
         fake.write_text("#!/bin/sh\necho 0\n")
         fake.chmod(0o755)

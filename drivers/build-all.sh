@@ -18,10 +18,7 @@ for a in "$@"; do
 	case "$a" in --update) UPDATE=yes;; --offline) NET=no;; *) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 1;; esac
 done
 [ "$(id -u)" = 0 ] || { echo "Run it as root"; exit 1; }
-mkdir -p "$W"
-[ ! -L "$W" ] && [ -O "$W" ] || { echo "Unsafe workspace: $W"; exit 1; }
-exec 9>"$W/.build.lock"
-flock -n 9 || { echo "Another driver build owns $W"; exit 1; }
+workspace_lock
 export X23_OFFLINE=no
 if [ "$NET" = no ]; then
 	export X23_OFFLINE=yes GIT_NO_LAZY_FETCH=1

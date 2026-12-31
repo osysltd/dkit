@@ -76,7 +76,7 @@ session_end() { # exit code, what became of the temporary changes
 	local how=completed start f n=0 files=() flags=() result
 	[ "$SESSION_REQUIRED" != yes ] || flags=(--required)
 	if [ -z "$SESSION" ]; then [ "$SESSION_REQUIRED" != yes ]; return; fi
-	[ "$1" = 0 ] || how=failed
+	case "$1" in 0) ;; 130) how=interrupted;; *) how=failed;; esac
 	[ -z "$CLOSED" ] || how=interrupted
 	for start in "${MADE[@]}"; do
 		for f in "$start"*; do [ ! -f "$f" ] || { files+=(--keep "$f"); n=$((n + 1)); }; done

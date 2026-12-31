@@ -1,0 +1,63 @@
+--- a/Firmware/Chameleon-Mini/Codec/Reader15693.c
++++ b/Firmware/Chameleon-Mini/Codec/Reader15693.c
+@@ -45,14 +45,22 @@
+ static void ReceiveSync(void);
+ static void ReceiveHalf(void);
+ 
++static uint16_t AboveOffset(uint16_t Level) {
++    return Level > ANTENNA_LEVEL_OFFSET ? Level - ANTENNA_LEVEL_OFFSET : 0;
++}
++
++static void SetThreshold(uint16_t Level) {
++    DACB.CH0DATA = Level > CODEC_MAXIMUM_THRESHOLD ? CODEC_MAXIMUM_THRESHOLD : Level;
++}
++
+ /* The level of a foreign field is not known, so the sniffer starts right above the silence and follows
+  * the first pulses. Steps and inputs are those of the sniffer by ceres-c. */
+ static void FollowPulses(void) {
+     if (CODEC_TIMER_LOADMOD.CCA == 1) {
+-        DACB.CH0DATA = Floor + (Floor >> 2);
++        SetThreshold(Floor + (Floor >> 2));
+         CODEC_TIMER_LOADMOD.CCA = 3;
+     } else {
+-        DACB.CH0DATA = ADCA.CH1RES - ANTENNA_LEVEL_OFFSET;
++        SetThreshold(AboveOffset(ADCA.CH1RES));
+         CODEC_TIMER_LOADMOD.INTCTRLB = 0;
+     }
+ }
+@@ -60,7 +68,7 @@
+ static void ExpectPulses(void) {
+     if (!Sniffing)
+         return;
+-    DACB.CH0DATA = Floor + (Floor >> 3);
++    SetThreshold(Floor + (Floor >> 3));
+     CODEC_TIMER_LOADMOD.CCA = 1;
+     CODEC_TIMER_LOADMOD.INTFLAGS = TC0_CCAIF_bm;
+     CODEC_TIMER_LOADMOD.INTCTRLB = TC_CCAINTLVL_HI_gc;
+@@ -201,8 +209,8 @@
+     CountPulses(AC_HYSMODE_LARGE_gc);
+     isr_func_CODEC_TIMER_LOADMOD_CCA_VECT = FollowPulses;
+     for (uint8_t i = 0; i < 128; i++)
+-        Sum += ADCA.CH2RES - ANTENNA_LEVEL_OFFSET;
+-    Floor = Sum >> 7;
++        Sum += ADCA.CH2RES;
++    Floor = AboveOffset(Sum >> 7);
+     ADCA.EVCTRL = ADC_SWEEP_01_gc;
+     Sniffing = true;
+     BufferPtr = CodecBuffer2;
+--- a/Firmware/Chameleon-Mini/Application/ISO15693-A.c
++++ b/Firmware/Chameleon-Mini/Application/ISO15693-A.c
+@@ -12,12 +12,11 @@
+ //Refer to ISO/IEC 15693-3:2001 page 41
+ uint16_t ISO15693CRC(const void *FrameBuf, uint16_t FrameBufSize, uint16_t Preset) {
+     uint16_t reg = Preset;
+-    uint16_t i;
+     uint8_t j;
+ 
+     const uint8_t *DataPtr = FrameBuf;
+ 
+-    for (i = 0; i < FrameBufSize; i++) {
++    while (FrameBufSize--) {
+         reg = reg ^ *DataPtr++;
+         for (j = 0; j < 8; j++) {
+             if (reg & 0x0001) {

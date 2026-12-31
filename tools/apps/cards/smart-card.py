@@ -1,6 +1,6 @@
 # Reads a chip card in a USB reader through pcscd. The PIN of a card with keys is optional:
 # you type it here, and it is never saved.
-import argparse, os, pathlib, re, subprocess, sys, time
+import argparse, os, pathlib, re, shlex, subprocess, sys, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
 from lib import store
 from lib.cards import apdu, emv, ndef, opensc_runtime, pcsc_capture, pcsc_ownership, pcsc_transport, private_input
@@ -259,14 +259,16 @@ def read_report(reader, card, s, record):
               **({'coverage': 'partial', 'reason': 'discovery_incomplete'} if discovery['coverage'] == 'partial' else {}))
     if names:
         # Specialist inventory only: list the payment directory, never GPO or read records.
-        # General EMV reading lives in Cards (dkit cards --backend pcsc --profile emv).
+        # General EMV reading lives in the explicitly consented Cards read command.
         show('Kind    bank card')
         for name in names:
             record.observe('application.' + name.hex(), value={'aid': name.hex().upper()})
             show('  Payment application present.', '  Payment application %s' % name.hex().upper())
         show('  This reader lists the directory only; it sends no GPO and reads no records.')
-        show('  Read it explicitly with Cards: dkit cards --backend pcsc --profile emv.',
-             '  Read it explicitly with Cards: dkit cards --backend pcsc --profile emv --reader "%s"' % reader)
+        command = 'dkit cards read --backend pcsc --profile emv --reader %s --allow-state-change'
+        show('  GPO can change card counters; starting an explicit read requires your consent.')
+        show('  Read it explicitly with Cards: ' + command % '"exact PC/SC reader name"',
+             '  Read it explicitly with Cards: ' + command % shlex.quote(str(reader)))
         s.observe('card.type', 'payment_card', scope='card', source='card_reader')
         s.observe('payment.applications', len(names), 'applications', scope='configured_or_directory_applications',
                   source='card_reader',
@@ -306,20 +308,21 @@ def read_report(reader, card, s, record):
             if what == 'PINs' and count:
                 details += ask_pin(text, lambda message: show('    Protected object captured.', message) if message.startswith('    ') else show(message))
 
-try:
-    main()
-except KeyboardInterrupt:
-    sys.exit('\nStopped.')
-except pcsc_ownership.Busy as e:
-    print('The selected reader is busy.', file=sys.stderr)
-    if hasattr(e, 'pcsc_cleanup'):
-        print('PC/SC cleanup failed.', file=sys.stderr)
-    sys.exit(4)
-except pcsc_ownership.TransportError as e:
-    if hasattr(e, 'pcsc_cleanup'):
-        print('PC/SC cleanup failed.', file=sys.stderr)
-    sys.exit('The card was pulled out or stopped answering: %s' % e)
-except Exception as e:
-    if 'pcsc' in type(e).__module__.lower() or 'smartcard' in type(e).__module__:
-        sys.exit('The smart card service does not answer: %s' % e)
-    raise
+if __name__ == '__main__':
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit('\nStopped.')
+    except pcsc_ownership.Busy as e:
+        print('The selected reader is busy.', file=sys.stderr)
+        if hasattr(e, 'pcsc_cleanup'):
+            print('PC/SC cleanup failed.', file=sys.stderr)
+        sys.exit(4)
+    except pcsc_ownership.TransportError as e:
+        if hasattr(e, 'pcsc_cleanup'):
+            print('PC/SC cleanup failed.', file=sys.stderr)
+        sys.exit('The card was pulled out or stopped answering: %s' % e)
+    except Exception as e:
+        if 'pcsc' in type(e).__module__.lower() or 'smartcard' in type(e).__module__:
+            sys.exit('The smart card service does not answer: %s' % e)
+        raise

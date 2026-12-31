@@ -127,15 +127,9 @@ class Lease:
                     or not isinstance(value['owner'], str) or len(value['owner']) != 32
                     or any(char not in '0123456789abcdef' for char in value['owner'])):
                 raise ValueError()
-            for identity in (value['holder'], value['worker']):
-                if identity is not None and (not isinstance(identity, dict) or set(identity) != {'pid', 'started', 'boot', 'monotonic'}
-                        or type(identity['pid']) is not int or identity['pid'] <= 0
-                        or type(identity['started']) is not int or identity['started'] < 0
-                        or type(identity['monotonic']) not in (int, float)
-                        or not math.isfinite(identity['monotonic']) or identity['monotonic'] < 0
-                        or not isinstance(identity['boot'], str) or not identity['boot']):
-                    raise ValueError()
-            if value['holder'] is None:
+            if not session.valid_writer(value['holder']):
+                raise ValueError()
+            if value['worker'] is not None and not session.valid_writer(value['worker']):
                 raise ValueError()
             return value
         except (ValueError, UnicodeError, RecursionError):
@@ -153,7 +147,7 @@ class Lease:
                 raise Quarantined('PC/SC recovery record changed')
             value = {'v': 1, 'uid': os.getuid(), 'reader': self.key, 'owner': self.owner,
                      'holder': session.writer(), 'worker': None}
-            if value['holder']['started'] is None or not value['holder']['boot']:
+            if not session.valid_writer(value['holder']):
                 raise Quarantined('PC/SC owner identity is unavailable')
         if pid is not None:
             value['worker'] = session.writer(pid)
@@ -161,6 +155,8 @@ class Lease:
                 # The inherited flock covers a short child exit race; keep
                 # the durable holder record until its cleanup is verified.
                 return False
+            if not session.valid_writer(value['worker']):
+                raise Quarantined('PC/SC worker identity is unavailable')
         store.replace(str(self.path), json.dumps(value, separators=(',', ':')))
         self._active = True
         return True
@@ -224,15 +220,16 @@ class _Channel:
         try:
             parent.setblocking(False)
             lease.begin()
-            self.process = _spawn_worker(child.fileno(), lease.fd)
             self.socket = parent
+            self.process = _spawn_worker(child.fileno(), lease.fd)
             lease.begin(self.process.pid)
-        except BaseException:
-            parent.close()
+        except BaseException as error:
             if self.process is None:
+                parent.close()
                 lease.confirmed_close()
-            else:
-                self.stop()
+            elif not self.stop():
+                # stop() owns the socket and needs it for the close acknowledgement.
+                error.pcsc_cleanup = {'status': 'failed', 'errors': self.errors or ('UnconfirmedCleanup',)}
             raise
         finally:
             child.close()
@@ -520,7 +517,9 @@ def inventory(*, timeout=5, lock_dir=None):
         finally:
             clean = channel.close()
         if not clean:
-            raise TransportError('PC/SC inventory cleanup failed')
+            error = TransportError('PC/SC inventory cleanup failed')
+            error.pcsc_cleanup = {'status': 'failed', 'errors': channel.errors}
+            raise error
         return result
 
 

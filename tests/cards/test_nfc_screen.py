@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
-from lib.cards import nfc_lifecycle
+from lib.cards import apdu, nfc_lifecycle, reader
 
 
 class Desktop:
@@ -149,15 +149,69 @@ class Screen(unittest.TestCase):
         inhibitor.close()
         self.assertEqual(sum(method == 'Uninhibit' for _, method, _ in desktop.calls), 1)
 
+    def test_failed_acquisition_cleanup_marks_the_primary_and_preserves_it(self):
+        desktop = Desktop()
+        desktop.locked = [True]
+        desktop.fail_close = True
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(RuntimeError, 'unlock') as raised:
+            desktop.inhibit().__enter__()
+        self.assertEqual(getattr(raised.exception, 'reader_cleanup', None), 'failed')
+        self.assertFalse(desktop.connections[0].closed)
+
+    def test_cleanup_diagnostic_failure_cannot_replace_the_primary(self):
+        desktop = Desktop()
+        primary = ValueError('primary')
+        with patch('builtins.print', side_effect=OSError('diagnostic unavailable')):
+            with self.assertRaises(ValueError) as raised:
+                with desktop.inhibit():
+                    desktop.failure = 'Uninhibit'
+                    raise primary
+        self.assertIs(raised.exception, primary)
+        self.assertEqual(getattr(primary, 'reader_cleanup', None), 'failed')
+        self.assertTrue(desktop.connections[0].closed)
+
+    def test_external_reader_cleanup_diagnostic_preserves_primary_and_budget(self):
+        for backend in ('pcsc', 'chameleon'):
+            for kind in (ValueError, KeyboardInterrupt, type(None)):
+                with self.subTest(backend=backend, kind=kind), tempfile.TemporaryDirectory() as root:
+                    desktop = Desktop()
+                    options = types.SimpleNamespace(backend=backend, full=False, seconds=2, max_exchanges=4)
+                    primary = None if kind is type(None) else kind('primary')
+                    expected = RuntimeError if primary is None else kind
+                    prior = apdu.Budget()
+                    token = apdu.CURRENT_BUDGET.set(prior)
+                    record = None
+                    try:
+                        with patch('builtins.print', side_effect=OSError('diagnostic unavailable')):
+                            with self.assertRaises(expected) as raised:
+                                with reader.session(options, root, desktop.gio, desktop.glib) as (record, _):
+                                    desktop.failure = 'Uninhibit'
+                                    if primary is not None:
+                                        raise primary
+                        if primary is not None:
+                            self.assertIs(raised.exception, primary)
+                        self.assertEqual(raised.exception.reader_cleanup, 'failed')
+                        self.assertEqual(record.cleanup, 'failed')
+                        self.assertIs(apdu.CURRENT_BUDGET.get(), prior)
+                        self.assertTrue(desktop.connections[0].closed)
+                        from lib import session
+                        saved = session.summaries(root)
+                        self.assertEqual(saved[0]['cleanup'], 'failed')
+                    finally:
+                        apdu.CURRENT_BUDGET.reset(token)
+
     def test_ordinary_operation_records_dependency_and_fails_before_rf(self):
         spec = importlib.util.spec_from_file_location('nfc_screen_cli', ROOT / 'tools/apps/cards/cards.py')
         nfc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(nfc)
-        for outcome in ('success', 'failure', 'cancel', 'locked', 'acquisition', 'cleanup'):
+        for outcome in ('success', 'failure', 'cancel', 'locked', 'acquisition', 'acquisition_cleanup',
+                        'cleanup', 'reader_cleanup'):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as root:
                 desktop = Desktop()
-                if outcome == 'locked':
+                if outcome in ('locked', 'acquisition_cleanup'):
                     desktop.locked = [True]
+                if outcome == 'acquisition_cleanup':
+                    desktop.fail_close = True
                 if outcome == 'acquisition':
                     desktop.failure = 'Inhibit'
                 power, writes = [False], []
@@ -175,16 +229,20 @@ class Screen(unittest.TestCase):
                                 raise KeyboardInterrupt
                             if outcome == 'cleanup':
                                 desktop.failure = 'Uninhibit'
+                            if outcome == 'reader_cleanup':
+                                failure = RuntimeError('readiness cleanup failed')
+                                failure.reader_cleanup = 'failed'
+                                raise failure
                     except (ValueError, KeyboardInterrupt, RuntimeError):
                         self.assertNotEqual(outcome, 'success')
-                self.assertEqual(writes, [] if outcome in ('locked', 'acquisition') else [True, False])
+                self.assertEqual(writes, [] if outcome in ('locked', 'acquisition', 'acquisition_cleanup') else [True, False])
                 self.assertEqual(desktop.cookies, {999: 'other application'})
                 self.assertFalse(power[0])
                 self.assertIsNone(nfc.power_owner)
                 from lib import session
                 records = session.summaries(root)
                 self.assertEqual(len(records), 1)
-                if outcome == 'cleanup':
+                if outcome in ('cleanup', 'acquisition_cleanup', 'reader_cleanup'):
                     self.assertEqual(records[0]['cleanup'], 'failed')
                 observations = session.details(root, records[0]['id'])[2]
                 self.assertTrue(any(item['code'] == 'screen.dependency' for item in observations))

@@ -131,9 +131,14 @@ def wait_host_ready():
         except Exception as error:
             cleanup_errors.append('subscription: ' + str(error))
         if cleanup_errors:
-            print('NFC readiness cleanup failed: ' + '; '.join(cleanup_errors), file=sys.stderr)
             if failure is None:
                 failure = RuntimeError('NFC readiness cleanup failed')
+                failure.reader_cleanup_only = True
+            failure.reader_cleanup = 'failed'
+            try:
+                print('NFC readiness cleanup failed: ' + '; '.join(cleanup_errors), file=sys.stderr)
+            except Exception:
+                pass  # The operation retains both outcomes even if stderr is unavailable.
     if failure is not None:
         raise failure
     if not ready:

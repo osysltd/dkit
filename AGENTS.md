@@ -96,9 +96,13 @@ one is feasible.
   leave unrelated goals intact. Treat follow-ups as guidance for the current
   task unless the user changes the objective.
 - Track implementation, checks and deployment evidence per requirement.
-  For large tasks, keep one durable record of decisions, progress and next
-  steps. After context loss or handoff, read it, check what changed and
-  resume from the last verified result.
+  Keep local task records under `.work/<task>/` at the repository root.
+  Use a distinct directory per task and reuse it across handoffs. Never
+  commit these records or create a root `TASK_STATUS.md`.
+  For large tasks that permit file edits beyond a requested deliverable,
+  keep decisions, progress and next steps in `.work/<task>/TASK_STATUS.md`.
+  After context loss or handoff, read the task records, check what changed
+  and resume from the last verified result.
 - Start immediately and carry the work through all required phases in order.
   Never ask whether to continue. After planning or reporting progress, take
   the next authorized step without waiting for a reply. Resolve routine
@@ -113,12 +117,39 @@ one is feasible.
   no authorized step can advance the task. For each blocker, report what
   remains, why it is blocked, what would unblock it and the next action.
 - Use the user's language. Report material risks, blockers and concrete results.
-- When delegation is authorized, the lead assigns one editor per file,
-  tracks dependencies and worker availability, queues ready work and
-  independently verifies each change and its checks before acceptance.
-- **Subagent naming.** Use `<task> <model> <effort>` in each subagent's name
-  or description. Adapt separators to the tool's requirements. Use the
-  resolved model and effort. Never invent values or use placeholders such
+
+### Parallel execution and work packages
+
+- For multi-step work, start with a finite list of requirements, each with
+  an ID, acceptance criteria and dependencies. Preserve existing IDs. Add
+  requirements only for user changes or clarifications and confirmed defects.
+  Group related requirements into ordered work packages.
+- Use subagents autonomously without asking for separate approval whenever
+  parallel work can shorten completion time and the environment permits it.
+  All agents share the task's scope, permissions and exclusions. Maximize
+  useful parallelism within the active package. Agent count and utilization
+  are not goals. Handle small tasks directly when delegation adds overhead
+  without saving time.
+- The lead maintains a queue of ready tasks, tracks dependencies and worker
+  availability, and prioritizes work that unblocks others or determines the
+  overall completion time. As soon as a worker is free, assign the next
+  independent ready task while others continue. Reassess the queue whenever
+  a result arrives or a dependency changes.
+- Assign one editor per file and avoid duplicate assignments. The lead also
+  performs ready work, integrates results and independently verifies each
+  change and its checks before acceptance. Keep working while useful tasks
+  remain available.
+- When keeping `.work/<task>/TASK_STATUS.md`, record requirement and package
+  status, assignments, dependencies, ready tasks and verification results.
+- Finish the active package before starting the next. Close it once its
+  deliverables are integrated, required package checks pass (including
+  applicable phone development tests) and confirmed in-scope defects are
+  fixed and verified. Reopen affected packages if later evidence invalidates
+  their results. Keep full final verification, one consolidated deployment
+  and installed-version checks at task level wherever required.
+- **Subagent naming.** Every subagent's name must follow the format
+  `<task> <model> <effort>`. Separators may vary. Use the resolved model
+  and reasoning effort. Never invent values or use placeholders such
   as `default`, `defaults` or `inherited`. Names neither select nor verify
   these settings.
 - Give each shared resource one owner for the duration of an operation,
@@ -404,21 +435,23 @@ one is feasible.
   during the task, including pre-existing defects and those in other components,
   tests or build tools. Their age or location never justifies deferral.
   Respect explicit exclusions, read-only tasks and device safety rules.
-- Record each confirmed defect in the task state as soon as it is found.
+- During implementation or repair, record each confirmed defect immediately
+  in `.work/<task>/DEFECTS.md`. Create the file only when needed.
   Include the affected path, expected and actual behavior, evidence, impact
   and status. Track the fix and verification separately. Close the defect
   only after verification.
-- List every unresolved defect in the handoff with the blocker, next action
-  and condition for closing it. During implementation or repair, also keep
-  confirmed defects that remain unfixed or still reproduce after a correction
-  in `DEFECTS.md` at the repository root. Create it only when needed. Missing,
-  blocked or unperformed checks and pending deployment are not defects by
-  themselves; track them in the task state and handoff, not in `DEFECTS.md`.
-  Once a correction passes its regression checks, remove that defect from the
-  file even if device verification or deployment remains pending. Keep the
-  task incomplete until all required verification and deployment succeed.
-  For read-only work, record findings in the response. Redact sensitive
-  details. Recording a defect never replaces fixing it.
+- Reserve the repository root `DEFECTS.md` exclusively for confirmed defects
+  the user explicitly agreed to leave unfixed. Create it only when needed.
+  Move the entry there with its impact, the decision and any stated reason.
+  Treat it as an explicit exclusion while the decision stands. If reopened,
+  move it back to the active task's defect file. A blocker, delay or lack
+  of a reply never implies agreement.
+- List every unresolved in-scope defect in the handoff with the blocker,
+  next action and condition for closing it. Track outstanding checks and
+  pending deployment in task progress and the handoff. Neither alone is a
+  defect. Keep the task incomplete until all required verification and
+  deployment succeed. For read-only work, record findings only in the
+  response. Redact sensitive details.
 
 ### Failure investigation
 
@@ -466,7 +499,7 @@ one is feasible.
   example `bash tests/run.sh --group cards` or `bash tests/run.sh installer`,
   then run `bash tests/run.sh` before delivery.
 - Investigate every failing test, including failures in other components.
-  Keep implementation or repair open while any confirmed defect remains
+  Keep implementation or repair open while any confirmed in-scope defect remains
   unresolved, a failure is unexplained or a required check is failing or
   blocked. For an optional check, document evidence that it is inapplicable
   before excluding it from acceptance. The full offline suite is mandatory

@@ -1,0 +1,36 @@
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -112,17 +112,17 @@
+     GlobalSettings.ActiveSettingIdx = original;
+     GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[original];
+     CopyWindow(0, CLONE_SCRATCH);
+     ConfigurationSetByIdForClone(CONFIG_ISO14443A_READER);
+     if (stored) SETTING_UPDATE(GlobalSettings.Settings[target].Configuration);
+     return stored;
+ }
+ 
+-void StandaloneCloneText(char *text, uint8_t size, bool stored, uint8_t slot) {
++void StandaloneCloneText(char *text, uint16_t size, bool stored, uint8_t slot) {
+     const char *Format;
+     if (stored) Format = PSTR("Cloned to slot %u");
+     else if (slot == STANDALONE_CLONE_INCOMPLETE) Format = PSTR("Card left before it was read, nothing stored");
+     else if (slot) Format = PSTR("Clone storage failed; slot %u needs review");
+     else Format = PSTR("No erased non-reader slot available");
+     snprintf_P(text, size, Format, slot);
+ }
+ #endif
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.h
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.h
+@@ -6,11 +6,11 @@
+                          uint8_t uid_length, const uint8_t *image,
+                          uint16_t image_length, uint8_t *stored_slot);
+ 
+ /* An ISO 15693 or PicoPass image comes from here: without uid and image */
+ #define CLONE_SCRATCH MEMORY_SIZE_PER_SETTING
+ #define STANDALONE_CLONE_INCOMPLETE 0xFF // instead of a slot: the card left while it was read
+ 
+ /* What the terminal says about the result */
+-void StandaloneCloneText(char *text, uint8_t size, bool stored, uint8_t slot);
++void StandaloneCloneText(char *text, uint16_t size, bool stored, uint8_t slot);
+ #endif
+ #endif

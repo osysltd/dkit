@@ -4,12 +4,13 @@ import io
 import importlib.util
 import pathlib
 import sys
-import types
 import unittest
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 from lib.cards import emv
+from pcsc_fixture import load_smart_card
 
 H = bytes.fromhex
 AID = H('A0000006581010')
@@ -254,38 +255,23 @@ class Callers(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('nfc_emv_reader_test', path)
         cls.nfc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.nfc)
-        modules = ('smartcard', 'smartcard.CardConnection', 'smartcard.Exceptions', 'smartcard.System')
-        for name in modules:
-            sys.modules[name] = types.ModuleType(name)
-        sys.modules['smartcard.CardConnection'].CardConnection = object
-        sys.modules['smartcard.Exceptions'].CardConnectionException = type('Removed', (Exception,), {})
-        sys.modules['smartcard.Exceptions'].NoCardException = type('Missing', (Exception,), {})
-        sys.modules['smartcard.System'].readers = lambda: []
-        path = ROOT / 'tools/apps/cards/smart-card.py'
-        source = path.read_text(encoding='utf-8')
-        cls.smart = {'__name__': 'smart_emv_test', '__file__': str(path)}
-        exec(compile(source[:source.index('\ntry:\n    main()')], str(path), 'exec'), cls.smart)
+        cls.smart = load_smart_card()
 
     def test_smartcard_no_pse(self):
-        self.assertEqual(self.smart['bank_applications'](card()), [AID])
+        self.assertEqual(self.smart.bank_applications(card()), [AID])
 
     def test_phone_reaches_read_without_ppse(self):
         nfc, send, readings = self.nfc, card(), []
         nfc.nfcd_transport.call = lambda path, interface, method: [['org.sailfishos.nfc.IsoDep']] if method == 'GetInterfaces' else [16]
         nfc.nfcd_transport.transmit = lambda *args: (b'', 0x6a82)
         nfc.nfcd_transport.sender = lambda tag: send
-        nfc.bank_card = lambda *args: readings.append(args)
-        with contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(nfc, 'bank_card', lambda *args: readings.append(args)), contextlib.redirect_stdout(io.StringIO()):
             names = nfc.describe('mock')
         self.assertIn('payment card', names)
         self.assertEqual(len(readings), 1)
 
     def test_notice_precedes_gpo(self):
         nfc, send, output = self.nfc, card(), io.StringIO()
-        # Restore the actual function after the preceding caller test's stand-in.
-        source = (ROOT / 'tools/apps/cards/cards.py').read_text(encoding='utf-8')
-        start, end = source.index('def bank_card('), source.index('\ndef day(')
-        exec(source[start:end], nfc.__dict__)
         nfc.yes = lambda *args: False
         def guarded(command):
             if command[1] == 0xa8:

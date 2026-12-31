@@ -3,7 +3,7 @@
 # If a card with keys has a PIN, it asks for it: Enter goes on without it. It
 # shows the tries that are left, asks again before it uses the last two, and never saves a
 # PIN. A bank card is only listed here (its payment directory, with no GPO and no record read);
-# read its data with the Cards tool: dkit cards --backend pcsc --profile emv.
+# read it explicitly: dkit cards read --backend pcsc --profile emv --reader NAME --allow-state-change.
 
 NAME="Smart card"
 COMMENT="Chip cards in a USB reader: kind of card, applications, certificates"

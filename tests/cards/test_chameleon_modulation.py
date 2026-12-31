@@ -21,11 +21,9 @@ def source_text():
     original = os.environ.get('DKIT_TEST_CHAMELEON_MODULATION_SOURCE')
     if original:
         return Path(original).read_text()
-    entries = list(parse(PATCH.read_bytes()))
-    assert len(entries) == 1 and entries[0][0] == 'Firmware/Chameleon-Mini/Codec/ISO14443-2A.c'
-    hunks = entries[0][2]
-    assert len(hunks) == 1 and hunks[0][0] == 0
-    return b''.join(hunks[0][2]).decode()
+    from test_write_mifare import images
+    current=images(('Codec/ISO14443-2A.c',))['Codec/ISO14443-2A.c']
+    return current.split('/* unavailable */',1)[0]
 
 
 def function(source, signature):
@@ -188,6 +186,8 @@ static void complete(uint16_t bits,bool custom,unsigned seed) {
         if(custom)assert(parity_ptr>=storage.data+128 && parity_ptr<=storage.data+128+bits/8);
     }
     assert(edge_count==expected_count && !memcmp(edges,expected,edge_count));
+    assert(ticks==edge_count+1); /* one final housekeeping IRQ, without another edge */
+    if(custom)assert(parity_ptr==storage.data+128+bits/8);
     assert(!subcarrier && loadmod.CTRLA==0 && loadmod.INTCTRLA==0);
     guards();ISO14443ACodecTask();
     assert(!Flags.LoadmodFinished && StateRegister==DEMOD_DATA_BIT);
@@ -211,7 +211,7 @@ int main(int argc,char **argv) {
         assert(data_ptr==saved_data && parity_ptr==saved_parity);
         ISO14443ACodecDeInit();ISO14443ACodecInit();complete(8,false,3);
     } else if(!strcmp(argv[1],"restart")) {
-        for(unsigned cut=0;cut<64;++cut) {
+        for(unsigned cut=0;cut<220;++cut) {
             begin(93,cut&1,cut);
             for(unsigned i=0;i<cut && !Flags.LoadmodFinished;++i)isr_func_CODEC_TIMER_LOADMOD_OVF_VECT();
             ISO14443ACodecDeInit();

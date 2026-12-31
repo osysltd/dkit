@@ -59,31 +59,78 @@ def jump_targets(elf, objdump):
     return tuple(int.from_bytes(table[index:index + 2], 'little') * 2 for index in range(4, 26, 2))
 
 
+def successors(instructions, address, indirect):
+    operation,size,target=instructions[address]
+    after=address+size
+    assert operation not in ('call','rcall','icall','eicall','reti','ijmp'), (
+        'unexpected callback call/return',hex(address),operation)
+    if operation in ('rjmp','jmp'):
+        return [(target,cost(operation))]
+    if operation=='eijmp':
+        assert indirect,'unbounded indirect jump'
+        return [(destination,2) for destination in indirect]
+    if operation in BRANCHES:
+        return [(after,1),(target,2)]
+    if operation in SKIPS:
+        base=2 if operation in ('sbis','sbic') else 1
+        return [(after,base),(after+instructions[after][1],base+instructions[after][1]//2)]
+    return [(after,cost(operation))]
+
+
 def path_bounds(instructions, indirect):
     @lru_cache(None)
     def walk(address):
         operation, size, target = instructions[address]
-        after = address + size
         if operation == 'ret':
             return 5, 5
-        assert operation not in ('call', 'rcall', 'icall', 'eicall', 'reti', 'ijmp'), (
-            'unexpected callback call/return', hex(address), operation)
-        if operation in ('rjmp', 'jmp'):
-            options = [(target, cost(operation))]
-        elif operation == 'eijmp':
-            assert indirect, 'unbounded indirect jump'
-            options = [(destination, 2) for destination in indirect]
-        elif operation in BRANCHES:
-            options = [(after, 1), (target, 2)]
-        elif operation in SKIPS:
-            base = 2 if operation in ('sbis', 'sbic') else 1
-            options = [(after, base), (after + instructions[after][1], base + instructions[after][1] // 2)]
-        else:
-            options = [(after, cost(operation))]
+        options = successors(instructions,address,indirect)
         children = [(walk(destination), clocks) for destination, clocks in options]
         return (min(bounds[0] + clocks for bounds, clocks in children),
                 max(bounds[1] + clocks for bounds, clocks in children))
     return walk
+
+
+def verify_edges(text,instructions,functions):
+    """RevG register-write completion times, measured from callback entry."""
+    writes={}
+    for line in text.splitlines():
+        fields=line.split('\t')
+        if len(fields)<4 or not re.fullmatch(r'\s*[0-9a-f]+:',fields[0]):
+            continue
+        address=int(fields[0].strip()[:-1],16)
+        operation=fields[2].strip();operands=fields[3].split(';')[0].strip()
+        if operation in ('sbi','cbi') and re.fullmatch(r'0x11,\s*6',operands):
+            writes[address]=operation
+        elif operation=='sts':
+            destination=operands.split(',')[0].lower()
+            label={'0x0840':'subcarrier','0x0a26':'period_low','0x0a27':'period_high'}.get(destination)
+            if label:writes[address]=label
+    @lru_cache(None)
+    def traces(address):
+        operation,_,_=instructions[address]
+        if operation=='ret':return frozenset([()])
+        found=set()
+        for destination,clocks in successors(instructions,address,()):
+            head=((writes[address],clocks),) if address in writes else ()
+            for tail in traces(destination):
+                found.add(head+tuple((label,delay+clocks) for label,delay in tail))
+        return frozenset(found)
+    checked={}
+    for symbol,(address,_) in functions.items():
+        if symbol.startswith(('TagTxData','TagTxLastData','TagTxParity')):
+            first={(trace[0]) for trace in traces(address)}
+            assert first=={('sbi',4),('cbi',5)},(symbol,first)
+            checked[symbol]=sorted(first)
+        elif symbol.startswith('TagTxStart1') or symbol in ('TagTxStop0','TagTxStop1'):
+            first={trace[0] for trace in traces(address)}
+            assert first=={('cbi',1)},(symbol,first)
+            checked[symbol]=sorted(first)
+        elif symbol=='isr_ISO14443_2A_CODEC_TIMER_LOADMOD_OVF_VECT':
+            start=[trace for trace in traces(address) if trace and trace[0][0]=='sbi']
+            assert start==[(('sbi',4),('subcarrier',7),('period_low',11),('period_high',13))],start
+            checked[symbol]=start[0]
+    assert checked
+    return checked
 
 
 def verify_deadlines(source, compiler, headers):
@@ -108,7 +155,7 @@ def verify_deadlines(source, compiler, headers):
                                      'CODEC_TIMER_LOADMOD_OVF_VECT:\n'
                                      'call_isr isr_func_CODEC_TIMER_LOADMOD_OVF_VECT\n')
         flags = ['-mmcu=atxmega128a4u', '-DF_CPU=27120000', '-DF_USB=48000000',
-                 '-DFLASH_DATA_SIZE=0xA000', '-DFLASH_DATA_ADDR=0x16000', '-DSPM_HELPER_ADDR=0x21FE0',
+                 '-DFLASH_DATA_SIZE=0x8000', '-DFLASH_DATA_ADDR=0x18000', '-DSPM_HELPER_ADDR=0x21FE0',
                  '-DARCH=ARCH_XMEGA', '-DUSE_LUFA_CONFIG_HEADER', '-I' + str(headers), '-I' + str(headers.parent),
                  '-Os', '-fno-inline-small-functions', '-fshort-enums', '-fpack-struct',
                  '-ffunction-sections', '-fdata-sections', '-fno-split-wide-types', '-fno-tree-scev-cprop',
@@ -118,6 +165,7 @@ def verify_deadlines(source, compiler, headers):
                         '-o', str(elf)], check=True, capture_output=True, timeout=30)
         text = subprocess.check_output([str(objdump), '-d', str(elf)], text=True, timeout=10)
         instructions, functions = disassembly(text)
+        verify_edges(text,instructions,functions)
         wrapper = [addresses for symbol, (_, addresses) in functions.items()
                    if symbol.startswith('__vector_') and any(instructions[at][0] == 'icall' for at in addresses)]
         assert len(wrapper) == 1
@@ -139,5 +187,5 @@ def verify_deadlines(source, compiler, headers):
         for symbol, low, high, total in profiles:
             print(f'{symbol}: callback {low}..{high}, full IRQ+entry {total}/128 cycles')
         worst = max(profiles, key=lambda row: row[3])
-        assert worst[3] < 128, f'{worst[0]} requires {worst[3]} cycles including full ABI and entry; deadline is 128'
+        assert worst[3] <= 126, f'{worst[0]} requires {worst[3]} cycles including full ABI and entry; target is at most 126'
         print(f'AVR TX deadline: worst {worst[3]}, margin {128 - worst[3]} cycles; no firmware/RF qualification implied')

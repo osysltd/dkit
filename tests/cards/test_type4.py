@@ -275,6 +275,51 @@ with mock.patch.object(GLib, 'unix_signal_add', side_effect=add_signal, create=T
         stopped = True
 ok('native signal callback exits as interruption', stopped and interrupted.cancelled)
 
+for stage, failed_identifier in (('registration', 10), ('loop', 10), ('loop', 11), ('cleanup', 13), ('cancel', 10)):
+    removed, registered = [], []
+    primary = RuntimeError('primary ' + stage)
+    def register_signal(priority, number, callback):
+        if stage == 'registration' and registered:
+            raise primary
+        identifier = 11 + len(registered)
+        registered.append(identifier)
+        return identifier
+    def remove_source(identifier):
+        removed.append(identifier)
+        if stage != 'registration' and identifier == failed_identifier:
+            raise RuntimeError('runtime source cleanup failed')
+    class FailedLoop:
+        def run(self):
+            if stage == 'loop':
+                raise primary
+            if stage == 'cancel':
+                application.cancelled = True
+        def quit(self):
+            pass
+    with mock.patch.object(GLib, 'MainLoop', FailedLoop), \
+         mock.patch.object(GLib, 'timeout_add', return_value=10), \
+         mock.patch.object(GLib, 'unix_signal_add', side_effect=register_signal, create=True), \
+         mock.patch.object(GLib, 'source_remove', side_effect=remove_source):
+        application = nfc_host.Application(Connection(), ':1.23', type4.Tag(value), (Gio, GLib))
+        try:
+            application.run(1)
+            failure = None
+        except BaseException as error:
+            failure = error
+        ok(stage + ' cleanup attempts every acquired runtime source', removed == [10, *registered], removed)
+        ok(stage + ' cleanup releases the loop reference', application.loop is None)
+        if stage in ('registration', 'loop'):
+            ok(stage + ' cleanup preserves the original error', failure is primary, failure)
+        elif stage == 'cancel':
+            ok('cleanup failure preserves signal interruption', isinstance(failure, KeyboardInterrupt), failure)
+        else:
+            ok('runtime cleanup failure cannot be success', isinstance(failure, RuntimeError), failure)
+        if stage != 'registration':
+            ok(stage + ' cleanup failure is explicit', getattr(failure, 'reader_cleanup', None) == 'failed')
+            with mock.patch.object(GLib, 'source_remove', side_effect=removed.append):
+                application.close()
+            ok(stage + ' cleanup can retry only its unreleased source', removed == [10, *registered, failed_identifier], removed)
+
 # Exercise actual CLI dispatch, registration, callbacks and lease cleanup together.
 repository = types.ModuleType('gi.repository')
 repository.Gio, repository.GLib = Gio, GLib

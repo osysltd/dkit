@@ -160,14 +160,14 @@ def tell_capabilities(tool, wanted):
     """The rows of what this tool can use"""
     if tool == 'nrf52840':
         found = None
-        if radio.dongle_there():
-            from lib.bluetooth import whad_backend
-            runtime = lifecycle.Runtime()
-            runtime.lock((scenarios.DONGLE, 'control'))
-            try:
+        runtime = lifecycle.Runtime()
+        runtime.lock((scenarios.DONGLE, 'control'))
+        try:
+            if radio.dongle_there():
+                from lib.bluetooth import whad_backend
                 found = whad_backend.abilities()
-            finally:
-                runtime.unlock()
+        finally:
+            runtime.unlock()
         return capabilities.whad(found)
     bus = bluez_backend.Bus()
     rows = []

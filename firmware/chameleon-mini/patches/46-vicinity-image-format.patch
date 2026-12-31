@@ -1,0 +1,21 @@
+--- a/Firmware/Chameleon-Mini/Application/ISO15693Tag.h
++++ b/Firmware/Chameleon-Mini/Application/ISO15693Tag.h
+@@ -12,17 +12,17 @@
+     uint8_t LastBlock;  // number of blocks - 1
+     uint8_t LastByte;   // bytes in a block - 1
+     uint8_t IcReference;
+     uint8_t Info;       // flags of GET SYSTEM INFORMATION, or 0 if the card does not know this command
+     uint8_t Locks;
+     uint8_t Format;     // ISO15693TAG_FORMAT, anything else is an empty slot that stays silent
+ } ISO15693TagHead;
+ 
+-#define ISO15693TAG_FORMAT      0x01
++#define ISO15693TAG_FORMAT      0x02 // coverage-aware images; old unmarked placeholders are refused
+ #define ISO15693TAG_INFO_KNOWN  0x80
+ #define ISO15693TAG_LOCK_AFI    0x01
+ #define ISO15693TAG_LOCK_DSFID  0x02
+ /* High bits are capture provenance, never on-air security flags. */
+ #define ISO15693TAG_UNREAD            0x80
+ #define ISO15693TAG_SECURITY_UNKNOWN  0x40
+ #define ISO15693TAG_SECURITY    0x0010
+ #define ISO15693TAG_DATA        0x0110

@@ -1,0 +1,556 @@
+--- a/Firmware/Chameleon-Mini/LED.c
++++ b/Firmware/Chameleon-Mini/LED.c
+@@ -5,32 +5,48 @@
+ #include "Terminal/CommandLine.h"
+ #include "System.h"
+ 
+ #define BLINK_PRESCALER	1 /* x LEDTick(); */
+ 
+ LEDActionEnum LEDGreenAction = LED_NO_ACTION;
+ LEDActionEnum LEDRedAction = LED_NO_ACTION;
+ uint8_t LEDFeedbackTicks;
+-static uint8_t FeedbackMask, FeedbackPrevious;
++static uint8_t FeedbackMask, FeedbackPrevious, FeedbackNext[2], FeedbackGap;
++
++/* Numbered feedback replaces any previous sequence, without blocking input. */
++void LEDFeedbackSequence(uint8_t Red, uint8_t Green, uint8_t Flags) {
++    FeedbackPrevious = LED_PORT.OUT & LED_MASK;
++    if (LEDGreenAction >= LED_BLINK_1X && LEDGreenAction <= LED_BLINK_8X)
++        FeedbackPrevious &= ~LED_GREEN;
++    if (LEDRedAction >= LED_BLINK_1X && LEDRedAction <= LED_BLINK_8X)
++        FeedbackPrevious &= ~LED_RED;
++    LEDGreenAction = LEDRedAction = LED_NO_ACTION;
++    FeedbackNext[0] = FeedbackNext[1] = FeedbackGap = 0;
++    uint8_t First = Red;
++    FeedbackMask = LED_RED;
++    if (Flags & LED_FEEDBACK_GREEN_FIRST) {
++        First = Green;
++        FeedbackMask = LED_GREEN;
++        FeedbackNext[0] = Red;
++    } else if (Flags & LED_FEEDBACK_DELETE_ERROR) {
++        FeedbackNext[0] = 1;
++        FeedbackNext[1] = 0x80 | Green;
++    } else if (Red) {
++        if (Green) FeedbackNext[0] = 0x80 | Green;
++    } else {
++        First = Green;
++        FeedbackMask = LED_GREEN;
++    }
++    LED_PORT.OUTCLR = LED_MASK;
++    LEDFeedbackTicks = 2 * First + 1;
++}
+ 
+ void LEDFeedback(bool Success, uint8_t Blinks) {
+-    FeedbackPrevious = LED_PORT.OUT & LED_MASK;
+-    /* Replace queued slot-number blinks, including one already in its on phase. */
+-    if (LEDGreenAction >= LED_BLINK_1X && LEDGreenAction <= LED_BLINK_8X) {
+-        LEDGreenAction = LED_NO_ACTION;
+-        FeedbackPrevious &= ~LED_GREEN;
+-    }
+-    if (LEDRedAction >= LED_BLINK_1X && LEDRedAction <= LED_BLINK_8X) {
+-        LEDRedAction = LED_NO_ACTION;
+-        FeedbackPrevious &= ~LED_RED;
+-    }
+-    FeedbackMask = Success ? LED_GREEN : LED_RED;
+-    LED_PORT.OUTCLR = LED_MASK;
+-    LEDFeedbackTicks = 2 * Blinks + 1; /* edges, then a tick to restore steady state */
++    LEDFeedbackSequence(Success ? 0 : Blinks, Success ? Blinks : 0, 0);
+ }
+ 
+ static const MapEntryType PROGMEM LEDFunctionMap[] = {
+     { .Id = LED_NO_FUNC, 		.Text = "NONE" 				},
+     { .Id = LED_POWERED, 		.Text = "POWERED" 			},
+     { .Id = LED_TERMINAL_CONN, 	.Text = "TERMINAL_CONN"		},
+     { .Id = LED_TERMINAL_RXTX,	.Text = "TERMINAL_RXTX" 	},
+     { .Id = LED_SETTING_CHANGE,	.Text = "SETTING_CHANGE" 	},
+@@ -108,18 +124,27 @@
+ 
+ void LEDInit(void) {
+     LED_PORT.DIRSET = LED_MASK;
+ }
+ 
+ 
+ void LEDTick(void) {
+     if (LEDFeedbackTicks) {
+-        if (--LEDFeedbackTicks) {
++        if (FeedbackGap) {
++            FeedbackGap--;
++        } else if (--LEDFeedbackTicks) {
+             LED_PORT.OUTTGL = FeedbackMask;
++        } else if (FeedbackNext[0]) {
++            uint8_t Next = FeedbackNext[0];
++            FeedbackNext[0] = FeedbackNext[1];
++            FeedbackNext[1] = 0;
++            FeedbackMask = (Next & 0x80) ? LED_GREEN : LED_RED;
++            LEDFeedbackTicks = 2 * (Next & 0x7f) + 1;
++            FeedbackGap = 2;
+         } else {
+             LED_PORT.OUTCLR = LED_MASK;
+             LED_PORT.OUTSET = FeedbackPrevious;
+         }
+         return;
+     }
+     Tick(LED_RED, &LEDRedAction);
+     Tick(LED_GREEN, &LEDGreenAction);
+--- a/Firmware/Chameleon-Mini/LED.h
++++ b/Firmware/Chameleon-Mini/LED.h
+@@ -58,15 +58,17 @@
+ } LEDActionEnum;
+ 
+ 
+ 
+ void LEDInit(void);
+ void LEDTick(void);
+ /* Internal callers use one idle blink or three result blinks, independent of LED functions. */
+ void LEDFeedback(bool Success, uint8_t Blinks);
++enum { LED_FEEDBACK_GREEN_FIRST = 1, LED_FEEDBACK_DELETE_ERROR = 2 };
++void LEDFeedbackSequence(uint8_t Red, uint8_t Green, uint8_t Flags);
+ 
+ void LEDGetFuncList(char *List, uint16_t BufferSize);
+ void LEDSetFuncById(uint8_t Mask, LEDHookEnum Func);
+ void LEDGetFuncByName(uint8_t Mask, char *Function, uint16_t BufferSize);
+ bool LEDSetFuncByName(uint8_t Mask, const char *Function);
+ 
+ #endif /* LED_H */
+--- a/Firmware/Chameleon-Mini/Settings.c
++++ b/Firmware/Chameleon-Mini/Settings.c
+@@ -16,68 +16,66 @@
+     .ActiveSettingIdx = SETTING_TO_INDEX(DEFAULT_SETTING),
+     .ActiveSettingPtr = &GlobalSettings.Settings[SETTING_TO_INDEX(DEFAULT_SETTING)],
+ 
+     .Settings = {
+         [0 ...(SETTINGS_COUNT - 1)] =	{
+             .Configuration = DEFAULT_CONFIGURATION,
+             .ButtonActions = {
+                 [BUTTON_L_PRESS_SHORT] = DEFAULT_LBUTTON_ACTION, [BUTTON_R_PRESS_SHORT] = DEFAULT_RBUTTON_ACTION,
+-                [BUTTON_L_PRESS_LONG]  = DEFAULT_LBUTTON_ACTION, [BUTTON_R_PRESS_LONG]  = DEFAULT_RBUTTON_LONG_ACTION
++                [BUTTON_L_PRESS_LONG]  = DEFAULT_LBUTTON_LONG_ACTION, [BUTTON_R_PRESS_LONG]  = DEFAULT_RBUTTON_LONG_ACTION
+             },
+             .LogMode = DEFAULT_LOG_MODE,
+             .LEDRedFunction = DEFAULT_RED_LED_ACTION,
+             .LEDGreenFunction = DEFAULT_GREEN_LED_ACTION,
+             .PendingTaskTimeout = DEFAULT_PENDING_TASK_TIMEOUT,
+             .ReaderThreshold = DEFAULT_READER_THRESHOLD
+         },
+ #ifdef SLOT1_WITHOUT_MEMORY
+         [0].Configuration = CONFIG_ISO14443A_READER,
+ #endif
+     }
+ };
+ 
+ void SettingsLoad(void) {
+     ReadEEPBlock((uint16_t) &StoredSettings, &GlobalSettings, sizeof(SettingsType));
+-    /* The serialized pointer belongs to the old firmware's RAM layout. */
+-    if (GlobalSettings.ActiveSettingIdx >= SETTINGS_COUNT) {
+-        GlobalSettings.ActiveSettingIdx = 0;
+-    }
+-    GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[GlobalSettings.ActiveSettingIdx];
++    /* Every power-on starts in the reserved reader, independent of EEPROM. */
++    GlobalSettings.ActiveSettingIdx = 0;
++    GlobalSettings.Settings[0].Configuration = CONFIG_ISO14443A_READER;
++    GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[0];
+ }
+ 
+ void SettingsSave(void) {
+ #if ENABLE_EEPROM_SETTINGS
+     WriteEEPBlock((uint16_t) &StoredSettings, &GlobalSettings, sizeof(SettingsType));
+ #endif
+ }
+ 
+-void SettingsCycle(void) {
+-    bool HasCard = false;
+-    for (uint8_t Card = 1; Card < SETTINGS_COUNT; Card++)
+-        HasCard |= GlobalSettings.Settings[Card].Configuration != CONFIG_NONE;
+-    if (!HasCard) {
+-        SettingsSetActiveById(SETTINGS_FIRST);
+-        SettingsReturnToReader();
+-        LEDFeedback(true, 1);
+-        return;
+-    }
+-    uint8_t i = SETTINGS_COUNT;
+-    uint8_t SettingIdx = GlobalSettings.ActiveSettingIdx;
+-
+-    while (i-- > 0) {
+-        /* Try to set one of the SETTINGS_COUNT following settings.
+-         * But only set if it is not CONFIG_NONE. */
+-        SettingIdx = (SettingIdx + 1) % SETTINGS_COUNT;
+-
+-        if (GlobalSettings.Settings[SettingIdx].Configuration != CONFIG_NONE) {
+-            SettingsSetActiveById(INDEX_TO_SETTING(SettingIdx));
+-            break;
++void SettingsCycleDirection(bool Previous) {
++    uint8_t Current = GlobalSettings.ActiveSettingIdx;
++    for (uint8_t Count = 0; Count < SETTINGS_COUNT; Count++) {
++        Current = (Current + (Previous ? SETTINGS_COUNT - 1 : 1)) % SETTINGS_COUNT;
++        if (Current && GlobalSettings.Settings[Current].Configuration != CONFIG_NONE) {
++            SettingsSetActiveById(INDEX_TO_SETTING(Current));
++            LEDFeedback(true, Current + 1);
++            return;
++        }
++        if (!Previous && !Current && GlobalSettings.ActiveSettingIdx) {
++            SettingsSetActiveById(SETTINGS_FIRST);
++            LEDFeedback(true, 1);
++            return;
+         }
+     }
++    SettingsSetActiveById(SETTINGS_FIRST);
++    SettingsReturnToReader();
++    LEDFeedbackSequence(1, 1, 0);
++}
++
++void SettingsCycle(void) {
++    SettingsCycleDirection(false);
+ }
+ 
+ static void SettingsActivate(uint8_t SettingIdx) {
+     GlobalSettings.ActiveSettingIdx = SettingIdx;
+     GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[SettingIdx];
+ 
+     /* Recall new memory contents ( Moved this to allow for Access to new Memory in Application init())*/
+     MemoryRecall();
+--- a/Firmware/Chameleon-Mini/Settings.h
++++ b/Firmware/Chameleon-Mini/Settings.h
+@@ -68,16 +68,17 @@
+ }
+ 
+ #define SETTING_UPDATE(x)	SettingUpdate(&(x), sizeof(x))
+ 
+ void SettingsLoad(void);
+ void SettingsSave(void);
+ 
+ void SettingsCycle(void);
++void SettingsCycleDirection(bool Previous);
+ /* Skip source storage only after a verified erase or when already in slot 1. */
+ void SettingsReturnToReader(void);
+ bool SettingsSetActiveById(uint8_t Setting);
+ uint8_t SettingsGetActiveById(void);
+ void SettingsGetActiveByName(char *SettingOut, uint16_t BufferSize);
+ bool SettingsSetActiveByName(const char *Setting);
+ 
+ #endif /* SETTINGS_H_ */
+--- a/Firmware/Chameleon-Mini/Button.c
++++ b/Firmware/Chameleon-Mini/Button.c
+@@ -10,33 +10,36 @@
+ 
+ #define BUTTON_PORT     	PORTA
+ #define BUTTON_L			PIN5_bm
+ #define BUTTON_R			PIN6_bm
+ #define BUTTON_L_PINCTRL	PIN5CTRL
+ #define BUTTON_R_PINCTRL	PIN6CTRL
+ #define BUTTON_MASK     	(BUTTON_L | BUTTON_R)
+ 
+-#define LONG_PRESS_TICK_COUNT	10
++#define LONG_PRESS_TICK_COUNT	15
+ 
+ static const MapEntryType PROGMEM ButtonActionMap[] = {
+     { .Id = BUTTON_ACTION_NONE,					.Text = "NONE" },
+     { .Id = BUTTON_ACTION_UID_RANDOM,			.Text = "UID_RANDOM" },
+     { .Id = BUTTON_ACTION_UID_LEFT_INCREMENT,	.Text = "UID_LEFT_INCREMENT" },
+     { .Id = BUTTON_ACTION_UID_RIGHT_INCREMENT,	.Text = "UID_RIGHT_INCREMENT" },
+     { .Id = BUTTON_ACTION_UID_LEFT_DECREMENT,	.Text = "UID_LEFT_DECREMENT" },
+     { .Id = BUTTON_ACTION_UID_RIGHT_DECREMENT,	.Text = "UID_RIGHT_DECREMENT" },
+     { .Id = BUTTON_ACTION_CYCLE_SETTINGS,		.Text = "CYCLE_SETTINGS" },
+     { .Id = BUTTON_ACTION_STORE_MEM,			.Text = "STORE_MEM" },
+     { .Id = BUTTON_ACTION_RECALL_MEM,			.Text = "RECALL_MEM" },
+     { .Id = BUTTON_ACTION_TOGGLE_FIELD,			.Text = "TOGGLE_FIELD" },
+     { .Id = BUTTON_ACTION_STORE_LOG,			.Text = "STORE_LOG" },
+     { .Id = BUTTON_ACTION_CLONE,			.Text = "CLONE" },
+     { .Id = BUTTON_ACTION_CLONE_MFU,			.Text = "CLONE_MFU" },
+     { .Id = BUTTON_ACTION_DELETE_SLOT,           .Text = "DELETE_SLOT" },
++    { .Id = BUTTON_ACTION_READER, .Text = "READER" },
++    { .Id = BUTTON_ACTION_LEFT_SHORT, .Text = "LEFT_SHORT" },
++    { .Id = BUTTON_ACTION_LEFT_LONG, .Text = "LEFT_LONG" },
+ };
+ 
+ static void ExecuteButtonAction(ButtonActionEnum ButtonAction) {
+     uint8_t UidBuffer[32];
+ 
+     switch (ButtonAction) {
+         case BUTTON_ACTION_UID_RANDOM: {
+             for (uint8_t i = 0; i < ActiveConfiguration.UidSize; i++) {
+@@ -180,84 +183,92 @@
+             CommandExecute("CLONE");
+             break;
+         }
+         case BUTTON_ACTION_CLONE_MFU: {
+             CommandExecute("CLONE_MFU");
+             break;
+         }
+ 
++        case BUTTON_ACTION_READER:
++            SettingsSetActiveById(SETTINGS_FIRST);
++            SettingsReturnToReader();
++            LEDFeedback(true, 1);
++            break;
++
++        case BUTTON_ACTION_LEFT_SHORT:
++            if (!GlobalSettings.ActiveSettingIdx) {
++                CommandExecute("CLONE");
++            } else {
++                MemoryRecall();
++                ApplicationReset();
++                LEDFeedback(true, GlobalSettings.ActiveSettingIdx + 1);
++            }
++            break;
++
++        case BUTTON_ACTION_LEFT_LONG:
++            if (!GlobalSettings.ActiveSettingIdx) {
++                SettingsCycleDirection(true);
++                break;
++            }
++            /* Fall through: left-long on a card deletes that selected card. */
+         case BUTTON_ACTION_DELETE_SLOT: {
+-            LEDFeedback(MemoryDeleteSlot(), 3);
++            uint8_t Slot = GlobalSettings.ActiveSettingIdx + 1;
++            bool Deleted = MemoryDeleteSlot();
++            LEDFeedbackSequence(Slot, 1, Deleted ? 0 : LED_FEEDBACK_DELETE_ERROR);
+             break;
+         }
+ 
+         default:
+             break;
+ 
+     }
+ }
+ 
+ void ButtonInit(void) {
+     BUTTON_PORT.DIRCLR = BUTTON_MASK;
+     BUTTON_PORT.BUTTON_R_PINCTRL = PORT_OPC_PULLUP_gc;
+     BUTTON_PORT.BUTTON_L_PINCTRL = PORT_OPC_PULLUP_gc;
+ }
+ 
++static bool ButtonSuppressed;
++
++void ButtonSuppressUntilRelease(void) {
++    ButtonSuppressed = true;
++}
++
+ void ButtonTick(void) {
+-    static uint8_t ButtonRPressTick = 0;
+-    static uint8_t ButtonLPressTick = 0;
+-    uint8_t ThisButtonState = ~BUTTON_PORT.IN;
+-
+-    if (ThisButtonState & BUTTON_R) {
+-        /* Button is currently pressed */
+-        if (ButtonRPressTick < LONG_PRESS_TICK_COUNT) {
+-            /* Count ticks while button is being pressed */
+-            ButtonRPressTick++;
+-        } else if (ButtonRPressTick == LONG_PRESS_TICK_COUNT) {
+-            /* Long button press detected execute button action and advance PressTickCounter
+-             * to an invalid state. */
+-            ExecuteButtonAction(GlobalSettings.ActiveSettingPtr->ButtonActions[BUTTON_R_PRESS_LONG]);
+-            ButtonRPressTick++;
+-        } else {
+-            /* Button is still pressed, ignore */
+-        }
+-    } else if (!(ThisButtonState & BUTTON_MASK)) {
+-        /* Button is currently not being pressed. Check if PressTickCounter contains
+-         * a recent short button press. */
+-        if ((ButtonRPressTick > 0) && (ButtonRPressTick <= LONG_PRESS_TICK_COUNT)) {
+-            /* We have a short button press */
+-            ExecuteButtonAction(GlobalSettings.ActiveSettingPtr->ButtonActions[BUTTON_R_PRESS_SHORT]);
+-        }
+-
+-        ButtonRPressTick = 0;
+-    }
+-
+-    if (ThisButtonState & BUTTON_L) {
+-        /* Button is currently pressed */
+-        if (ButtonLPressTick < LONG_PRESS_TICK_COUNT) {
+-            /* Count ticks while button is being pressed */
+-            ButtonLPressTick++;
+-        } else if (ButtonLPressTick == LONG_PRESS_TICK_COUNT) {
+-            /* Long button press detected execute button action and advance PressTickCounter
+-             * to an invalid state. */
+-            ExecuteButtonAction(GlobalSettings.ActiveSettingPtr->ButtonActions[BUTTON_L_PRESS_LONG]);
+-            ButtonLPressTick++;
+-        } else {
+-            /* Button is still pressed, ignore */
+-        }
+-    } else if (!(ThisButtonState & BUTTON_MASK)) {
+-        /* Button is currently not being pressed. Check if PressTickCounter contains
+-         * a recent short button press. */
+-        if ((ButtonLPressTick > 0) && (ButtonLPressTick <= LONG_PRESS_TICK_COUNT)) {
+-            /* We have a short button press */
+-            ExecuteButtonAction(GlobalSettings.ActiveSettingPtr->ButtonActions[BUTTON_L_PRESS_SHORT]);
+-        }
+-
+-        ButtonLPressTick = 0;
++    static uint8_t PressTicks, Pressed;
++    uint8_t State = (~BUTTON_PORT.IN) & BUTTON_MASK;
++    if (CommandLineIsBusy() || State == BUTTON_MASK)
++        ButtonSuppressed = true;
++    if (ButtonSuppressed) {
++        PressTicks = Pressed = 0;
++        if (!State && !CommandLineIsBusy()) ButtonSuppressed = false;
++        return;
++    }
++    if (State) {
++        if (Pressed && State != Pressed) {
++            ButtonSuppressed = true;
++            PressTicks = Pressed = 0;
++            return;
++        }
++        Pressed = State;
++        if (PressTicks < LONG_PRESS_TICK_COUNT) {
++            if (++PressTicks == LONG_PRESS_TICK_COUNT) {
++                uint8_t Action = State == BUTTON_R ? BUTTON_R_PRESS_LONG : BUTTON_L_PRESS_LONG;
++                ExecuteButtonAction(GlobalSettings.ActiveSettingPtr->ButtonActions[Action]);
++            }
++        }
++    } else {
++        if (PressTicks && PressTicks < LONG_PRESS_TICK_COUNT) {
++            uint8_t Action = Pressed == BUTTON_R ? BUTTON_R_PRESS_SHORT : BUTTON_L_PRESS_SHORT;
++            ExecuteButtonAction(GlobalSettings.ActiveSettingPtr->ButtonActions[Action]);
++        }
++        PressTicks = Pressed = 0;
+     }
+ }
+ 
+ void ButtonGetActionList(char *List, uint16_t BufferSize) {
+     MapToString(ButtonActionMap, ARRAY_COUNT(ButtonActionMap), List, BufferSize);
+ }
+ 
+ void ButtonSetActionById(ButtonTypeEnum Type, ButtonActionEnum Action) {
+--- a/Firmware/Chameleon-Mini/Button.h
++++ b/Firmware/Chameleon-Mini/Button.h
+@@ -30,22 +30,26 @@
+     BUTTON_ACTION_CYCLE_SETTINGS,
+     BUTTON_ACTION_STORE_MEM,
+     BUTTON_ACTION_RECALL_MEM,
+     BUTTON_ACTION_TOGGLE_FIELD,
+     BUTTON_ACTION_STORE_LOG,
+     BUTTON_ACTION_CLONE,
+     BUTTON_ACTION_CLONE_MFU,
+     BUTTON_ACTION_DELETE_SLOT,
++    BUTTON_ACTION_READER,
++    BUTTON_ACTION_LEFT_SHORT,
++    BUTTON_ACTION_LEFT_LONG,
+ 
+     /* This has to be last element */
+     BUTTON_ACTION_COUNT
+ } ButtonActionEnum;
+ 
+ void ButtonInit(void);
+ void ButtonTick(void);
++void ButtonSuppressUntilRelease(void);
+ 
+ void ButtonGetActionList(char *List, uint16_t BufferSize);
+ void ButtonSetActionById(ButtonTypeEnum Type, ButtonActionEnum Action);
+ void ButtonGetActionByName(ButtonTypeEnum Type, char *Action, uint16_t BufferSize);
+ bool ButtonSetActionByName(ButtonTypeEnum Type, const char *Action);
+ 
+ #endif /* BUTTON_H_ */
+--- a/Firmware/Chameleon-Mini/Memory.c
++++ b/Firmware/Chameleon-Mini/Memory.c
+@@ -459,17 +459,18 @@
+ bool MemoryDeleteSlot(void) {
+     uint8_t Setting = GlobalSettings.ActiveSettingIdx;
+     if (Setting < MEMORY_FIRST_SETTING || Setting == 0 || Setting >= SETTINGS_COUNT)
+         return false;
+     ConfigurationEnum Previous = GlobalSettings.ActiveSettingPtr->Configuration;
+     ConfigurationSetById(CONFIG_NONE, false); /* stop the codec and cancel pending RF work */
+     MemoryClear();
+     if (!MemorySettingIsErased(Setting)) {
+-        ConfigurationSetById(Previous, false);
++        GlobalSettings.Settings[Setting].Configuration = Previous;
++        SettingsReturnToReader();
+         return false;
+     }
+     SETTING_UPDATE(GlobalSettings.ActiveSettingPtr->Configuration);
+     SettingsReturnToReader();
+     return true;
+ }
+ 
+ bool MemoryUploadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount) {
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -489,16 +489,21 @@
+     STATUS_TABLE_ENTRY(COMMAND_ERR_TIMEOUT_ID),
+ };
+ 
+ uint16_t TerminalBufferIdx = 0;
+ 
+ void (*CommandLinePendingTaskTimeout)(void) = NO_FUNCTION;  // gets called on Timeout
+ const char *CommandLinePendingTaskTimeoutMessage = NULL; // optional fixed PROGMEM reply
+ static bool TaskPending = false;
++
++bool CommandLineIsBusy(void) {
++    return TaskPending;
++}
++
+ static uint16_t TaskPendingSince;
+ 
+ static const char *GetStatusMessageP(CommandStatusIdType StatusId) {
+     uint8_t i;
+ 
+     for (i = 0; i < ARRAY_COUNT(StatusTable); i++) {
+         if (pgm_read_byte(&StatusTable[i].Id) == StatusId)
+             return pgm_read_ptr(&StatusTable[i].Message);
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.h
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.h
+@@ -9,16 +9,17 @@
+ #define COMMANDLINE_H_
+ 
+ #include "Terminal.h"
+ #include "Commands.h"
+ 
+ void CommandLineInit(void);
+ bool CommandLineProcessByte(uint8_t Byte);
+ void CommandLineTick(void);
++bool CommandLineIsBusy(void);
+ 
+ void CommandExecute(const char *command);
+ void CommandLineAppendData(void const *const Buffer, uint16_t Bytes);
+ 
+ /* Functions for timeout commands. Complete retires the owner and prints status. */
+ bool CommandLinePendingTaskComplete(CommandStatusIdType ReturnStatusID);
+ bool CommandLinePendingTaskFinishedHex(CommandStatusIdType ReturnStatusID, const void *Buffer, uint16_t Bytes);
+ void CommandLinePendingTaskFinished(CommandStatusIdType ReturnStatusID, char const *const OutMessage);  // must be called, when the intended task is finished
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -52,17 +52,20 @@
+ #SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_UID_RIGHT_INCREMENT
+ #SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_UID_LEFT_DECREMENT
+ #SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_UID_RIGHT_DECREMENT
+ #SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_CYCLE_SETTINGS
+ DEFAULT_RBUTTON_ACTION ?= BUTTON_ACTION_STORE_MEM
+ DEFAULT_RBUTTON_LONG_ACTION ?= BUTTON_ACTION_STORE_MEM
+ SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=$(DEFAULT_RBUTTON_ACTION)
+ SETTINGS	+= -DDEFAULT_RBUTTON_LONG_ACTION=$(DEFAULT_RBUTTON_LONG_ACTION)
+-SETTINGS	+= -DDEFAULT_LBUTTON_ACTION=BUTTON_ACTION_RECALL_MEM
++DEFAULT_LBUTTON_ACTION ?= BUTTON_ACTION_RECALL_MEM
++DEFAULT_LBUTTON_LONG_ACTION ?= BUTTON_ACTION_RECALL_MEM
++SETTINGS += -DDEFAULT_LBUTTON_ACTION=$(DEFAULT_LBUTTON_ACTION)
++SETTINGS += -DDEFAULT_LBUTTON_LONG_ACTION=$(DEFAULT_LBUTTON_LONG_ACTION)
+ 
+ ## : Define if button action setting should be independent of active setting
+ SETTINGS	+= -DBUTTON_SETTING_GLOBAL
+ 
+ ## : Default LED functions
+ SETTINGS	+= -DDEFAULT_RED_LED_ACTION=LED_SETTING_CHANGE
+ SETTINGS	+= -DDEFAULT_GREEN_LED_ACTION=LED_POWERED
+ 
+--- a/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
++++ b/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
+@@ -62,17 +62,19 @@
+ desfire: custom-build
+ 
+ ## : MIFARE Classic, Ultralight, NTAG215, reader, sniffer and DESFire in one firmware.
+ ## : The program needs more than 64 KB, so there are SLOTS slots instead of eight. The first one is
+ ## : for the reader and the sniffers: it holds no card, and its place in flash belongs to the program.
+ ## : Without DESFIRE_CRYPTO1_SAVE_SPACE: it reads the wrong places of the Crypto1 tables.
+ SLOTS ?= 5
+ mifare-desfire: DEFAULT_RBUTTON_ACTION:=BUTTON_ACTION_CYCLE_SETTINGS
+-mifare-desfire: DEFAULT_RBUTTON_LONG_ACTION:=BUTTON_ACTION_DELETE_SLOT
++mifare-desfire: DEFAULT_RBUTTON_LONG_ACTION:=BUTTON_ACTION_READER
++mifare-desfire: DEFAULT_LBUTTON_ACTION:=BUTTON_ACTION_LEFT_SHORT
++mifare-desfire: DEFAULT_LBUTTON_LONG_ACTION:=BUTTON_ACTION_LEFT_LONG
+ mifare-desfire: FLASH_DATA_SIZE:=$(shell printf '0x%X' $$(( ($(SLOTS) - 1) * 0x2000 )))
+ mifare-desfire: FLASH_DATA_ADDR:=$(shell printf '0x%X' $$(( 0x20000 - ($(SLOTS) - 1) * 0x2000 )))
+ mifare-desfire: SUPPORTED_TAGS_BUILD:=-DCONFIG_MF_DESFIRE_SUPPORT \
+ 				-DCONFIG_MF_CLASSIC_MINI_4B_SUPPORT \
+ 				-DCONFIG_MF_CLASSIC_1K_SUPPORT      \
+ 				-DCONFIG_MF_CLASSIC_1K_7B_SUPPORT   \
+ 				-DCONFIG_MF_CLASSIC_4K_SUPPORT      \
+ 				-DCONFIG_MF_CLASSIC_4K_7B_SUPPORT   \

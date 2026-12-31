@@ -24,27 +24,40 @@ class LocalRecorder:
     def __init__(self, run, adapter, limits, start=privileged.start_capture):
         self.run, self.limits, self.packets, self.size, self.error, self.stopping = run, limits, 0, 0, None, False
         self.process = start(adapter.name, limits['capture_seconds'], limits['capture_bytes'])
+        self.file = self.thread = self.stop_error = None
         try:
             head = self.process.stdout.read(len(privileged.PCAP)) # sudo may ask for the password before this
             if head != privileged.PCAP:
                 raise Unavailable('The recording did not start. It needs sudo.', 'capture_not_started')
             self.file, self.path = store.stream(os.path.join(run.folder, 'local-hci.pcap'))
             self.file.write(head)
-        except OSError as e:
-            self.end()
-            raise StorageFailed('The recording cannot be saved: %s' % e.strerror) from e
-        except BaseException:
-            self.end()
+            self.thread = threading.Thread(target=self.work, daemon=True)
+            self.thread.start()
+        except BaseException as error:
+            primary = StorageFailed('The recording cannot be saved: %s' % error.strerror) if isinstance(error, OSError) else error
+            try:
+                self.abort()
+            except Exception as cleanup:
+                primary.bluetooth_cleanup_failure = 'local_capture'
+                cause = error if primary is not error else cleanup
+                raise primary from cause
+            if primary is not error:
+                raise primary from error
             raise
-        self.thread = threading.Thread(target=self.work, daemon=True)
-        self.thread.start()
         run.close_with('local_capture', self.stop)
 
     def work(self):
         source = self.process.stdout
         try:
-            while len(head := source.read(16)) == 16:
-                body = source.read(struct.unpack_from('<I', head, 8)[0])
+            while head := source.read(16):
+                if len(head) != 16:
+                    raise ValueError('incomplete PCAP record header')
+                size, original = struct.unpack_from('<II', head, 8)
+                if size > 65535 or original < size or len(privileged.PCAP) + self.size + 16 + size > self.limits['capture_bytes']:
+                    raise ValueError('invalid PCAP record length')
+                body = source.read(size)
+                if len(body) != size:
+                    raise ValueError('incomplete PCAP record body')
                 self.file.write(head + body)
                 self.packets += 1
                 self.size += 16 + len(body)
@@ -52,34 +65,67 @@ class LocalRecorder:
             self.error = e
 
     def running(self):
-        return self.thread.is_alive()
+        return self.thread is not None and self.thread.is_alive()
 
-    def end(self):
-        for pipe in (self.process.stdin, self.process.stdout):
-            try:
-                pipe.close()
-            except OSError:
-                pass
+    def close_idle_file(self):
+        """A reader that timed out may still be writing to the stream."""
+        if self.file is not None and not self.running():
+            self.file.close()
+
+    def abort(self, timeout=10):
+        """Release resources without finalizing an unsuccessful recording."""
         try:
-            self.process.wait(10)
+            self.end(timeout)
+        finally:
+            self.close_idle_file()
+
+    def end(self, timeout=10):
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass
+        if self.running():
+            self.thread.join(timeout)
+            if self.running():
+                raise Problem('The recording worker does not end.', 'capture_not_ended')
+        self.process.stdout.close()
+        try:
+            if self.process.wait(timeout):
+                self.error = self.error or ValueError('capture helper failed')
         except subprocess.TimeoutExpired as e:
             raise Problem('The recording does not end.', 'capture_not_ended') from e
 
+    @lifecycle.undisturbed()
     def stop(self):
         if self.stopping:
-            return
+            if self.stop_error is None:
+                return
+            # Run.restore may find that the writer has since exited. Do not wait again.
+            if not self.running():
+                try:
+                    self.abort(0)
+                except Exception as failure:
+                    raise self.stop_error from failure
+            raise self.stop_error
         self.stopping = True
         early = not self.running()
         try:
-            self.process.stdin.close() # this ends it, and the rest still comes
-        except OSError:
-            pass
-        self.thread.join(10)
-        self.end()
+            self.end()
+        except BaseException as error:
+            # Re-raise cancellation now, but give Run.restore an ordinary cleanup failure.
+            self.stop_error = error if isinstance(error, Exception) else Problem(
+                'Recording cleanup was interrupted.', 'capture_not_ended')
+            try:
+                self.close_idle_file()
+            except Exception as failure:
+                raise error from failure
+            raise
         try:
-            self.file.flush()
-            os.fsync(self.file.fileno())
-            self.file.close()
+            try:
+                self.file.flush()
+                os.fsync(self.file.fileno())
+            finally:
+                self.file.close()
         except OSError as e:
             self.error = self.error or e
         if self.error:
@@ -118,9 +164,12 @@ def radio(run, plan, sniffer=SNIFFER, there=dongle_there):
     limits, path = plan['limits'], os.path.join(run.folder, 'radio.pcap')
     os.umask(0o077)
     process = subprocess.Popen([sniffer, '-i', INTERFACE, '-o', path, 'ble', '-f'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    requested_stop = False
 
     def stop():
+        nonlocal requested_stop
         if process.poll() is None:
+            requested_stop = True
             process.send_signal(signal.SIGINT)
             try:
                 process.wait(15)
@@ -140,12 +189,16 @@ def radio(run, plan, sniffer=SNIFFER, there=dongle_there):
     except KeyboardInterrupt:
         lifecycle.WANTED.clear()
     stop()
+    status = process.poll()
+    failed = status != 0 and not (requested_stop and status in (-signal.SIGINT, 128 + signal.SIGINT))
     if not os.path.exists(path):
         run.limit('nothing_was_recorded')
-        return
-    os.chmod(path, 0o600)
-    run.artifact(path)
-    judge(run, path, {p['address'].lower() for p in plan['peers']})
+    else:
+        os.chmod(path, 0o600)
+        run.artifact(path)
+        judge(run, path, {p['address'].lower() for p in plan['peers']})
+    if failed:
+        raise Problem('The radio sniffer failed; any available recording was retained.', 'sniffer_failed')
 
 
 def size_of(path):

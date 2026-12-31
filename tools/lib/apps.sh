@@ -29,7 +29,8 @@ app_category() { [[ "$1" != *[!a-z]* && " $APP_CATEGORIES " == *" ${1:-none} "* 
 
 app_name() ( # name
 	LC_ALL=C
-	[[ "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]] && [ "$1" != mon ] && [ "$1" != lists ] # commands of dkit.sh
+	[[ "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]] || exit 1
+	case "$1" in mon|lists|pm|ch|sc|km|bt|bcap|bcap-sw) exit 1;; esac # commands and aliases of dkit.sh
 )
 
 app_path() ( # in a subshell, so that the options of the caller stay as they are

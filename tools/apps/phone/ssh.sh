@@ -13,15 +13,22 @@ EXTERNAL=/usr/local/bin/ssh-switch
 setup() { rm -f /usr/local/bin/ssh-switch; } # from ssh-icon.sh, which this tool replaces
 
 run() {
-	if systemctl is-active -q ssh.service; then
+	local active expected code
+	systemctl is-active -q ssh.service; active=$?
+	case "$active" in 0|3) ;; *) echo "Cannot determine whether SSH is running." >&2; return 1;; esac
+	if [ "$active" = 0 ]; then
 		echo "SSH is on. Switching it off."
-		systemctl stop ssh.service
+		systemctl stop ssh.service || { code=$?; echo "SSH could not be stopped." >&2; return "$code"; }
+		expected=3
 	else
 		echo "SSH is off. Switching it on."
-		systemctl start ssh.service
+		systemctl start ssh.service || { code=$?; echo "SSH could not be started." >&2; return "$code"; }
+		expected=0
 	fi
+	systemctl is-active -q ssh.service; active=$?
+	[ "$active" = "$expected" ] || { echo "The requested SSH state could not be verified." >&2; return 1; }
 	echo
-	if systemctl is-active -q ssh.service; then
+	if [ "$active" = 0 ]; then
 		echo "SSH is now ON: ssh $OWNER@<address>"
 		ip -4 -brief address show scope global | awk '{for (i = 3; i <= NF; i++) if (sub("/.*", "", $i)) print "  " $i "  (" $1 ")"}'
 	else

@@ -5,6 +5,7 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DRIVER=af3bf004458f76b7aec33e9ba552cd382ed1f5c3
 . "$HERE/../../toolchain/kernel.sh"
+workspace_lock
 cd "$W"
 tree
 if [ ! -d eus ]; then

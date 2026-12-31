@@ -215,6 +215,8 @@ the folder **Tools** of the app list:
   devices and their ports, switches for SSH and for the screen off power saver
 
 What each icon does is in [`tools/README.md`](tools/README.md).
+The [Chameleon usage contract](docs/chameleon-usage.md) covers its buttons,
+LED indications and standalone acquisition limits.
 Recordings are saved in `~/dkit-data`. The installer also turns off the screen off power
 saver, which breaks USB devices.
 

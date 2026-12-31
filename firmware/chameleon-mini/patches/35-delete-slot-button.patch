@@ -1,0 +1,588 @@
+--- a/Firmware/Chameleon-Mini/Memory.c
++++ b/Firmware/Chameleon-Mini/Memory.c
+@@ -368,180 +368,196 @@
+         return;
+     FRAMWrite(Buffer, Address, ByteCount);
+     LEDHook(LED_MEMORY_CHANGED, LED_ON);
+ }
+ 
+ void MemoryReadBlockInSetting(void *Buffer, uint16_t Address, uint16_t ByteCount) {
+     if (ByteCount == 0 || ByteCount >= MEMORY_SIZE_PER_SETTING)
+         return;
+     uint16_t ShiftedAddress = Address + GlobalSettings.ActiveSettingIdx * MEMORY_SIZE_PER_SETTING;
+     if (ShiftedAddress < Address)
+         return;
+     FRAMRead(Buffer, ShiftedAddress, ByteCount);
+ }
+ 
+ void MemoryWriteBlockInSetting(const void *Buffer, uint16_t Address, uint16_t ByteCount) {
+     if (ByteCount == 0 || ByteCount >= MEMORY_SIZE_PER_SETTING)
+         return;
+     uint16_t ShiftedAddress = Address + GlobalSettings.ActiveSettingIdx * MEMORY_SIZE_PER_SETTING;
+     if (ShiftedAddress < Address)
+         return;
+     FRAMWrite(Buffer, ShiftedAddress, ByteCount);
+     LEDHook(LED_MEMORY_CHANGED, LED_ON);
+ }
+ 
+ static bool InFlash(void) {
+     return GlobalSettings.ActiveSettingIdx >= MEMORY_FIRST_SETTING;
+ }
+ 
+ static uint32_t FlashPlace(uint8_t SettingIdx) {
+     return (uint32_t)(SettingIdx - MEMORY_FIRST_SETTING) * MEMORY_SIZE_PER_SETTING;
+ }
+ 
+ void MemoryFill(uint16_t Address, uint8_t Value) {
+     uint8_t Bytes[32];
+     memset(Bytes, Value, sizeof(Bytes));
+     for (uint16_t Offset = 0; Offset < MEMORY_SIZE_PER_SETTING; Offset += sizeof(Bytes))
+         FRAMWrite(Bytes, Address + Offset, sizeof(Bytes));
+ }
+ 
+ void MemoryClear(void) {
+     if (InFlash())
+         FlashErase(FlashPlace(GlobalSettings.ActiveSettingIdx), MEMORY_SIZE_PER_SETTING);
+     MemoryRecall();
+ }
+ 
+ void MemoryRecall(void) {
+     /* Recall memory from permanent flash */
+     if (InFlash())
+         FlashToFRAM(FlashPlace(GlobalSettings.ActiveSettingIdx), MEMORY_SIZE_PER_SETTING);
+     else
+         MemoryFill(0, 0xFF);
+     SystemTickClearFlag();
+ }
+ 
+ void MemoryStore(void) {
+     /* Store current memory into permanent flash */
+     if (InFlash())
+         FRAMToFlash(FlashPlace(GlobalSettings.ActiveSettingIdx), MEMORY_SIZE_PER_SETTING);
+ 
+     LEDHook(LED_MEMORY_CHANGED, LED_OFF);
+     LEDHook(LED_MEMORY_STORED, LED_PULSE);
+ 
+     SystemTickClearFlag();
+ }
+ 
+ /* Only a never-configured, physically erased destination is eligible for cloning. */
+ bool MemorySettingIsErased(uint8_t setting_index) {
+     if (setting_index == 0 || setting_index >= SETTINGS_COUNT) return false;
+     uint8_t buffer[32];
+     for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += sizeof(buffer)) {
+         FlashRead(buffer, FlashPlace(setting_index) + offset, sizeof(buffer));
+         for (uint8_t i = 0; i < sizeof(buffer); ++i) {
+             if (buffer[i] != 0xff) return false;
+         }
+     }
+     return true;
+ }
+ 
+ bool MemoryStoreChecked(void) {
+     uint8_t expected[32], observed[32];
+     if (!InFlash()) return false;
+     MemoryStore();
+     for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += sizeof(expected)) {
+         FRAMRead(expected, offset, sizeof(expected));
+         FlashRead(observed, FlashPlace(GlobalSettings.ActiveSettingIdx) + offset, sizeof(observed));
+         if (memcmp(expected, observed, sizeof(expected)) != 0) return false;
+     }
+     return true;
+ }
+ 
++/* Only a verified erase releases a saved-card setting for standalone cloning. */
++bool MemoryDeleteSlot(void) {
++    uint8_t Setting = GlobalSettings.ActiveSettingIdx;
++    if (Setting < MEMORY_FIRST_SETTING || Setting == 0 || Setting >= SETTINGS_COUNT)
++        return false;
++    ConfigurationEnum Previous = GlobalSettings.ActiveSettingPtr->Configuration;
++    ConfigurationSetById(CONFIG_NONE, false); /* stop the codec and cancel pending RF work */
++    MemoryClear();
++    if (!MemorySettingIsErased(Setting)) {
++        ConfigurationSetById(Previous, false);
++        return false;
++    }
++    SETTING_UPDATE(GlobalSettings.ActiveSettingPtr->Configuration);
++    return true;
++}
++
+ bool MemoryUploadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount) {
+     if (BlockAddress >= MEMORY_SIZE_PER_SETTING) {
+         /* Prevent writing out of bounds by silently ignoring it */
+         return true;
+     } else {
+         /* Calculate bytes left in memory and start writing */
+         uint32_t BytesLeft = MEMORY_SIZE_PER_SETTING - BlockAddress;
+         ByteCount = MIN(ByteCount, BytesLeft);
+ 
+         /* Store to local memory */
+         FRAMWrite(Buffer, BlockAddress, ByteCount);
+ 
+         return true;
+     }
+ }
+ 
+ bool MemoryDownloadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount) {
+     if (BlockAddress >= MEMORY_SIZE_PER_SETTING) {
+         /* There are bytes out of bounds to be read. Notify that we are done. */
+         return false;
+     } else {
+         /* Calculate bytes left in memory and issue reading */
+         uint32_t BytesLeft = MEMORY_SIZE_PER_SETTING - BlockAddress;
+         ByteCount = MIN(ByteCount, BytesLeft);
+ 
+         /* Output local memory contents */
+         FRAMRead(Buffer, BlockAddress, ByteCount);
+ 
+         return true;
+     }
+ }
+ 
+ // EEPROM functions
+ 
+ static inline void NVM_EXEC(void) {
+     void *z = (void *)&NVM_CTRLA;
+ 
+     __asm__ volatile("out %[ccp], %[ioreg]"  "\n\t"
+                      "st z, %[cmdex]"
+                      :
+                      : [ccp] "I"(_SFR_IO_ADDR(CCP)),
+                      [ioreg] "d"(CCP_IOREG_gc),
+                      [cmdex] "r"(NVM_CMDEX_bm),
+                      [z] "z"(z)
+                     );
+ }
+ 
+ void WaitForNVM(void) {
+     while (NVM.STATUS & NVM_NVMBUSY_bm) { };
+ }
+ 
+ void FlushNVMBuffer(void) {
+     WaitForNVM();
+ 
+     if ((NVM.STATUS & NVM_EELOAD_bm) != 0) {
+         NVM.CMD = NVM_CMD_ERASE_EEPROM_BUFFER_gc;
+         NVM_EXEC();
+     }
+ }
+ 
+ uint16_t ReadEEPBlock(uint16_t Address, void *DestPtr, uint16_t ByteCount) {
+     uint16_t BytesRead = 0;
+     uint8_t *BytePtr = (uint8_t *) DestPtr;
+     NVM.ADDR2 = 0;
+ 
+     WaitForNVM();
+ 
+     while (ByteCount > 0) {
+         NVM.ADDR0 = Address & 0xFF;
+         NVM.ADDR1 = (Address >> 8) & 0x1F;
+ 
+         NVM.CMD = NVM_CMD_READ_EEPROM_gc;
+         NVM_EXEC();
+ 
+         *BytePtr++ = NVM.DATA0;
+         Address++;
+ 
+         ByteCount--;
+         BytesRead++;
+     }
+ 
+     return BytesRead;
+ }
+ 
+ 
+ uint16_t WriteEEPBlock(uint16_t Address, const void *SrcPtr, uint16_t ByteCount) {
+     const uint8_t *BytePtr = (const uint8_t *) SrcPtr;
+     uint8_t ByteAddress = Address % EEPROM_PAGE_SIZE;
+     uint16_t PageAddress = Address - ByteAddress;
+     uint16_t BytesWritten = 0;
+--- a/Firmware/Chameleon-Mini/Memory.h
++++ b/Firmware/Chameleon-Mini/Memory.h
+@@ -1,49 +1,50 @@
+ /*
+  * Flash.h
+  *
+  *  Created on: 20.03.2013
+  *      Author: skuser
+  */
+ 
+ #ifndef MEMORY_H_
+ #define MEMORY_H_
+ 
+ #define MEMORY_SIZE			(FLASH_DATA_SIZE) /* From Makefile */
+ #define MEMORY_INIT_VALUE		0x00
+ 
+ #define MEMORY_SIZE_PER_SETTING		8192
+ 
+ /* The first setting with a place in flash */
+ #ifdef SLOT1_WITHOUT_MEMORY
+ #define MEMORY_FIRST_SETTING		1
+ #else
+ #define MEMORY_FIRST_SETTING		0
+ #endif
+ 
+ #ifndef __ASSEMBLER__
+ #include "Common.h"
+ 
+ void MemoryInit(void);
+ void MemoryReadBlock(void *Buffer, uint16_t Address, uint16_t ByteCount);
+ void MemoryWriteBlock(const void *Buffer, uint16_t Address, uint16_t ByteCount);
+ void MemoryReadBlockInSetting(void *Buffer, uint16_t Address, uint16_t ByteCount);
+ void MemoryWriteBlockInSetting(const void *Buffer, uint16_t Address, uint16_t ByteCount);
+ void MemoryClear(void);
++bool MemoryDeleteSlot(void);
+ void MemoryFill(uint16_t Address, uint8_t Value); /* a whole setting from this address on */
+ 
+ void MemoryRecall(void);
+ void MemoryStore(void);
+ bool MemorySettingIsErased(uint8_t setting_index);
+ bool MemoryStoreChecked(void);
+ 
+ /* For use with XModem */
+ bool MemoryUploadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount);
+ bool MemoryDownloadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount);
+ 
+ /* EEPROM functions */
+ uint16_t WriteEEPBlock(uint16_t Address, const void *SrcPtr, uint16_t ByteCount);
+ uint16_t ReadEEPBlock(uint16_t Address, void *DestPtr, uint16_t ByteCount);
+ 
+ #endif /* __ASSEMBLER__ */
+ 
+ #endif /* MEMORY_H_ */
+--- a/Firmware/Chameleon-Mini/Button.c
++++ b/Firmware/Chameleon-Mini/Button.c
+@@ -1,273 +1,279 @@
+ #include "Button.h"
+ #include "Random.h"
+ #include "Common.h"
+ #include "Settings.h"
+ #include "Memory.h"
+ #include "Map.h"
+ #include "Configuration.h"
+ #include "Terminal/CommandLine.h"
+ #include "Application/Application.h"
+ 
+ #define BUTTON_PORT     	PORTA
+ #define BUTTON_L			PIN5_bm
+ #define BUTTON_R			PIN6_bm
+ #define BUTTON_L_PINCTRL	PIN5CTRL
+ #define BUTTON_R_PINCTRL	PIN6CTRL
+ #define BUTTON_MASK     	(BUTTON_L | BUTTON_R)
+ 
+ #define LONG_PRESS_TICK_COUNT	10
+ 
+ static const MapEntryType PROGMEM ButtonActionMap[] = {
+     { .Id = BUTTON_ACTION_NONE,					.Text = "NONE" },
+     { .Id = BUTTON_ACTION_UID_RANDOM,			.Text = "UID_RANDOM" },
+     { .Id = BUTTON_ACTION_UID_LEFT_INCREMENT,	.Text = "UID_LEFT_INCREMENT" },
+     { .Id = BUTTON_ACTION_UID_RIGHT_INCREMENT,	.Text = "UID_RIGHT_INCREMENT" },
+     { .Id = BUTTON_ACTION_UID_LEFT_DECREMENT,	.Text = "UID_LEFT_DECREMENT" },
+     { .Id = BUTTON_ACTION_UID_RIGHT_DECREMENT,	.Text = "UID_RIGHT_DECREMENT" },
+     { .Id = BUTTON_ACTION_CYCLE_SETTINGS,		.Text = "CYCLE_SETTINGS" },
+     { .Id = BUTTON_ACTION_STORE_MEM,			.Text = "STORE_MEM" },
+     { .Id = BUTTON_ACTION_RECALL_MEM,			.Text = "RECALL_MEM" },
+     { .Id = BUTTON_ACTION_TOGGLE_FIELD,			.Text = "TOGGLE_FIELD" },
+     { .Id = BUTTON_ACTION_STORE_LOG,			.Text = "STORE_LOG" },
+     { .Id = BUTTON_ACTION_CLONE,			.Text = "CLONE" },
+     { .Id = BUTTON_ACTION_CLONE_MFU,			.Text = "CLONE_MFU" },
++    { .Id = BUTTON_ACTION_DELETE_SLOT,           .Text = "DELETE_SLOT" },
+ };
+ 
+ static void ExecuteButtonAction(ButtonActionEnum ButtonAction) {
+     uint8_t UidBuffer[32];
+ 
+     switch (ButtonAction) {
+         case BUTTON_ACTION_UID_RANDOM: {
+             for (uint8_t i = 0; i < ActiveConfiguration.UidSize; i++) {
+                 UidBuffer[i] = RandomGetByte();
+             }
+             /* If we are using an ISO15 tag, the first byte needs to be E0 by standard */
+             if (ActiveConfiguration.TagFamily == TAG_FAMILY_ISO15693) {
+                 UidBuffer[0] = 0xE0;
+             }
+ 
+             ApplicationSetUid(UidBuffer);
+             break;
+         }
+ 
+         case BUTTON_ACTION_UID_LEFT_INCREMENT: {
+             uint8_t offset = 0;
+ #ifdef SUPPORT_UID7_FIX_MANUFACTURER_BYTE
+             if (ActiveConfiguration.UidSize == 7) {
+                 offset = 1;
+             }
+ #endif
+             ApplicationGetUid(UidBuffer);
+             bool Carry = 1;
+             uint8_t i;
+ 
+             for (i = offset; i < ActiveConfiguration.UidSize; i++) {
+                 if (Carry) {
+                     if (UidBuffer[i] == 0xFF) {
+                         Carry = 1;
+                     } else {
+                         Carry = 0;
+                     }
+ 
+                     UidBuffer[i] = (UidBuffer[i] + 1) & 0xFF;
+                 }
+             }
+ 
+             ApplicationSetUid(UidBuffer);
+             break;
+         }
+ 
+         case BUTTON_ACTION_UID_RIGHT_INCREMENT: {
+             ApplicationGetUid(UidBuffer);
+             bool Carry = 1;
+             uint8_t i = ActiveConfiguration.UidSize;
+ 
+             while (i-- > 0) {
+                 if (Carry) {
+                     if (UidBuffer[i] == 0xFF) {
+                         Carry = 1;
+                     } else {
+                         Carry = 0;
+                     }
+ 
+                     UidBuffer[i] = (UidBuffer[i] + 1) & 0xFF;
+                 }
+             }
+ 
+             ApplicationSetUid(UidBuffer);
+             break;
+         }
+ 
+         case BUTTON_ACTION_UID_LEFT_DECREMENT: {
+             uint8_t offset = 0;
+ #ifdef SUPPORT_UID7_FIX_MANUFACTURER_BYTE
+             if (ActiveConfiguration.UidSize == 7) {
+                 offset = 1;
+             }
+ #endif
+             ApplicationGetUid(UidBuffer);
+             bool Carry = 1;
+             uint8_t i;
+ 
+             for (i = offset; i < ActiveConfiguration.UidSize; i++) {
+                 if (Carry) {
+                     if (UidBuffer[i] == 0x00) {
+                         Carry = 1;
+                     } else {
+                         Carry = 0;
+                     }
+ 
+                     UidBuffer[i] = (UidBuffer[i] - 1) & 0xFF;
+                 }
+             }
+ 
+             ApplicationSetUid(UidBuffer);
+             break;
+         }
+ 
+         case BUTTON_ACTION_UID_RIGHT_DECREMENT: {
+             ApplicationGetUid(UidBuffer);
+             bool Carry = 1;
+             uint8_t i = ActiveConfiguration.UidSize;
+ 
+             while (i-- > 0) {
+                 if (Carry) {
+                     if (UidBuffer[i] == 0x00) {
+                         Carry = 1;
+                     } else {
+                         Carry = 0;
+                     }
+ 
+                     UidBuffer[i] = (UidBuffer[i] - 1) & 0xFF;
+                 }
+             }
+ 
+             ApplicationSetUid(UidBuffer);
+             break;
+         }
+ 
+         case BUTTON_ACTION_CYCLE_SETTINGS: {
+             SettingsCycle();
+             break;
+         }
+ 
+         case BUTTON_ACTION_STORE_MEM: {
+             MemoryStore();
+             break;
+         }
+ 
+         case BUTTON_ACTION_RECALL_MEM: {
+             MemoryRecall();
+             break;
+         }
+ 
+         case BUTTON_ACTION_TOGGLE_FIELD: {
+             if (!CodecGetReaderField()) {
+                 CodecReaderFieldStart();
+             } else {
+                 CodecReaderFieldStop();
+             }
+             break;
+         }
+ 
+         case BUTTON_ACTION_STORE_LOG: {
+             LogSRAMToFRAM();
+             break;
+         }
+ 
+         case BUTTON_ACTION_CLONE: {
+             CommandExecute("CLONE");
+             break;
+         }
+         case BUTTON_ACTION_CLONE_MFU: {
+             CommandExecute("CLONE_MFU");
++            break;
++        }
++
++        case BUTTON_ACTION_DELETE_SLOT: {
++            LEDFeedback(MemoryDeleteSlot());
+             break;
+         }
+ 
+         default:
+             break;
+ 
+     }
+ }
+ 
+ void ButtonInit(void) {
+     BUTTON_PORT.DIRCLR = BUTTON_MASK;
+     BUTTON_PORT.BUTTON_R_PINCTRL = PORT_OPC_PULLUP_gc;
+     BUTTON_PORT.BUTTON_L_PINCTRL = PORT_OPC_PULLUP_gc;
+ }
+ 
+ void ButtonTick(void) {
+     static uint8_t ButtonRPressTick = 0;
+     static uint8_t ButtonLPressTick = 0;
+     uint8_t ThisButtonState = ~BUTTON_PORT.IN;
+ 
+     if (ThisButtonState & BUTTON_R) {
+         /* Button is currently pressed */
+         if (ButtonRPressTick < LONG_PRESS_TICK_COUNT) {
+             /* Count ticks while button is being pressed */
+             ButtonRPressTick++;
+         } else if (ButtonRPressTick == LONG_PRESS_TICK_COUNT) {
+             /* Long button press detected execute button action and advance PressTickCounter
+              * to an invalid state. */
+             ExecuteButtonAction(GlobalSettings.ActiveSettingPtr->ButtonActions[BUTTON_R_PRESS_LONG]);
+             ButtonRPressTick++;
+         } else {
+             /* Button is still pressed, ignore */
+         }
+     } else if (!(ThisButtonState & BUTTON_MASK)) {
+         /* Button is currently not being pressed. Check if PressTickCounter contains
+          * a recent short button press. */
+         if ((ButtonRPressTick > 0) && (ButtonRPressTick <= LONG_PRESS_TICK_COUNT)) {
+             /* We have a short button press */
+             ExecuteButtonAction(GlobalSettings.ActiveSettingPtr->ButtonActions[BUTTON_R_PRESS_SHORT]);
+         }
+ 
+         ButtonRPressTick = 0;
+     }
+ 
+     if (ThisButtonState & BUTTON_L) {
+         /* Button is currently pressed */
+         if (ButtonLPressTick < LONG_PRESS_TICK_COUNT) {
+             /* Count ticks while button is being pressed */
+             ButtonLPressTick++;
+         } else if (ButtonLPressTick == LONG_PRESS_TICK_COUNT) {
+             /* Long button press detected execute button action and advance PressTickCounter
+              * to an invalid state. */
+             ExecuteButtonAction(GlobalSettings.ActiveSettingPtr->ButtonActions[BUTTON_L_PRESS_LONG]);
+             ButtonLPressTick++;
+         } else {
+             /* Button is still pressed, ignore */
+         }
+     } else if (!(ThisButtonState & BUTTON_MASK)) {
+         /* Button is currently not being pressed. Check if PressTickCounter contains
+          * a recent short button press. */
+         if ((ButtonLPressTick > 0) && (ButtonLPressTick <= LONG_PRESS_TICK_COUNT)) {
+             /* We have a short button press */
+             ExecuteButtonAction(GlobalSettings.ActiveSettingPtr->ButtonActions[BUTTON_L_PRESS_SHORT]);
+         }
+ 
+         ButtonLPressTick = 0;
+     }
+ }
+ 
+ void ButtonGetActionList(char *List, uint16_t BufferSize) {
+     MapToString(ButtonActionMap, ARRAY_COUNT(ButtonActionMap), List, BufferSize);
+ }
+ 
+ void ButtonSetActionById(ButtonTypeEnum Type, ButtonActionEnum Action) {
+ #ifndef BUTTON_SETTING_GLOBAL
+     GlobalSettings.ActiveSettingPtr->ButtonActions[Type] = Action;
+ #else
+     /* Write button action to all settings when using global settings */
+     for (uint8_t i = 0; i < SETTINGS_COUNT; i++) {
+         GlobalSettings.Settings[i].ButtonActions[Type] = Action;
+     }
+ #endif
+ }
+ 
+ void ButtonGetActionByName(ButtonTypeEnum Type, char *Action, uint16_t BufferSize) {
+     MapIdToText(ButtonActionMap, ARRAY_COUNT(ButtonActionMap),
+                 GlobalSettings.ActiveSettingPtr->ButtonActions[Type], Action, BufferSize);
+ }
+ 
+ bool ButtonSetActionByName(ButtonTypeEnum Type, const char *Action) {
+--- a/Firmware/Chameleon-Mini/Button.h
++++ b/Firmware/Chameleon-Mini/Button.h
+@@ -1,50 +1,51 @@
+ /*
+  * Button.h
+  *
+  *  Created on: 13.05.2013
+  *      Author: skuser
+  */
+ 
+ #ifndef BUTTON_H_
+ #define BUTTON_H_
+ 
+ #include "Common.h"
+ 
+ typedef enum {
+     BUTTON_R_PRESS_SHORT = 0,
+     BUTTON_R_PRESS_LONG,
+     BUTTON_L_PRESS_SHORT,
+     BUTTON_L_PRESS_LONG,
+ 
+     /* Must be last element */
+     BUTTON_TYPE_COUNT
+ } ButtonTypeEnum;
+ 
+ typedef enum {
+     BUTTON_ACTION_NONE,
+     BUTTON_ACTION_UID_RANDOM,
+     BUTTON_ACTION_UID_LEFT_INCREMENT,
+     BUTTON_ACTION_UID_RIGHT_INCREMENT,
+     BUTTON_ACTION_UID_LEFT_DECREMENT,
+     BUTTON_ACTION_UID_RIGHT_DECREMENT,
+     BUTTON_ACTION_CYCLE_SETTINGS,
+     BUTTON_ACTION_STORE_MEM,
+     BUTTON_ACTION_RECALL_MEM,
+     BUTTON_ACTION_TOGGLE_FIELD,
+     BUTTON_ACTION_STORE_LOG,
+     BUTTON_ACTION_CLONE,
+     BUTTON_ACTION_CLONE_MFU,
++    BUTTON_ACTION_DELETE_SLOT,
+ 
+     /* This has to be last element */
+     BUTTON_ACTION_COUNT
+ } ButtonActionEnum;
+ 
+ void ButtonInit(void);
+ void ButtonTick(void);
+ 
+ void ButtonGetActionList(char *List, uint16_t BufferSize);
+ void ButtonSetActionById(ButtonTypeEnum Type, ButtonActionEnum Action);
+ void ButtonGetActionByName(ButtonTypeEnum Type, char *Action, uint16_t BufferSize);
+ bool ButtonSetActionByName(ButtonTypeEnum Type, const char *Action);
+ 
+ #endif /* BUTTON_H_ */

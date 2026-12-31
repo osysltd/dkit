@@ -44,8 +44,8 @@ class PrepareTree(unittest.TestCase):
         commit = subprocess.check_output(['git', '-C', str(work / 'kern'), 'rev-parse', 'HEAD'], text=True).strip()
         kernel = root / 'drivers/toolchain/kernel.sh'
         kernel.parent.mkdir()
-        kernel.write_text('W="%s"\nHEADERS=test-headers\nCOMMIT=%s\nverify_inputs() { return 0; }\n' %
-                          (work, commit))
+        kernel.write_text('. "%s/drivers/toolchain/kernel.sh"\nexport PATH="$HOST_PATH"\nW="%s"\nHEADERS=test-headers\nCOMMIT=%s\nverify_inputs() { return 0; }\n' %
+                          (ROOT, work, commit))
         dpkg = work / 'bin/dpkg-deb'
         dpkg.write_text('#!/bin/sh\nmkdir -p "$3/usr/src/test-headers/drivers/misc/mediatek"\n')
         dpkg.chmod(0o755)
@@ -92,7 +92,7 @@ class PrepareTree(unittest.TestCase):
                 tar.addfile(info, io.BytesIO(data))
             kernel = root / "drivers/toolchain/kernel.sh"
             kernel.parent.mkdir()
-            kernel.write_text('W="%s"\nHEADERS=test-headers\nCOMMIT=deadbeef\nverify_inputs() { return 0; }\n' % work)
+            kernel.write_text('. "%s/drivers/toolchain/kernel.sh"\nexport PATH="$HOST_PATH"\nW="%s"\nHEADERS=test-headers\nCOMMIT=deadbeef\nverify_inputs() { return 0; }\n' % (ROOT, work))
             for name, body in {
                 "git": 'cat "%s"' % archive,
                 "dpkg-deb": 'mkdir -p "$3/usr/src/test-headers/drivers/misc/mediatek"; printf package > "$3/usr/src/test-headers/drivers/misc/mediatek/packaged.h"',
@@ -115,6 +115,8 @@ class PrepareTree(unittest.TestCase):
                 (work / name).mkdir()
                 (work / name / "old").write_text("previous")
             code = '''set -euo pipefail
+. "$3"
+export PATH="$HOST_PATH"
 W=$1
 . "$2"
 tree_begin
@@ -125,7 +127,8 @@ mv() { if [ "$2" = "$TREE_STAGE/src" ]; then return 7; fi; command mv "$@"; }
 tree_publish
 '''
             result = subprocess.run(["bash", "-c", code, "fixture", str(work),
-                                     str(ROOT / "drivers/wlan_mt6789/build/tree.sh")],
+                                     str(ROOT / "drivers/wlan_mt6789/build/tree.sh"),
+                                     str(ROOT / "drivers/toolchain/kernel.sh")],
                                     capture_output=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertTrue((work / "k/old").exists())
@@ -146,7 +149,7 @@ tree_publish
             (work / "src/old-complete").write_text("verified old source")
             kernel = root / "drivers/toolchain/kernel.sh"
             kernel.parent.mkdir()
-            kernel.write_text('W="%s"\nHEADERS=test-headers\nCOMMIT=deadbeef\nverify_inputs() { return 0; }\n' % work)
+            kernel.write_text('. "%s/drivers/toolchain/kernel.sh"\nexport PATH="$HOST_PATH"\nW="%s"\nHEADERS=test-headers\nCOMMIT=deadbeef\nverify_inputs() { return 0; }\n' % (ROOT, work))
             git = work / "bin/git"
             git.write_text("#!/bin/sh\nexit 9\n")
             git.chmod(0o755)

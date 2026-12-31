@@ -1,0 +1,19 @@
+--- a/Firmware/Chameleon-Mini/Application/ISO15693Tag.c
++++ b/Firmware/Chameleon-Mini/Application/ISO15693Tag.c
+@@ -70,11 +70,11 @@
+         return Error(Frame, ISO15693_RES_ERR_BLK_NOT_AVL);
+     if (1 + (More + 1) * (uint16_t)(Size + Security) > ANSWER_MAX)
+         return Error(Frame, ISO15693_RES_ERR_GENERIC);
+-    /* Validate every block before overwriting the request in the shared frame. */
+-    for (uint16_t Block = First; Block <= (uint16_t)First + More; Block++) {
+-        uint8_t Status;
+-        MemoryReadBlock(&Status, ISO15693TAG_SECURITY + Block, 1);
+-        if ((Status & ISO15693TAG_UNREAD) || (Security && (Status & ISO15693TAG_SECURITY_UNKNOWN)))
++    /* First/More are already copied from the request. Reuse its buffer for one FRAM read. */
++    MemoryReadBlock(Frame, ISO15693TAG_SECURITY + First, (uint16_t)More + 1);
++    uint8_t Unknown = ISO15693TAG_UNREAD | (Security ? ISO15693TAG_SECURITY_UNKNOWN : 0);
++    for (uint16_t Block = 0; Block <= More; Block++) {
++        if (Frame[Block] & Unknown)
+             return Error(Frame, ISO15693_RES_ERR_GENERIC);
+     }
+     Frame[0] = ISO15693_RES_FLAG_NO_ERROR;

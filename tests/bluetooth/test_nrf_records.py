@@ -9,7 +9,7 @@ import tempfile
 import threading
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -77,6 +77,62 @@ class Records(unittest.TestCase):
                 self.invoke_scan(action)
             self.assert_released()
 
+    def test_scan_broken_pipe_fails_record_and_releases_worker(self):
+        for recorder in (session.Session, self.failed_record):
+            with self.subTest(recorder=recorder), tempfile.TemporaryDirectory() as root:
+                read, write = os.pipe()
+                os.close(read)
+                try:
+                    with patch.object(nrf, 'watch', self.watch), patch.object(nrf, 'Session', recorder), \
+                         contextlib.redirect_stderr(io.StringIO()), self.assertRaises(BrokenPipeError):
+                        nrf.scan('fixture', write, root)
+                finally:
+                    with contextlib.suppress(OSError):
+                        os.close(write)
+                self.assert_released()
+                if recorder is session.Session:
+                    self.assertEqual([m['execution'] for m in session.summaries(root)], ['failed'])
+
+    def test_failed_scanner_status_takes_precedence_over_pipe_contents(self):
+        for data in (b'[', b'[{}]'):
+            def child(*args, pass_fds):
+                os.write(pass_fds[0], data)
+                return types.SimpleNamespace(wait=lambda: 7)
+            with self.subTest(data=data), patch.object(nrf, 'child', child), patch.object(nrf.signal, 'signal'), \
+                 patch.object(nrf.ble, 'choose') as choose:
+                with self.assertRaises(SystemExit) as ended:
+                    nrf.table_of('fixture', self.temporary.name)
+                self.assertEqual(ended.exception.code, 7)
+                choose.assert_not_called()
+
+    def test_scanner_start_failure_closes_both_pipe_ends(self):
+        ends = os.pipe()
+        try:
+            with patch.object(nrf.os, 'pipe', return_value=ends), patch.object(nrf.signal, 'signal'), \
+                 patch.object(nrf, 'child', side_effect=OSError('spawn failed')), self.assertRaisesRegex(OSError, 'spawn failed'):
+                nrf.table_of('fixture', self.temporary.name)
+            for fd in ends:
+                with self.subTest(fd=fd), self.assertRaises(OSError):
+                    os.fstat(fd)
+        finally:
+            for fd in ends:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+
+    def test_scanner_is_reaped_on_pipe_read_failure(self):
+        scanner = Mock(stdout=None)
+        scanner.poll.return_value = None
+        reader = Mock()
+        reader.read.side_effect = OSError('read failed')
+        with patch.object(nrf, 'child', return_value=scanner), patch.object(nrf.signal, 'signal'), \
+             patch.object(nrf.os, 'pipe', return_value=(31, 32)), patch.object(nrf.os, 'close'), \
+             patch.object(nrf.os, 'fdopen', return_value=contextlib.nullcontext(reader)), \
+             self.assertRaisesRegex(OSError, 'read failed'):
+            nrf.table_of('fixture', self.temporary.name)
+        scanner.send_signal.assert_called_once_with(nrf.signal.SIGINT)
+        scanner.wait.assert_called_once_with(timeout=10)
+        scanner.kill.assert_not_called()
+
     def test_initial_record_failure_does_not_start_any_worker(self):
         blocked = pathlib.Path(self.temporary.name) / 'blocked'
         blocked.write_text('preserve')
@@ -126,7 +182,7 @@ class Records(unittest.TestCase):
     def test_cleanup_failure_does_not_hide_record_failure(self):
         output = io.StringIO()
         with patch.object(nrf, 'watch', self.watch), patch.object(nrf, 'Session', self.failed_record), \
-             patch.object(nrf, 'close', side_effect=RuntimeError('cleanup failed')), \
+             patch.object(radio, 'close', side_effect=RuntimeError('cleanup failed')), \
              contextlib.redirect_stderr(output), self.assertRaisesRegex(OSError, 'record full'):
             nrf.trackers('fixture', self.temporary.name)
         self.assertIn('cleanup failed', output.getvalue())
@@ -151,6 +207,35 @@ class Records(unittest.TestCase):
             with patch.object(nrf, 'finish', side_effect=lambda state, code: radio.close(state)):
                 self.invoke_scan(action)
             self.assert_released()
+
+    def test_auxiliary_listener_releases_owner_on_interruption_or_broken_pipe(self):
+        def listen(_interface, _table, state):
+            self.states.append(state)
+            state['owner'].device = types.SimpleNamespace(close=lambda: self.events.append('close'))
+            state['scanner'] = types.SimpleNamespace(stop=lambda: self.events.append('stop'))
+
+        for error in (KeyboardInterrupt(), BrokenPipeError()):
+            with self.subTest(error=type(error).__name__), patch.object(radio, 'listen', listen), \
+                 patch.object(radio.json, 'dump', side_effect=error), self.assertRaises(type(error)) as raised:
+                radio.owned_links('fixture', 1)
+            self.assertIs(raised.exception, error)
+            self.assert_released()
+
+    def test_failed_flush_still_releases_owner(self):
+        state, _ = self.watch()
+        output = Mock()
+        output.flush.side_effect = BrokenPipeError()
+        with contextlib.redirect_stdout(output), patch.object(radio.os, '_exit'), self.assertRaises(BrokenPipeError):
+            radio.finish(state, 0)
+        self.assert_released()
+
+    def test_closed_stderr_does_not_replace_primary_failure(self):
+        output = io.StringIO()
+        output.close()
+        with contextlib.redirect_stderr(output), patch.object(radio, 'close', side_effect=OSError()), \
+             self.assertRaisesRegex(RuntimeError, 'primary failure'):
+            with radio.release_on_error({}):
+                raise RuntimeError('primary failure')
 
     def test_active_look_finalize_failure_releases_owner(self):
         events, states = self.events, self.states

@@ -1,0 +1,427 @@
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -4,16 +4,90 @@
+  */
+ #include "StandaloneClone.h"
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+ #include "../Settings.h"
+ #include "../Memory.h"
+ #include "../Codec/Codec.h"
+ #include "Application.h"
++#include "../Button.h"
++#include "../LED.h"
++#include "../Terminal/CommandLine.h"
++#include "../Terminal/XModem.h"
+ #include <stdio.h>
+ #include <string.h>
++
++enum { CLONE_WAITING, CLONE_SAVED, CLONE_DUPLICATE, CLONE_WRITE_FAILED };
++static uint8_t CloneOutcome, CloneSlot, LastDuplicate, AutoTicks, ReadTicks;
++static bool CloneRunning, Automatic, CardSeen, FullIndicated, ClonePartial;
++
++static bool HasFreeSlot(void) {
++    for (uint8_t Slot = 1; Slot < SETTINGS_COUNT; Slot++)
++        if (GlobalSettings.Settings[Slot].Configuration == CONFIG_NONE && MemorySettingIsErased(Slot))
++            return true;
++    return false;
++}
++
++bool StandaloneCloneBegin(void) {
++    CloneOutcome = CLONE_WAITING;
++    CloneSlot = 0;
++    if (!HasFreeSlot()) {
++        if (!Automatic || !FullIndicated) LEDFeedbackSequence(1, 1, 0);
++        FullIndicated = true;
++        return false;
++    }
++    FullIndicated = false;
++    CloneRunning = true;
++    CloneOutcome = CLONE_WAITING;
++    CloneSlot = ReadTicks = 0;
++    CardSeen = false;
++    ButtonSuppressUntilRelease();
++    return true;
++}
++
++void StandaloneCloneObserve(bool Present) {
++    if (Present) CardSeen = true;
++    else LastDuplicate = 0;
++}
++
++/* Run outside the RF callback: activation must not replace its codec mid-frame. */
++void StandaloneCloneTask(void) {
++    if (!CloneRunning || CommandLineIsBusy()) return;
++    CloneRunning = false;
++    if (CloneOutcome == CLONE_SAVED) {
++        bool Selected = SettingsSetActiveById(CloneSlot);
++        if (Selected) LEDFeedbackSequence(ClonePartial ? 1 : 0, CloneSlot, LED_FEEDBACK_GREEN_FIRST);
++        else LEDFeedbackSequence(1, 1, 0);
++    } else if (CloneOutcome == CLONE_DUPLICATE) {
++        if (LastDuplicate != CloneSlot) LEDFeedbackSequence(CloneSlot, 1, 0);
++        LastDuplicate = CloneSlot;
++    } else if (CloneOutcome == CLONE_WRITE_FAILED) {
++        LEDFeedback(false, 1);
++    } else if (!Automatic || CardSeen) {
++        LEDFeedbackSequence(1, 1, 0);
++    }
++    Automatic = false;
++}
++
++void StandaloneCloneTick(void) {
++    if (CloneRunning) {
++        /* Bound standalone work even when the terminal timeout is disabled. */
++        if (++ReadTicks == 50) CommandLinePendingTaskBreak();
++        return;
++    }
++    if (++AutoTicks < 10) return;
++    AutoTicks = 0;
++    if (GlobalSettings.ActiveSettingIdx ||
++            GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER ||
++            CommandLineIsBusy() || XModemIsActive() || LEDFeedbackTicks ||
++            (TerminalHandle.State.ControlLineStates.HostToDevice & CDC_CONTROL_LINE_OUT_DTR))
++        return;
++    Automatic = true;
++    CommandExecute("CLONE");
++    if (!CloneRunning) Automatic = false;
++}
+ 
+ #define COPY_SIZE 32
+ 
+ static void CopyWindow(uint16_t target, uint16_t source) {
+     uint8_t buffer[COPY_SIZE];
+     for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += COPY_SIZE) {
+         MemoryReadBlock(buffer, source + offset, COPY_SIZE);
+@@ -101,28 +175,43 @@
+     if (!in_scratch) MemoryRecall(); /* The selected slot was proven erased; no source store. */
+     bool loaded = image == NULL || MemoryUploadBlock((void *)image, 0, image_length);
+     ConfigurationSetByIdForClone(config);
+     if (uid != NULL) {
+         ApplicationReset();
+         ApplicationSetUid(local_uid);
+     }
+-    bool stored = loaded && MemoryStoreChecked();
++    bool duplicate = false;
++    if (loaded) {
++        for (uint8_t Slot = 1; Slot < SETTINGS_COUNT; Slot++) {
++            if (Slot != target && GlobalSettings.Settings[Slot].Configuration == config &&
++                    MemorySettingMatches(Slot)) {
++                duplicate = true;
++                *stored_slot = Slot + SETTINGS_FIRST;
++                break;
++            }
++        }
++    }
++    bool stored = loaded && !duplicate && MemoryStoreChecked();
++    CloneOutcome = duplicate ? CLONE_DUPLICATE : stored ? CLONE_SAVED : CLONE_WRITE_FAILED;
++    CloneSlot = *stored_slot;
+     if (!stored) GlobalSettings.Settings[target].Configuration = CONFIG_NONE;
+ 
+     CodecDeInit();
+     GlobalSettings.ActiveSettingIdx = original;
+     GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[original];
+     CopyWindow(0, CLONE_SCRATCH);
+     ConfigurationSetByIdForClone(CONFIG_ISO14443A_READER);
++    ClonePartial = uid != NULL || config == CONFIG_ICLASS;
+     if (stored) SETTING_UPDATE(GlobalSettings.Settings[target].Configuration);
+     return stored;
+ }
+ 
+ void StandaloneCloneText(char *text, uint16_t size, bool stored, uint8_t slot) {
+     const char *Format;
+-    if (stored) Format = PSTR("Cloned to slot %u");
++    if (!stored && CloneOutcome == CLONE_DUPLICATE) Format = PSTR("Already stored in slot %u");
++    else if (stored) Format = PSTR("Cloned to slot %u");
+     else if (slot == STANDALONE_CLONE_INCOMPLETE) Format = PSTR("Card left before it was read, nothing stored");
+     else if (slot) Format = PSTR("Clone storage failed; slot %u needs review");
+     else Format = PSTR("No erased non-reader slot available");
+     snprintf_P(text, size, Format, slot);
+ }
+ #endif
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.h
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.h
+@@ -1,11 +1,15 @@
+ #ifndef STANDALONE_CLONE_H_
+ #define STANDALONE_CLONE_H_
+ #include "../Configuration.h"
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
++void StandaloneCloneTask(void);
++void StandaloneCloneTick(void);
++bool StandaloneCloneBegin(void);
++void StandaloneCloneObserve(bool Present);
+ bool StandaloneCloneSave(ConfigurationEnum config, const uint8_t *uid,
+                          uint8_t uid_length, const uint8_t *image,
+                          uint16_t image_length, uint8_t *stored_slot);
+ 
+ /* An ISO 15693 or PicoPass image comes from here: without uid and image */
+ #define CLONE_SCRATCH MEMORY_SIZE_PER_SETTING
+ #define STANDALONE_CLONE_INCOMPLETE 0xFF // instead of a slot: the card left while it was read
+--- a/Firmware/Chameleon-Mini/Memory.c
++++ b/Firmware/Chameleon-Mini/Memory.c
+@@ -439,24 +439,29 @@
+         for (uint8_t i = 0; i < sizeof(buffer); ++i) {
+             if (buffer[i] != 0xff) return false;
+         }
+     }
+     return true;
+ }
+ 
++bool MemorySettingMatches(uint8_t Setting) {
++    uint8_t expected[32], observed[32];
++    if (!Setting || Setting >= SETTINGS_COUNT) return false;
++    for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += sizeof(expected)) {
++        FRAMRead(expected, offset, sizeof(expected));
++        FlashRead(observed, FlashPlace(Setting) + offset, sizeof(observed));
++        if (memcmp(expected, observed, sizeof(expected)) != 0) return false;
++    }
++    return true;
++}
++
+ bool MemoryStoreChecked(void) {
+-    uint8_t expected[32], observed[32];
+     if (!InFlash()) return false;
+     MemoryStore();
+-    for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += sizeof(expected)) {
+-        FRAMRead(expected, offset, sizeof(expected));
+-        FlashRead(observed, FlashPlace(GlobalSettings.ActiveSettingIdx) + offset, sizeof(observed));
+-        if (memcmp(expected, observed, sizeof(expected)) != 0) return false;
+-    }
+-    return true;
++    return MemorySettingMatches(GlobalSettings.ActiveSettingIdx);
+ }
+ 
+ /* Only a verified erase releases a saved-card setting for standalone cloning. */
+ bool MemoryDeleteSlot(void) {
+     uint8_t Setting = GlobalSettings.ActiveSettingIdx;
+     if (Setting < MEMORY_FIRST_SETTING || Setting == 0 || Setting >= SETTINGS_COUNT)
+         return false;
+--- a/Firmware/Chameleon-Mini/Memory.h
++++ b/Firmware/Chameleon-Mini/Memory.h
+@@ -32,14 +32,15 @@
+ bool MemoryDeleteSlot(void);
+ void MemoryFill(uint16_t Address, uint8_t Value); /* a whole setting from this address on */
+ 
+ void MemoryRecall(void);
+ void MemoryStore(void);
+ bool MemorySettingIsErased(uint8_t setting_index);
+ bool MemoryStoreChecked(void);
++bool MemorySettingMatches(uint8_t Setting);
+ 
+ /* For use with XModem */
+ bool MemoryUploadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount);
+ bool MemoryDownloadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount);
+ 
+ /* EEPROM functions */
+ uint16_t WriteEEPBlock(uint16_t Address, const void *SrcPtr, uint16_t ByteCount);
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.c
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.c
+@@ -559,14 +559,21 @@
+ #endif
+ }
+ 
+ CommandStatusIdType CommandExecCloneMFU(char *OutMessage) {
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+ #else
++    if (GlobalSettings.ActiveSettingIdx != 0 ||
++            GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER)
++        return COMMAND_ERR_INVALID_USAGE_ID;
++    if (!StandaloneCloneBegin()) {
++        StandaloneCloneText(OutMessage, TERMINAL_BUFFER_SIZE / 2, false, 0);
++        return COMMAND_ERR_INVALID_USAGE_ID;
++    }
+     ConfigurationSetById(CONFIG_ISO14443A_READER, false);
+     ApplicationReset();
+ 
+     Reader14443CurrentCommand = Reader14443_Clone_MF_Ultralight;
+     Reader14443AAppInit();
+     Reader14443ACodecStart();
+     CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
+@@ -784,24 +791,28 @@
+ CommandStatusIdType CommandExecClone(char *OutMessage) {
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+ #else
+     if (GlobalSettings.ActiveSettingIdx != 0 ||
+             GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER)
+         return COMMAND_ERR_INVALID_USAGE_ID;
++    if (!StandaloneCloneBegin()) {
++        StandaloneCloneText(OutMessage, TERMINAL_BUFFER_SIZE / 2, false, 0);
++        return COMMAND_ERR_INVALID_USAGE_ID;
++    }
+     ConfigurationSetById(CONFIG_ISO14443A_READER, false);
+ 
+     ApplicationReset();
+ 
+     bool Stored;
+     uint8_t Slot;
+     if (Clone15693(&Stored, &Slot)) {
++        StandaloneCloneObserve(true);
+         StandaloneCloneText(OutMessage, TERMINAL_BUFFER_SIZE / 2, Stored, Slot);
+-        if (Stored)
+-            LEDHook(LED_SETTING_CHANGE, LED_BLINK_2X);
++
+         return Stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID;
+     }
+ 
+     Reader14443CurrentCommand = Reader14443_Identify_Clone;
+     Reader14443AAppInit();
+     Reader14443ACodecStart();
+     CommandLinePendingTaskTimeout = &Reader14443AAppTimeout;
+--- a/Firmware/Chameleon-Mini/Terminal/XModem.c
++++ b/Firmware/Chameleon-Mini/Terminal/XModem.c
+@@ -26,14 +26,19 @@
+     STATE_RECEIVE_FRAMENUM2,
+     STATE_RECEIVE_DATA,
+     STATE_RECEIVE_PROCESS,
+     STATE_SEND_INIT,
+     STATE_SEND_WAIT,
+     STATE_SEND_EOT
+ } State = STATE_OFF;
++
++bool XModemIsActive(void) {
++    return State != STATE_OFF;
++}
++
+ 
+ static uint8_t CurrentFrameNumber;
+ static uint8_t ReceivedFrameNumber;
+ static uint8_t Checksum;
+ static uint8_t RetryCount;
+ static uint16_t RetryTimeout;
+ static uint16_t BufferIdx;
+--- a/Firmware/Chameleon-Mini/Terminal/XModem.h
++++ b/Firmware/Chameleon-Mini/Terminal/XModem.h
+@@ -13,9 +13,10 @@
+ typedef bool (*XModemCallbackType)(void *ByteBuffer, uint32_t BlockAddress, uint16_t ByteCount);
+ 
+ void XModemReceive(XModemCallbackType CallbackFunc);
+ void XModemSend(XModemCallbackType CallbackFunc);
+ 
+ bool XModemProcessByte(uint8_t Byte);
+ void XModemTick(void);
++bool XModemIsActive(void);
+ 
+ #endif /* TERMINALXMODEM_H_ */
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -277,14 +277,15 @@
+             Reader_FWT = 4;
+             /* Send a REQA */
+             Buffer[0] = ISO14443A_CMD_WUPA; // whenever REQA works, WUPA also works, so we choose WUPA always
+             ReaderState = STATE_READY;
+             return 7;
+ 
+         case STATE_READY:
++            StandaloneCloneObserve(WireBitCount != 0);
+             if (WireBitCount != 2 * 9 || BitCount != 16 || (flags & FLAGS_PARITY_OK) == 0) {
+                 ReaderState = STATE_IDLE;
+                 Reader14443ACodecStart();
+                 return 0;
+             }
+             CardCharacteristics.ATQA = Buffer[1] << 8 | Buffer[0]; // save ATQA for possible later use
+             Buffer[0] = ISO14443A_CMD_SELECT_CL1;
+@@ -1102,15 +1103,14 @@
+                     if (cfgid > -1) { /* TODO: Consider wrapping strings with PSTR(...): */
+                         uint8_t slot;
+                         CodecReaderFieldStop();
+                         bool stored = StandaloneCloneSave(cfgid, CardCharacteristics.UID,
+                             CardCharacteristics.UIDSize == UIDSize_Single ? 4 : 7, NULL, 0, &slot);
+                         char answer[48];
+                         StandaloneCloneText(answer, sizeof(answer), stored, slot);
+-                        if (stored) LEDHook(LED_SETTING_CHANGE, LED_BLINK_2X);
+                         CommandLinePendingTaskFinished(stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID, answer);
+                     } else {
+                         CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "Clone unsupported!");
+                     }
+                 } else {
+                     CommandLinePendingTaskFinished(COMMAND_INFO_OK_WITH_TEXT_ID, "Multiple possibilities, not clonable!");
+                 }
+--- a/Firmware/Chameleon-Mini/Chameleon-Mini.c
++++ b/Firmware/Chameleon-Mini/Chameleon-Mini.c
+@@ -1,8 +1,9 @@
+ #include "Chameleon-Mini.h"
++#include "Application/StandaloneClone.h"
+ 
+ int main(void) {
+     SystemInit();
+     SettingsLoad();
+     LEDInit();
+     PinInit();
+     MemoryInit();
+@@ -10,30 +11,37 @@
+     ConfigurationInit();
+     TerminalInit();
+     RandomInit();
+     ButtonInit();
+     AntennaLevelInit();
+     LogInit();
+     SystemInterruptInit();
++    LEDFeedback(true, 1);
+ 
+     while (1) {
+         if (SystemTick100ms()) {
+             LEDTick(); /* This has to be the first function called here, since it is time-critical -
+                         * the functions below may have non-negligible runtimes!
+                         */
+             PinTick();
+             RandomTick();
+             TerminalTick();
+             ButtonTick();
+             ApplicationTick();
+             LogTick();
+             CommandLineTick();
++#ifdef CONFIG_ISO14443A_READER_SUPPORT
++            StandaloneCloneTick();
++#endif
+             AntennaLevelTick();
+             LEDHook(LED_POWERED, LED_ON);
+         }
+         ApplicationTask();
+         CodecTask();
++#ifdef CONFIG_ISO14443A_READER_SUPPORT
++        StandaloneCloneTask();
++#endif
+         LogTask();
+         TerminalTask();
+     }
+ }
+ 
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -62,16 +62,16 @@
+ SETTINGS += -DDEFAULT_LBUTTON_ACTION=$(DEFAULT_LBUTTON_ACTION)
+ SETTINGS += -DDEFAULT_LBUTTON_LONG_ACTION=$(DEFAULT_LBUTTON_LONG_ACTION)
+ 
+ ## : Define if button action setting should be independent of active setting
+ SETTINGS	+= -DBUTTON_SETTING_GLOBAL
+ 
+ ## : Default LED functions
+-SETTINGS	+= -DDEFAULT_RED_LED_ACTION=LED_SETTING_CHANGE
+-SETTINGS	+= -DDEFAULT_GREEN_LED_ACTION=LED_POWERED
++SETTINGS	+= -DDEFAULT_RED_LED_ACTION=LED_NO_FUNC
++SETTINGS	+= -DDEFAULT_GREEN_LED_ACTION=LED_NO_FUNC
+ 
+ ## : Define if LED function setting should be independent of active setting
+ SETTINGS	+= -DLED_SETTING_GLOBAL
+ 
+ ## : Default logging mode
+ SETTINGS	+= -DDEFAULT_LOG_MODE=LOG_MODE_OFF
+ #SETTINGS	+= -DDEFAULT_LOG_MODE=LOG_MODE_MEMORY
+--- a/Firmware/Chameleon-Mini/LED.h
++++ b/Firmware/Chameleon-Mini/LED.h
+@@ -58,14 +58,15 @@
+ } LEDActionEnum;
+ 
+ 
+ 
+ void LEDInit(void);
+ void LEDTick(void);
+ /* Internal callers use one idle blink or three result blinks, independent of LED functions. */
++extern uint8_t LEDFeedbackTicks;
+ void LEDFeedback(bool Success, uint8_t Blinks);
+ enum { LED_FEEDBACK_GREEN_FIRST = 1, LED_FEEDBACK_DELETE_ERROR = 2 };
+ void LEDFeedbackSequence(uint8_t Red, uint8_t Green, uint8_t Flags);
+ 
+ void LEDGetFuncList(char *List, uint16_t BufferSize);
+ void LEDSetFuncById(uint8_t Mask, LEDHookEnum Func);
+ void LEDGetFuncByName(uint8_t Mask, char *Function, uint16_t BufferSize);

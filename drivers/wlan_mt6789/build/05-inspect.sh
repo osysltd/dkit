@@ -1,8 +1,34 @@
+#!/bin/bash
+# Compare existing stock and monitor outputs without publishing either module.
+set -euo pipefail
+[ "$#" = 0 ] || { echo "Usage: 05-inspect.sh" >&2; exit 2; }
 . "$(dirname "$0")/../../toolchain/kernel.sh"
+workspace_lock
 cd "$W/out"
-for m in stock monitor; do echo "$m radiotap symbols: $(llvm-nm $m.ko | grep -cE 'fill_radiotap|radiotapFillRadiotap') cfi: $(llvm-nm $m.ko | grep -c '__cfi_check')"
-llvm-nm -u $m.ko | awk '{print $2}' | sort > /tmp/$m.u; done
-echo "imports added:"; comm -13 /tmp/stock.u /tmp/monitor.u
-echo "imports the kernel does not export:"; awk '{print $2}' "$W"/k/Module.symvers | sort > /tmp/exp; comm -23 /tmp/monitor.u /tmp/exp
-for m in stock monitor; do llvm-strip --strip-debug -o $m.s.ko $m.ko; done; ls -l *.s.ko; modinfo monitor.s.ko | grep vermagic; mkdir -p "$1"; cp monitor.s.ko "$1/wlan_mt6789_monitor.ko"; sha256sum monitor.s.ko "$1/wlan_mt6789_monitor.ko"
-grep -ciE "warning" monitor.log; grep -iE "warning:" monitor.log | sort | uniq -c | head
+scratch=$(mktemp -d "$W/.inspect.XXXXXXXX")
+trap 'rm -rf -- "${scratch:?}"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+for module in stock monitor; do
+	[ -s "$module.ko" ] && [ ! -L "$module.ko" ] || { echo "Missing or linked module: $module" >&2; exit 1; }
+	llvm-nm "$module.ko" > "$scratch/$module.symbols"
+	echo "$module radiotap symbols: $(grep -cE 'fill_radiotap|radiotapFillRadiotap' "$scratch/$module.symbols" || :) cfi: $(grep -c '__cfi_check' "$scratch/$module.symbols" || :)"
+	llvm-nm -u "$module.ko" > "$scratch/$module.nm"
+	awk 'NF && (NF != 2 || $1 !~ /^[Uwv]$/ || $2 !~ /^[A-Za-z_][A-Za-z0-9_]*$/) {exit 1} NF {print $2}' \
+		"$scratch/$module.nm" | sort -u > "$scratch/$module.required"
+	modinfo "$module.ko"
+done
+echo "imports added:"
+comm -13 "$scratch/stock.required" "$scratch/monitor.required"
+awk 'NF < 4 || $2 !~ /^[A-Za-z_][A-Za-z0-9_]*$/ {exit 1} {print $2}' "$W/k/Module.symvers" | sort -u > "$scratch/exports"
+[ -s "$scratch/exports" ] || { echo "No validated kernel exports" >&2; exit 1; }
+comm -23 "$scratch/monitor.required" "$scratch/exports" > "$scratch/missing"
+if [ -s "$scratch/missing" ]; then
+	echo "imports the kernel does not export:" >&2
+	cat "$scratch/missing" >&2
+	exit 1
+fi
+sha256sum stock.ko monitor.ko
+echo "compiler warnings:"
+awk '/warning:/ {counts[$0]++} END {for (line in counts) print counts[line], line}' monitor.log | sort

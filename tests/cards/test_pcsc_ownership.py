@@ -110,7 +110,8 @@ class Ownership(unittest.TestCase):
         path = self.dead_record()
         original = json.loads(path.read_text())
         for field, value in (('started', -1), ('started', True), ('monotonic', float('nan')),
-                             ('monotonic', float('inf')), ('monotonic', True), ('monotonic', -1)):
+                             ('monotonic', float('inf')), ('monotonic', True), ('monotonic', -1),
+                             ('monotonic', 10 ** 400)):
             record = json.loads(json.dumps(original))
             record['holder'][field] = value
             path.write_text(json.dumps(record))
@@ -123,6 +124,45 @@ class Ownership(unittest.TestCase):
             self.assertFalse(lease.begin(999999999))
             self.assertEqual(lease.path.read_bytes(), before)
             lease.confirmed_close()
+
+    def test_incomplete_worker_identity_never_replaces_valid_holder(self):
+        with self.open() as lease:
+            lease.begin()
+            before = lease.path.read_bytes()
+            with patch.object(pcsc.session, 'boot_id', return_value=''), self.assertRaises(pcsc.Quarantined):
+                lease.begin(os.getpid())
+            self.assertEqual(lease.path.read_bytes(), before)
+            lease.confirmed_close()
+            self.assertFalse(lease.path.exists())
+
+    def test_worker_registration_failure_requests_close_before_reaping(self):
+        # Fail before any inventory request. Only the close handshake reaches the child.
+        spawn, send = pcsc._spawn_worker, pcsc.ipc.send
+        for can_close in (True, False):
+            with self.subTest(can_close=can_close), self.open('fixture-' + str(can_close)) as lease:
+                children = []
+                def start(*args):
+                    children.append(spawn(*args))
+                    return children[-1]
+                failure = OSError('worker registration failed')
+                begin = lease.begin
+                def register(pid=None):
+                    if pid is not None:
+                        raise failure
+                    return begin()
+                with patch.object(pcsc, '_spawn_worker', start), patch.object(pcsc, 'STOP_GRACE', 3), \
+                     patch.object(lease, 'begin', register), \
+                     patch.object(pcsc.ipc, 'send', side_effect=send if can_close else OSError('IPC failed')), \
+                     self.assertRaises(OSError) as raised:
+                    pcsc._Channel(lease, 5, None, None)
+                self.assertIs(raised.exception, failure)
+                self.assertIsNotNone(children[0].returncode)
+                if can_close:
+                    self.assertEqual(children[0].returncode, 0)
+                    self.assertFalse(lease.path.exists())
+                else:
+                    self.assertEqual(failure.pcsc_cleanup['status'], 'failed')
+                    self.assertIsNone(lease._owned()['worker'])
 
     def test_invalid_private_directory_file_and_links_refused(self):
         self.folder.chmod(0o755)

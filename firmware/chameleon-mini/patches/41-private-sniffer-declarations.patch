@@ -1,0 +1,25 @@
+--- a/Firmware/Chameleon-Mini/Codec/SniffISO15693.h
++++ b/Firmware/Chameleon-Mini/Codec/SniffISO15693.h
+@@ -45,9 +45,6 @@
+ /* Threshold */
+ uint16_t SniffISO15693GetFloorNoise(void);
+ 
+-/* Internal functions */
+-INLINE void SNIFF_ISO15693_READER_EOC_VCD(void);
+-INLINE void CardSniffInit(void);
+ 
+ 
+ #endif  /* SNIFF_ISO15693_H_ */
+--- a/Firmware/Chameleon-Mini/Codec/SniffISO15693.c
++++ b/Firmware/Chameleon-Mini/Codec/SniffISO15693.c
+@@ -6,6 +6,10 @@
+  */
+ 
+ #include "SniffISO15693.h"
++
++/* Private callbacks belong to this translation unit. */
++INLINE void SNIFF_ISO15693_READER_EOC_VCD(void);
++INLINE void CardSniffInit(void);
+ #include "Codec.h"
+ #include "../System.h"
+ #include "../Application/Application.h"

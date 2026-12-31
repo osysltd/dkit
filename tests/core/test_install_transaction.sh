@@ -50,4 +50,53 @@ printf '\nremove_runtime() { echo checkout >> "$T/runtime"; }\n' >> "$T/src/apps
 installer --remove
 is "installed runtime hook removal" "$?" 0
 is "only installed runtime cleanup ran" "$(cat "$T/runtime")" installed
+
+# Desktop settings persist across installer processes, including later user changes.
+rm "$T/stub/gsettings"
+cat > "$T/stub/gsettings" <<'PY'
+#!/usr/bin/python3
+import json, os, pathlib, sys
+path = pathlib.Path(os.environ['T'], 'settings.json')
+values = json.loads(path.read_text())
+operation, schema, *arguments = sys.argv[1:]
+if operation == 'get':
+    print(values.get(schema + '|' + arguments[0], '[]'))
+elif operation == 'set':
+    values[schema + '|' + arguments[0]] = arguments[1]
+elif operation == 'reset-recursively':
+    for key in list(values):
+        if key.startswith(schema + '|'):
+            values[key] = "''" if key.endswith('|name') else '[]'
+else:
+    raise SystemExit('unexpected gsettings operation')
+path.write_text(json.dumps(values))
+PY
+chmod +x "$T/stub/gsettings"
+folder='org.gnome.desktop.app-folders.folder:/org/gnome/desktop/app-folders/folders/dkit/'
+for case in populated empty customized; do
+	python3 - "$folder" "$case" <<'PY'
+import json, os, pathlib, sys
+folder, case = sys.argv[1:]
+values = {folder + '|name': "'My original folder'", folder + '|apps': "['foreign.desktop']" if case == 'populated' else '[]',
+          'org.gnome.desktop.app-folders|folder-children': "['other', 'dkit']"}
+pathlib.Path(os.environ['T'], 'settings.json').write_text(json.dumps(values))
+PY
+	cp "$T/settings.json" "$T/settings-expected.json"
+	installer reports
+	is "$case folder install" "$?" 0
+	if [ "$case" = customized ]; then
+		PATH="$T/stub:$PATH" gsettings set "$folder" name "'My changed folder'"
+		PATH="$T/stub:$PATH" gsettings set "$folder" apps '[]'
+		python3 - "$folder" <<'PY'
+import json, os, pathlib, sys
+path = pathlib.Path(os.environ['T'], 'settings-expected.json')
+values = json.loads(path.read_text())
+values[sys.argv[1] + '|name'] = "'My changed folder'"
+path.write_text(json.dumps(values))
+PY
+	fi
+	installer --remove
+	is "$case folder removal" "$?" 0
+	is "$case folder settings survive owned removal" "$(cat "$T/settings.json")" "$(cat "$T/settings-expected.json")"
+done
 exit "$FAILED"

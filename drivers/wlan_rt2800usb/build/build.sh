@@ -4,6 +4,7 @@
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/../../toolchain/kernel.sh"
+workspace_lock
 cd "$W"
 tree
 rm -rf usb/rt2800usb && mkdir -p usb/rt2800usb

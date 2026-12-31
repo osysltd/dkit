@@ -8,7 +8,7 @@ for t in ssh ssh-autostart; do for state in "active enabled" "inactive disabled"
 		ip() { :; }; stop() { echo "$*"; exit 1; }
 		systemctl() {
 			local c x; for x in "$@"; do case "$x" in -*|*.service|*.socket|ssh) ;; *) c=$x;; esac; done
-			case "$c" in is-active) [ $A = active ];; is-enabled) [ $E = enabled ];; stop) A=inactive;; start) A=active;; enable) E=enabled;; disable) E=disabled;; esac
+			case "$c" in is-active) [ $A = active ] || return 3;; is-enabled) [ $E = enabled ];; stop) A=inactive;; start) A=active;; enable) E=enabled;; disable) E=disabled;; esac
 		}
 		. tools/apps/phone/$t.sh
 		LINK="$T/ssh.service"; rm -f "$LINK"; [ $E = disabled ] || ln -s /nowhere "$LINK" # never the real one

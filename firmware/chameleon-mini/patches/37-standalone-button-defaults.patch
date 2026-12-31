@@ -1,0 +1,202 @@
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -26,61 +26,64 @@
+ #CONFIG_SETTINGS += -DCONFIG_TITAGITSTANDARD_SUPPORT
+ #CONFIG_SETTINGS += -DCONFIG_TITAGITPLUS_SUPPORT
+ CONFIG_SETTINGS += -DCONFIG_ISO15693_SNIFF_SUPPORT
+ #CONFIG_SETTINGS += -DCONFIG_EM4233_SUPPORT
+ #CONFIG_SETTINGS += -DCONFIG_MF_DESFIRE_SUPPORT
+ 
+ ## : Default configuration
+ #CONFIG_SETTINGS    += -DDEFAULT_CONFIGURATION=CONFIG_MF_CLASSIC_MINI_4B
+ #CONFIG_SETTINGS    += -DDEFAULT_CONFIGURATION=CONFIG_MF_CLASSIC_1K
+ #CONFIG_SETTINGS    += -DDEFAULT_CONFIGURATION=CONFIG_MF_CLASSIC_4K
+ #CONFIG_SETTINGS    += -DDEFAULT_CONFIGURATION=CONFIG_MF_ULTRALIGHT
+ #CONFIG_SETTINGS    += -DDEFAULT_CONFIGURATION=CONFIG_ISO14443A_READER
+ CONFIG_SETTINGS     += -DDEFAULT_CONFIGURATION=CONFIG_NONE
+ 
+ ## : Support magic mode on mifare classic configuration
+ SETTINGS	+= -DSUPPORT_MF_CLASSIC_MAGIC_MODE
+ 
+ ## : Don't touch manufacturer byte with BUTTON_ACTION_UID_LEFT_(DE/IN)CREMENT
+ SETTINGS	+= -DSUPPORT_UID7_FIX_MANUFACTURER_BYTE
+ 
+ ## : Support activating firmware upgrade mode through command-line
+ SETTINGS	+= -DSUPPORT_FIRMWARE_UPGRADE
+ 
+ ## : Default button actions
+ #SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_UID_RANDOM
+ #SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_UID_LEFT_INCREMENT
+ #SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_UID_RIGHT_INCREMENT
+ #SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_UID_LEFT_DECREMENT
+ #SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_UID_RIGHT_DECREMENT
+ #SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_CYCLE_SETTINGS
+-SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=BUTTON_ACTION_STORE_MEM
++DEFAULT_RBUTTON_ACTION ?= BUTTON_ACTION_STORE_MEM
++DEFAULT_RBUTTON_LONG_ACTION ?= BUTTON_ACTION_STORE_MEM
++SETTINGS	+= -DDEFAULT_RBUTTON_ACTION=$(DEFAULT_RBUTTON_ACTION)
++SETTINGS	+= -DDEFAULT_RBUTTON_LONG_ACTION=$(DEFAULT_RBUTTON_LONG_ACTION)
+ SETTINGS	+= -DDEFAULT_LBUTTON_ACTION=BUTTON_ACTION_RECALL_MEM
+ 
+ ## : Define if button action setting should be independent of active setting
+ SETTINGS	+= -DBUTTON_SETTING_GLOBAL
+ 
+ ## : Default LED functions
+ SETTINGS	+= -DDEFAULT_RED_LED_ACTION=LED_SETTING_CHANGE
+ SETTINGS	+= -DDEFAULT_GREEN_LED_ACTION=LED_POWERED
+ 
+ ## : Define if LED function setting should be independent of active setting
+ SETTINGS	+= -DLED_SETTING_GLOBAL
+ 
+ ## : Default logging mode
+ SETTINGS	+= -DDEFAULT_LOG_MODE=LOG_MODE_OFF
+ #SETTINGS	+= -DDEFAULT_LOG_MODE=LOG_MODE_MEMORY
+ #SETTINGS	+= -DDEFAULT_LOG_MODE=LOG_MODE_LIVE
+ 
+ ## : Define if log settings should be global
+ SETTINGS	+= -DLOG_SETTING_GLOBAL
+ 
+ ## : Default setting
+ SETTINGS	+= -DDEFAULT_SETTING=SETTINGS_FIRST
+ 
+ ## : Default pending task timeout
+ SETTINGS	+= -DDEFAULT_PENDING_TASK_TIMEOUT=65
+ 
+ ## : Default reader threshold
+ SETTINGS	+= -DDEFAULT_READER_THRESHOLD=400
+ 
+ ## : Use EEPROM to store settings
+--- a/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
++++ b/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
+@@ -39,60 +39,62 @@
+ mifare: TARGET_CUSTOM_BUILD_NAME:=MifareDefaultSupport
+ mifare: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+ mifare: custom-build
+ 
+ mifare-classic: SUPPORTED_TAGS_BUILD:=-DCONFIG_MF_CLASSIC_MINI_4B_SUPPORT \
+ 			 -DCONFIG_MF_CLASSIC_1K_SUPPORT	                  \
+ 			 -DCONFIG_MF_CLASSIC_1K_7B_SUPPORT                \
+ 			 -DCONFIG_MF_CLASSIC_4K_SUPPORT	                  \
+ 			 -DCONFIG_MF_CLASSIC_4K_7B_SUPPORT
+ mifare-classic: TARGET_CUSTOM_BUILD_NAME:=MifareClassicSupport
+ mifare-classic: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+ mifare-classic: custom-build
+ 
+ desfire: FLASH_DATA_SIZE_CONST:=0F000 # Eight settings (save some space): 4 * 0x2000
+ desfire: FLASH_DATA_SIZE:=0x$(FLASH_DATA_SIZE_CONST)
+ desfire: FLASH_DATA_SIZE_UPPER_CONST:=20000
+ desfire: FLASH_DATA_ADDR:=0x$(shell echo $$(( 0x$(FLASH_DATA_SIZE_UPPER_CONST) - 0x$(FLASH_DATA_SIZE_CONST) )) | xargs -0 printf %X)
+ desfire: SUPPORTED_TAGS_BUILD:=-DCONFIG_MF_DESFIRE_SUPPORT
+ desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1   \
+ 				-DDESFIRE_CRYPTO1_SAVE_SPACE \
+ 				-finline-small-functions
+ desfire: TARGET_CUSTOM_BUILD_NAME:=DESFire
+ desfire: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+ desfire: custom-build
+ 
+ ## : MIFARE Classic, Ultralight, NTAG215, reader, sniffer and DESFire in one firmware.
+ ## : The program needs more than 64 KB, so there are SLOTS slots instead of eight. The first one is
+ ## : for the reader and the sniffers: it holds no card, and its place in flash belongs to the program.
+ ## : Without DESFIRE_CRYPTO1_SAVE_SPACE: it reads the wrong places of the Crypto1 tables.
+ SLOTS ?= 5
++mifare-desfire: DEFAULT_RBUTTON_ACTION:=BUTTON_ACTION_CYCLE_SETTINGS
++mifare-desfire: DEFAULT_RBUTTON_LONG_ACTION:=BUTTON_ACTION_DELETE_SLOT
+ mifare-desfire: FLASH_DATA_SIZE:=$(shell printf '0x%X' $$(( ($(SLOTS) - 1) * 0x2000 )))
+ mifare-desfire: FLASH_DATA_ADDR:=$(shell printf '0x%X' $$(( 0x20000 - ($(SLOTS) - 1) * 0x2000 )))
+ mifare-desfire: SUPPORTED_TAGS_BUILD:=-DCONFIG_MF_DESFIRE_SUPPORT \
+ 				-DCONFIG_MF_CLASSIC_MINI_4B_SUPPORT \
+ 				-DCONFIG_MF_CLASSIC_1K_SUPPORT      \
+ 				-DCONFIG_MF_CLASSIC_1K_7B_SUPPORT   \
+ 				-DCONFIG_MF_CLASSIC_4K_SUPPORT      \
+ 				-DCONFIG_MF_CLASSIC_4K_7B_SUPPORT   \
+ 				-DCONFIG_MF_ULTRALIGHT_SUPPORT      \
+ 				-DCONFIG_NTAG215_SUPPORT            \
+ 				-DCONFIG_ISO14443A_SNIFF_SUPPORT    \
+ 				-DCONFIG_ISO14443A_READER_SUPPORT    \
+ 				-DCONFIG_EMV_REPLAY_SUPPORT         \
+ 				-DCONFIG_ISO15693_SUPPORT           \
+ 				-DCONFIG_ICLASS_SUPPORT             \
+ 				-DCONFIG_VICINITY_SNIFF_SUPPORT
+ mifare-desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1 -finline-small-functions -DSLOT1_WITHOUT_MEMORY
+ mifare-desfire: TARGET_CUSTOM_BUILD_NAME:=MifareDESFire
+ mifare-desfire: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+ mifare-desfire: custom-build
+ 
+ desfire-dev: FLASH_DATA_SIZE_CONST:=08000 # Four settings (save some space): 4 * 0x2000
+ desfire-dev: FLASH_DATA_SIZE:=0x$(FLASH_DATA_SIZE_CONST)
+ desfire-dev: FLASH_DATA_SIZE_UPPER_CONST:=20000
+ desfire-dev: FLASH_DATA_ADDR:=0x$(shell echo $$(( 0x$(FLASH_DATA_SIZE_UPPER_CONST) - 0x$(FLASH_DATA_SIZE_CONST) )) | xargs -0 printf %X)
+ desfire-dev: SUPPORTED_TAGS_BUILD:=-DCONFIG_MF_DESFIRE_SUPPORT
+ desfire-dev: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1   \
+ 			-DDESFIRE_CRYPTO1_SAVE_SPACE		 \
+ 			-DDESFIRE_MIN_OUTGOING_LOGSIZE=0	 \
+ 			-DDESFIRE_MIN_INCOMING_LOGSIZE=0	 \
+--- a/Firmware/Chameleon-Mini/Settings.c
++++ b/Firmware/Chameleon-Mini/Settings.c
+@@ -1,61 +1,64 @@
+ #include "Settings.h"
+ #include <avr/eeprom.h>
+ #include "Configuration.h"
+ #include "Log.h"
+ #include "Memory.h"
+ #include "LEDHook.h"
+ #include "Terminal/CommandLine.h"
+ 
+ #include "System.h"
+ 
+ #define SETTING_TO_INDEX(S) (S - SETTINGS_FIRST)
+ #define INDEX_TO_SETTING(I) (I + SETTINGS_FIRST)
+ 
+ SettingsType GlobalSettings;
+ SettingsType EEMEM StoredSettings = {
+     .ActiveSettingIdx = SETTING_TO_INDEX(DEFAULT_SETTING),
+     .ActiveSettingPtr = &GlobalSettings.Settings[SETTING_TO_INDEX(DEFAULT_SETTING)],
+ 
+     .Settings = {
+         [0 ...(SETTINGS_COUNT - 1)] =	{
+             .Configuration = DEFAULT_CONFIGURATION,
+             .ButtonActions = {
+                 [BUTTON_L_PRESS_SHORT] = DEFAULT_LBUTTON_ACTION, [BUTTON_R_PRESS_SHORT] = DEFAULT_RBUTTON_ACTION,
+-                [BUTTON_L_PRESS_LONG]  = DEFAULT_LBUTTON_ACTION, [BUTTON_R_PRESS_LONG]  = DEFAULT_RBUTTON_ACTION
++                [BUTTON_L_PRESS_LONG]  = DEFAULT_LBUTTON_ACTION, [BUTTON_R_PRESS_LONG]  = DEFAULT_RBUTTON_LONG_ACTION
+             },
+             .LogMode = DEFAULT_LOG_MODE,
+             .LEDRedFunction = DEFAULT_RED_LED_ACTION,
+             .LEDGreenFunction = DEFAULT_GREEN_LED_ACTION,
+             .PendingTaskTimeout = DEFAULT_PENDING_TASK_TIMEOUT,
+             .ReaderThreshold = DEFAULT_READER_THRESHOLD
+-        }
++        },
++#ifdef SLOT1_WITHOUT_MEMORY
++        [0].Configuration = CONFIG_ISO14443A_READER,
++#endif
+     }
+ };
+ 
+ void SettingsLoad(void) {
+     ReadEEPBlock((uint16_t) &StoredSettings, &GlobalSettings, sizeof(SettingsType));
+     /* The serialized pointer belongs to the old firmware's RAM layout. */
+     if (GlobalSettings.ActiveSettingIdx >= SETTINGS_COUNT) {
+         GlobalSettings.ActiveSettingIdx = 0;
+     }
+     GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[GlobalSettings.ActiveSettingIdx];
+ }
+ 
+ void SettingsSave(void) {
+ #if ENABLE_EEPROM_SETTINGS
+     WriteEEPBlock((uint16_t) &StoredSettings, &GlobalSettings, sizeof(SettingsType));
+ #endif
+ }
+ 
+ void SettingsCycle(void) {
+     uint8_t i = SETTINGS_COUNT;
+     uint8_t SettingIdx = GlobalSettings.ActiveSettingIdx;
+ 
+     while (i-- > 0) {
+         /* Try to set one of the SETTINGS_COUNT following settings.
+          * But only set if it is not CONFIG_NONE. */
+         SettingIdx = (SettingIdx + 1) % SETTINGS_COUNT;
+ 
+         if (GlobalSettings.Settings[SettingIdx].Configuration != CONFIG_NONE) {
+             SettingsSetActiveById(INDEX_TO_SETTING(SettingIdx));
+             break;

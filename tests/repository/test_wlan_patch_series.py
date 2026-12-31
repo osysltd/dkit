@@ -70,9 +70,9 @@ class PatchSeries(unittest.TestCase):
         (toolchain / 'source-manifest.json').write_text(json.dumps(
             {'source': source, 'release': 'test-kernel', 'packages': packages}))
         (toolchain / 'kernel.sh').write_text(
-            'W="%s"\nRELEASE=test-kernel\nCOMMIT=%s\nSOURCE=%s\nCLANG=clang-test\n'
+            '. "%s/drivers/toolchain/kernel.sh"\nexport PATH="$HOST_PATH"\nW="%s"\nRELEASE=test-kernel\nCOMMIT=%s\nSOURCE=%s\nCLANG=clang-test\n'
             'VERIFY="%s/build/verify.py"\nverify_inputs() { python3 -B "$VERIFY" "$@"; }\n' %
-            (self.work, source['commit'], source['repository'], self.root))
+            (ROOT, self.work, source['commit'], source['repository'], self.root))
         self.bin = self.root / 'bin'
         self.bin.mkdir()
         self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'])

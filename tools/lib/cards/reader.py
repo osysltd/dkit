@@ -146,7 +146,10 @@ def session(options, folder, Gio, GLib):
                         screen.close()
                     except Exception as error:
                         result.cleanup = 'failed'
-                        print('NFC screen cleanup failed.', file=sys.stderr)
+                        try:
+                            print('NFC screen cleanup failed.', file=sys.stderr)
+                        except Exception:
+                            pass  # The primary or cleanup exception remains authoritative.
                         if primary is None:
                             error.reader_cleanup = 'failed'
                             error.reader_cleanup_only = True

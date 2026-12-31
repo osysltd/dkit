@@ -866,6 +866,631 @@
           "afterSha256": "0826a683e44ac832772afcd80f9c4ceb500a8f652fd0345c0f2a102de10e85ef"
         }
       ]
+    },
+    {
+      "path": "patches/31-vicinity-clone-validation.patch",
+      "bytes": 8542,
+      "sha256": "5156045cc9d8b2aa9e432797d08bd229d6619ab8c74ccae2aaa4edd6632937eb",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/ISO15693Tag.c",
+          "beforeSha256": "53679beb3dda072ab05c8d457a79c7d0e5ac2786dde9a8a7e6dc5ec814b05c1d",
+          "afterSha256": "8442bea2217b81afca5f398c1e1a3e8ce35282e6923dd0378d09c373c04ba9c1"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/ISO15693Tag.h",
+          "beforeSha256": "2592217d52406602727397d5b9559bba20aed45af2aeebcc7b8c0b5060424d01",
+          "afterSha256": "fcc455de03a303ba3d09dafdad386c3927df44f7ed183950560bc07d31f87529"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/Clone15693.c",
+          "beforeSha256": "2a5cad54a67cbc0cac4fea6877133bed4bbd3730c8c1c3b0f6c6d79e6ea2fc43",
+          "afterSha256": "30b6803faf119fa4c54c714a54e083c55e714d6c3355468978a9d966495c5939"
+        }
+      ]
+    },
+    {
+      "path": "patches/32-vicinity-frame-boundaries.patch",
+      "bytes": 4024,
+      "sha256": "9feb583cb935c2fa24877b7e351eaafac601b3372c06e0581050179b095740fe",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Codec/ISO15693.c",
+          "beforeSha256": "fa9a00635210abc9b6f8c487af0671220cdde87781b1488691cedac2c82c2f51",
+          "afterSha256": "451f6856bb4fb3c15e02de9fad3521ff79daa668d6591e171a02272cd3824c91"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/ISO15693-A.c",
+          "beforeSha256": "1398a3299ee6e3bbf7eb527c8ff7bedc3ad124a2e162969fbb27f3f568e8f620",
+          "afterSha256": "96fdc83f2907fcb7216c667cf63288ea63ff846c16cebdb64d43b18b05c81d19"
+        }
+      ]
+    },
+    {
+      "path": "patches/33-standalone-reader-entry.patch",
+      "bytes": 479,
+      "sha256": "b1c0fc128168cb2234840b9f500074e3cf19ef068de2683c29871acd77658e8a",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/Commands.c",
+          "beforeSha256": "0826a683e44ac832772afcd80f9c4ceb500a8f652fd0345c0f2a102de10e85ef",
+          "afterSha256": "cc47454fdffff00c16a142a7c0ee36d92e1c2e3a1a0fa22fc3afbe645728ee55"
+        }
+      ]
+    },
+    {
+      "path": "patches/34-antenna-counter.patch",
+      "bytes": 1241,
+      "sha256": "baa46252fa9da842e219e58d238157a9ea0d91045b8a0d8163a4cc9d2a12d450",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/AntennaLevel.c",
+          "beforeSha256": "608b4a7ee054d93e8e7b4edb927590c115e330b9347ad4390df3b7bd4b54cc03",
+          "afterSha256": "7a3b0e49cc0914a64d0aff576a34733609fd59ead71f7a1e798600e8162c742b"
+        }
+      ]
+    },
+    {
+      "path": "patches/35-delete-slot-button.patch",
+      "bytes": 19043,
+      "sha256": "3ea7c4557c368a6ad8f3d5ffbe2cfa459b1618ea69e8a00926283cfe8a97574b",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Memory.c",
+          "beforeSha256": "d8c3b23bbd5ec3330a0a98caf194a888fd9f6974453a4306f014aba6732314d5",
+          "afterSha256": "c39a4775b7f60edd1f647f49874f50561f785e96e2d79adc0c94cfdde398a21f"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Memory.h",
+          "beforeSha256": "8dbe00f058fee497decffab8ff370d966a7f5e7b92d31626bb11189b743213f9",
+          "afterSha256": "8fd2fb2911652e8a49294270513da378378b74cd4c6ef1672f8c251a3e163e68"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Button.c",
+          "beforeSha256": "7b91ae2730c8b9fc715ef2b5d926a7a5a2b425e16630983bc721099486b6b61e",
+          "afterSha256": "cb04e2135091582d839e96d1ac2213522e9531e6a1cbcf364a3c432140925f5a"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Button.h",
+          "beforeSha256": "ec11c8cdb26d65895a770b38eb7c0912a1ae2900c1b3ef97082fc986a5ebc0fa",
+          "afterSha256": "6b5f8c360795afa554c4368013820a198210d2405fdc9f92213f09e46d9467c7"
+        }
+      ]
+    },
+    {
+      "path": "patches/36-slot-delete-feedback.patch",
+      "bytes": 8619,
+      "sha256": "86645f16aadc2d0a326cfc0b4298968bab03103ecd75c8821a0207f3979a3b1d",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/LED.c",
+          "beforeSha256": "c337f267b28980961cd58fabb94e6bd374b86481d3181aaa9a7b4a923fec698d",
+          "afterSha256": "f8f1e8bb8dbf384af3fc3c043a1e0ed141aa53421e56cb5e148c18594cce799c"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/LED.h",
+          "beforeSha256": "3e4130a9b84a9522f0a3d45f06cc6170448eaece48d37206335aad322586d3a2",
+          "afterSha256": "525c64e924c5663d3b75b9ea80b48c6d43c0d58a8f0c0ea5c11b0b9c3ecfd93b"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/LEDHook.h",
+          "beforeSha256": "3ebec48eb6e273b0b316ee290bac3ea3256d70de15396d7711fa0b2c62967736",
+          "afterSha256": "cae57ef6fb60d5bed90c902d13eb698c07b8c7c646129760932abbc48488a078"
+        }
+      ]
+    },
+    {
+      "path": "patches/37-standalone-button-defaults.patch",
+      "bytes": 9223,
+      "sha256": "0276fb74698a0a101aa879ccfa648ee62261f22e2f009230ce5ca419fddd8e81",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Makefile",
+          "beforeSha256": "9e030cd8dabd3f988f0ee876d556d52282697dbce241a1e7fa26c5764f4e2468",
+          "afterSha256": "4730724a834edb959fef1910be6b7ef276370808e661a2963a2c9ae968d6a931"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk",
+          "beforeSha256": "306c3928cd2bf70268a046480bf1ecb0bab8bdf94370117f23e4fbe86410e66a",
+          "afterSha256": "5fd15edabc36f13c8cf78a82feeaeddd6f7726a32b34693c4b318109450a802f"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Settings.c",
+          "beforeSha256": "fae23348c979d429669d0b36717ffe7e69ce31c41711bac6608acdf476127961",
+          "afterSha256": "035efad454957f7486c6bac7f8357bc876abb568b1d3bd24dfde06fa46f5bb4d"
+        }
+      ]
+    },
+    {
+      "path": "patches/38-cold-path-formatting.patch",
+      "bytes": 2578,
+      "sha256": "3631215ee566f9d8155d75c206da0f4b15746fb3b15e30e39faa32cc6349a7c1",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Codec/ISO15693.c",
+          "beforeSha256": "451f6856bb4fb3c15e02de9fad3521ff79daa668d6591e171a02272cd3824c91",
+          "afterSha256": "6c252035de6c22c2c6baeb822d7f40c8e5bb7080ae577749885288a7b593e49d"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/StandaloneClone.c",
+          "beforeSha256": "8f9645e3ad55f1a74a0436aef80f52bb5deac8b7da04a061b8589a6b47fb9a95",
+          "afterSha256": "25cd169841ce6e62b166aac803d535d5fad91676068f9f9b697466d6c08d8118"
+        }
+      ]
+    },
+    {
+      "path": "patches/39-vicinity-threshold-range.patch",
+      "bytes": 2248,
+      "sha256": "75cd130e99c22a081831e177291b117954e4cfa1ae562d6d4eb21c21b9a54918",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Codec/Reader15693.c",
+          "beforeSha256": "955c55d818b6100d881243bb92148e3aaaffe26e67dc9091da10bc89affa4a2d",
+          "afterSha256": "29d3f1fd2d1ad46903adc7cacfe2e3562414718e996af5e182feff8fada7dd38"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/ISO15693-A.c",
+          "beforeSha256": "96fdc83f2907fcb7216c667cf63288ea63ff846c16cebdb64d43b18b05c81d19",
+          "afterSha256": "05925d9f6a1910a6b0eb7dc9f3dde4ea88d700f3c03e3586da60bdcbf0e60f20"
+        }
+      ]
+    },
+    {
+      "path": "patches/40-vicinity-status-read.patch",
+      "bytes": 1141,
+      "sha256": "8676ca02f052245e6c033125e63805921f5a13bbaf18feee0bb91776cc1538cf",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/ISO15693Tag.c",
+          "beforeSha256": "8442bea2217b81afca5f398c1e1a3e8ce35282e6923dd0378d09c373c04ba9c1",
+          "afterSha256": "2d5cac7c666dcb543b3a352d5e4a3a4c5d65ba308ae47568e0374b93f4fdd557"
+        }
+      ]
+    },
+    {
+      "path": "patches/41-private-sniffer-declarations.patch",
+      "bytes": 717,
+      "sha256": "857b9a625cfa8a78bc9310700d1e6ccd8972eb346e3425e08a178386d14e44dc",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Codec/SniffISO15693.h",
+          "beforeSha256": "f4fbb382910e47e2b3f1c7cca225570962c1fb96d259c90493aba923149d6106",
+          "afterSha256": "8e3723101b2bb69d38a5b9f8144f1de1dece0a2e393cc3e68419989a036c06c0"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Codec/SniffISO15693.c",
+          "beforeSha256": "40f08f3f61303b5d1f91f3d9ee3377b612ef7f26c9fdb6ad6cce37572acb47cc",
+          "afterSha256": "e51855a685653557758450ddc2f92da23b0fd080d9b90e08e02e0eab2033bda8"
+        }
+      ]
+    },
+    {
+      "path": "patches/42-compact-command-names.patch",
+      "bytes": 30019,
+      "sha256": "c1ab0ffdf5af6688b7f3bac23f80376c588bbeac488f70d406a2ee9daac6a62b",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/CommandLine.c",
+          "beforeSha256": "b19f75f24fc314c2cb0dc7d7a8bb5634b7cb996c6369b728d60080697f92c50e",
+          "afterSha256": "785fc1b453718556937265c34606801890f53b50e38561e4bf271d3c1693dc77"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/Commands.c",
+          "beforeSha256": "cc47454fdffff00c16a142a7c0ee36d92e1c2e3a1a0fa22fc3afbe645728ee55",
+          "afterSha256": "52f931c54e99fd7e4767967b91baa3f5c48e4630c30c231b573dc8ac055937a9"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/Commands.h",
+          "beforeSha256": "42291c1320db4656f4d4043a113f06893aa50b0cf64027dd129d5f475340e1d8",
+          "afterSha256": "7ab37937e76045db9f478cd1d930ddd7ac3cdab29df8572f1bb105cd923fdeff"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Tests/ChameleonTerminalInclude.c",
+          "beforeSha256": "f0f83352602e9168277c49dc3b1a4ec056411be43c2aa711231e16ce21e319cd",
+          "afterSha256": "2a7a8b31db181540dc21612ab3dadfa62ca566ae76a081242f1f7941eb07c57b"
+        }
+      ]
+    },
+    {
+      "path": "patches/43-compact-status-messages.patch",
+      "bytes": 7275,
+      "sha256": "20e153ed0fdd151704f6beb44005c004d7260067a23d1f397f4706daaac26b4b",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/CommandLine.c",
+          "beforeSha256": "785fc1b453718556937265c34606801890f53b50e38561e4bf271d3c1693dc77",
+          "afterSha256": "89d867bc10262b62079098c8fb80cf1d514663864e364a813ea74b3a3852a96b"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/Commands.h",
+          "beforeSha256": "7ab37937e76045db9f478cd1d930ddd7ac3cdab29df8572f1bb105cd923fdeff",
+          "afterSha256": "1127d78a0499d9791722334765fcdfb5962984c5d2c353175391d1028788b624"
+        }
+      ]
+    },
+    {
+      "path": "patches/44-clone-text-capacity.patch",
+      "bytes": 1746,
+      "sha256": "5e557c93daa3b5ed39d2bdd66ee6fc0b2620150d79bfced44290a9af5a75bea8",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/StandaloneClone.c",
+          "beforeSha256": "25cd169841ce6e62b166aac803d535d5fad91676068f9f9b697466d6c08d8118",
+          "afterSha256": "8117ab7cd6f7908fb7cddbcfb8383ad03c25c662a166506b23bf0d704e418fe6"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/StandaloneClone.h",
+          "beforeSha256": "dc64cff85df22ae87e10d3f5893fe94bbcfe499d75d3ff140963f096357024dd",
+          "afterSha256": "c63c1ec02ff4187da9fdac33763007e888b2fa8b8fa45feaa929660edf75e514"
+        }
+      ]
+    },
+    {
+      "path": "patches/45-return-to-reader.patch",
+      "bytes": 11475,
+      "sha256": "03e5402b159920db354364a7eca9305a9513035536e26d0532bbae2d256d1e7f",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Settings.c",
+          "beforeSha256": "035efad454957f7486c6bac7f8357bc876abb568b1d3bd24dfde06fa46f5bb4d",
+          "afterSha256": "6cef0b8052045879d1a50ece49b95c43949cbe714d66de573c8b99442ac41a33"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Settings.h",
+          "beforeSha256": "b63b3679050ea50deca879c3b93def16aaebea5300a58c90dab94f1c426f9d2c",
+          "afterSha256": "8965e3e07a8b89028935249521757a941f2217e304968ed171c12c65b027fbe9"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Memory.c",
+          "beforeSha256": "c39a4775b7f60edd1f647f49874f50561f785e96e2d79adc0c94cfdde398a21f",
+          "afterSha256": "a663605e3bbfbc89204a125c01797519aba70e514c1b38eef0f243b36bf811f0"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Button.c",
+          "beforeSha256": "cb04e2135091582d839e96d1ac2213522e9531e6a1cbcf364a3c432140925f5a",
+          "afterSha256": "28088da24125e44f3985df364712573dcdb4f8c6753d46dd05a837cff958263a"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/LED.c",
+          "beforeSha256": "f8f1e8bb8dbf384af3fc3c043a1e0ed141aa53421e56cb5e148c18594cce799c",
+          "afterSha256": "b8fb7c3033023634f689a001bd6a9383d20175f39107db9fdb8d1d272ea2717d"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/LED.h",
+          "beforeSha256": "525c64e924c5663d3b75b9ea80b48c6d43c0d58a8f0c0ea5c11b0b9c3ecfd93b",
+          "afterSha256": "f63c2a77bea1c473157f6faf892ae77d38da67c3e5e18e5637ddcb9af52a1e24"
+        }
+      ]
+    },
+    {
+      "path": "patches/46-vicinity-image-format.patch",
+      "bytes": 992,
+      "sha256": "51c968597b50e55178b2d552ff60735a281edebaa5b854ab315d45f34e238f12",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/ISO15693Tag.h",
+          "beforeSha256": "fcc455de03a303ba3d09dafdad386c3927df44f7ed183950560bc07d31f87529",
+          "afterSha256": "8129a64724a90ea0a286668d38a4935d35b564a2d47eb7a4025e10a20c17e4e2"
+        }
+      ]
+    },
+    {
+      "path": "patches/47-standalone-ultralight-dispatch.patch",
+      "bytes": 8530,
+      "sha256": "1c6626ab3cf1fdfd359bf974025a65d208456914348531b674d4bc7ad34a6262",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/Reader14443A.c",
+          "beforeSha256": "c9d288028c1876fd73eb7d872e2b49ab96d68cf21f453bc2d2131d5ce9abea6c",
+          "afterSha256": "838f41dd66cd923d38676c50897082996bb31a5c2ac3f624b9581c90f95f291f"
+        }
+      ]
+    },
+    {
+      "path": "patches/48-ultralight-read-lifetime.patch",
+      "bytes": 7554,
+      "sha256": "322947accdab1eafd1747e68c14107a0e937829713cd454579b1ce6a9404c0a9",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/Reader14443A.c",
+          "beforeSha256": "838f41dd66cd923d38676c50897082996bb31a5c2ac3f624b9581c90f95f291f",
+          "afterSha256": "a4a4a51607732cb74f3f14f593a168d4138ff1d1577231f566f9fa5c1368c47b"
+        }
+      ]
+    },
+    {
+      "path": "patches/49-compact-identification.patch",
+      "bytes": 10646,
+      "sha256": "41c3f988bfd4ef7f76e5b54d2b610d6f9350e8ad7492133fe51d66dc62a06d89",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/Reader14443A.c",
+          "beforeSha256": "a4a4a51607732cb74f3f14f593a168d4138ff1d1577231f566f9fa5c1368c47b",
+          "afterSha256": "1b81cfa30dbebd6e70fce185c9c5367f3da50e5afd35b6a06c53146a3d62a501"
+        }
+      ]
+    },
+    {
+      "path": "patches/50-standalone-buttons.patch",
+      "bytes": 22203,
+      "sha256": "d3d99106630acbb2e022df815cc1cf3cf44f5524c13bb5b87ef8625061f318f6",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/LED.c",
+          "beforeSha256": "b8fb7c3033023634f689a001bd6a9383d20175f39107db9fdb8d1d272ea2717d",
+          "afterSha256": "fc913d57a4a7f5ceeb24ab42aeeb1f62f548f7d70025e54c842dfa73ea16a466"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/LED.h",
+          "beforeSha256": "f63c2a77bea1c473157f6faf892ae77d38da67c3e5e18e5637ddcb9af52a1e24",
+          "afterSha256": "7605cddc389b334dd4561fbbefce006625e7699c5102e4915480e2c9ee3ce133"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Settings.c",
+          "beforeSha256": "6cef0b8052045879d1a50ece49b95c43949cbe714d66de573c8b99442ac41a33",
+          "afterSha256": "e2e240ec64e8a394ec5a7387c5867009acc9f80bc434934e96553efe2fec6e3b"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Settings.h",
+          "beforeSha256": "8965e3e07a8b89028935249521757a941f2217e304968ed171c12c65b027fbe9",
+          "afterSha256": "8cb42273967033a24291c7c43de4f7d5673486b93270fcd80d5555bf0dfd128a"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Button.c",
+          "beforeSha256": "28088da24125e44f3985df364712573dcdb4f8c6753d46dd05a837cff958263a",
+          "afterSha256": "b234ca9f0fe6ccdf4e478765c55a0bd4cdd8e51edf641a49a73d2077acbf7a2f"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Button.h",
+          "beforeSha256": "6b5f8c360795afa554c4368013820a198210d2405fdc9f92213f09e46d9467c7",
+          "afterSha256": "6171b731e93df4bb0ce8ee2ac3481f810e5cafc26ed0c515acf84e3d8f40c9a8"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Memory.c",
+          "beforeSha256": "a663605e3bbfbc89204a125c01797519aba70e514c1b38eef0f243b36bf811f0",
+          "afterSha256": "a129b984c22ae00d107addeb588f79151610d0b2168f0bb3b60d724cbdcb665e"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/CommandLine.c",
+          "beforeSha256": "89d867bc10262b62079098c8fb80cf1d514663864e364a813ea74b3a3852a96b",
+          "afterSha256": "6e4b34d0671049e24cb0a744315f5df4198a372c29cdea0a49c799576b5f7c38"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/CommandLine.h",
+          "beforeSha256": "f6eacc08fd4315472cada6c7185e4655e48366006fada5f25d5d6fe81e0dafef",
+          "afterSha256": "f86fea74072997667f9999c5152df3d5149d419849e8fbaa4669292ae166875b"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Makefile",
+          "beforeSha256": "4730724a834edb959fef1910be6b7ef276370808e661a2963a2c9ae968d6a931",
+          "afterSha256": "6851557e037d72ef23f53f38dceb9c21b83ecc6cf198eba6de3d087ebaac5e67"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk",
+          "beforeSha256": "5fd15edabc36f13c8cf78a82feeaeddd6f7726a32b34693c4b318109450a802f",
+          "afterSha256": "889899adaf98aa5116fdc095085f6ce015435627b3abd7dd2ed80d205827eb7c"
+        }
+      ]
+    },
+    {
+      "path": "patches/51-standalone-autoclone.patch",
+      "bytes": 16298,
+      "sha256": "d5dff88bb00ec6154eac795d4020dceb508bfd35ffae7b54d74844cf05bb499e",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/StandaloneClone.c",
+          "beforeSha256": "8117ab7cd6f7908fb7cddbcfb8383ad03c25c662a166506b23bf0d704e418fe6",
+          "afterSha256": "de7a35ed6f56bdc1a12688ea716f8eac56285f43e6b6f9d34ab1f48d121e6e33"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/StandaloneClone.h",
+          "beforeSha256": "c63c1ec02ff4187da9fdac33763007e888b2fa8b8fa45feaa929660edf75e514",
+          "afterSha256": "5379d64210f74a67398a08a3055ef1c72a0b4554bc3dfe3548dc34c2605771ac"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Memory.c",
+          "beforeSha256": "a129b984c22ae00d107addeb588f79151610d0b2168f0bb3b60d724cbdcb665e",
+          "afterSha256": "c1743cacb171d0b534aee6ee9dd954242caf39e09237f989b0128c680ce57e23"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Memory.h",
+          "beforeSha256": "8fd2fb2911652e8a49294270513da378378b74cd4c6ef1672f8c251a3e163e68",
+          "afterSha256": "fd20da4984e5bf4db7cc45e154f0d907a382d7af758719df4795f5cbd30c378b"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/Commands.c",
+          "beforeSha256": "52f931c54e99fd7e4767967b91baa3f5c48e4630c30c231b573dc8ac055937a9",
+          "afterSha256": "8c139c3142eaa04304bac01e4d014af9843d40c9ac0a6357ff97dcc9174d04d0"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/XModem.c",
+          "beforeSha256": "5a5112c23bd4010a8f78ef065fcaf27e8e317398000549a0c298d814a7a2113f",
+          "afterSha256": "7aad8a80ec8a0702bd1d017792ee536140a1922ea8e2f4907615771ddfe96c54"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/XModem.h",
+          "beforeSha256": "608de01dcbdf1c40bcfbe9a6d51994c45daaeaef10e82ce5635edef255132562",
+          "afterSha256": "50744660e4db0aef055663e593db80baf2c30c33ac341a0f8f6352d3a9753591"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/Reader14443A.c",
+          "beforeSha256": "1b81cfa30dbebd6e70fce185c9c5367f3da50e5afd35b6a06c53146a3d62a501",
+          "afterSha256": "178d058b6d7f60befa02864cca4c32667020480d2654e8be3f6a7cd70a7164f5"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Chameleon-Mini.c",
+          "beforeSha256": "96b5aaec8992df8f548d543facc044a22a3ba703349a4be5c8670e6e558eb1d4",
+          "afterSha256": "2432d8380b4a73f240c154c216c758d3a6feba2e7d4a6d931c63859b71937edb"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Makefile",
+          "beforeSha256": "6851557e037d72ef23f53f38dceb9c21b83ecc6cf198eba6de3d087ebaac5e67",
+          "afterSha256": "4426ff821d087fb67b1e1cf7c7644fb0ac40969c5b03898ef460cf87cc88b5ad"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/LED.h",
+          "beforeSha256": "7605cddc389b334dd4561fbbefce006625e7699c5102e4915480e2c9ee3ce133",
+          "afterSha256": "dcb0c70fa8c405213a19f4a7d6a292c77df7c08a61ae8bb4f6c4e63300630f07"
+        }
+      ]
+    },
+    {
+      "path": "patches/52-standalone-input-boundaries.patch",
+      "bytes": 3242,
+      "sha256": "f4eb06d4b79908129c3f20c3742027b07b352964049262f77ebe2a255bd39382",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Button.c",
+          "beforeSha256": "b234ca9f0fe6ccdf4e478765c55a0bd4cdd8e51edf641a49a73d2077acbf7a2f",
+          "afterSha256": "d2a290771d277c9dcd5e6f348412992e45a333ecb5741947bcc99948b3fe5fce"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Settings.c",
+          "beforeSha256": "e2e240ec64e8a394ec5a7387c5867009acc9f80bc434934e96553efe2fec6e3b",
+          "afterSha256": "19cfbea686f5d610775f6138e471369c2a2b24507e42ddbc8b10f67badd341ec"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/CommandLine.c",
+          "beforeSha256": "6e4b34d0671049e24cb0a744315f5df4198a372c29cdea0a49c799576b5f7c38",
+          "afterSha256": "4eea9a70cf103a99d117616eb57eb1c246679b220f794908ea09afa73bbb7137"
+        }
+      ]
+    },
+    {
+      "path": "patches/53-usb-reader-handoff.patch",
+      "bytes": 4699,
+      "sha256": "45fa290eee6c3bf36c0ad9e2ac603d19140816519b11162d25c8a21fcd38cce7",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/StandaloneClone.c",
+          "beforeSha256": "de7a35ed6f56bdc1a12688ea716f8eac56285f43e6b6f9d34ab1f48d121e6e33",
+          "afterSha256": "36358490159455718e2e0eeb5f4f66376a5d43be18720988b0c6afe5d1d890b8"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/CommandLine.c",
+          "beforeSha256": "4eea9a70cf103a99d117616eb57eb1c246679b220f794908ea09afa73bbb7137",
+          "afterSha256": "6791ed91f68a85a52cadc555f5cc1557c5587675e3d7e7ef750d1425be5c87f1"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/CommandLine.h",
+          "beforeSha256": "f86fea74072997667f9999c5152df3d5149d419849e8fbaa4669292ae166875b",
+          "afterSha256": "9769c7faeb3e5dcff5a45f1d478c2fcd8131289ab771a72dac3247f4c7813cae"
+        }
+      ]
+    },
+    {
+      "path": "patches/54-compact-ats-signatures.patch",
+      "bytes": 7621,
+      "sha256": "e9a1823061a4acf21aadad0e1a7a347c437ff44344c9c7e68c69362777f08561",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/Reader14443A.c",
+          "beforeSha256": "178d058b6d7f60befa02864cca4c32667020480d2654e8be3f6a7cd70a7164f5",
+          "afterSha256": "a6eb7b23ab29e5edb66ed7f6b062ed549a10d6ede2bb1847fb425e1135a098b0"
+        }
+      ]
+    },
+    {
+      "path": "patches/55-observed-clone-comparison.patch",
+      "bytes": 4501,
+      "sha256": "52edfa320d3de7c08a515384afd5ba69401283228f9add5400aa6afea2396f39",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Memory.c",
+          "beforeSha256": "c1743cacb171d0b534aee6ee9dd954242caf39e09237f989b0128c680ce57e23",
+          "afterSha256": "3ae2a307eec3879b23e6486d1b5745f4c13e9890042d2c86d4627dd65e279ab3"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Memory.h",
+          "beforeSha256": "fd20da4984e5bf4db7cc45e154f0d907a382d7af758719df4795f5cbd30c378b",
+          "afterSha256": "8709d8f921dca73d9515146f5798556d2535e53789765af2e94aec1b26261e30"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/StandaloneClone.c",
+          "beforeSha256": "36358490159455718e2e0eeb5f4f66376a5d43be18720988b0c6afe5d1d890b8",
+          "afterSha256": "0447c9335d8cc3347ca428cabc4923fecb065c1b6032e41185f2503ac3113d04"
+        }
+      ]
+    },
+    {
+      "path": "patches/56-autoclone-button-ownership.patch",
+      "bytes": 2072,
+      "sha256": "fee2504ac03b8b0031b3d566ecfba42ab1e474602b944df302f9ff17b00bf528",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Button.c",
+          "beforeSha256": "d2a290771d277c9dcd5e6f348412992e45a333ecb5741947bcc99948b3fe5fce",
+          "afterSha256": "1eaf005569c7ae38e51eadc6c99db2349aaec8b8da9d15317aca05023f47b5d8"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Button.h",
+          "beforeSha256": "6171b731e93df4bb0ce8ee2ac3481f810e5cafc26ed0c515acf84e3d8f40c9a8",
+          "afterSha256": "0250017bfcc5d0f36f30b5846be1b7807295d37fbe8d15754ecab086b89301e3"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/StandaloneClone.c",
+          "beforeSha256": "0447c9335d8cc3347ca428cabc4923fecb065c1b6032e41185f2503ac3113d04",
+          "afterSha256": "7b9503454d8b28ec235ad6da76278ea220c891ce58dcc078f49aa314e48cd35d"
+        }
+      ]
+    },
+    {
+      "path": "patches/57-tag-receive-boundaries.patch",
+      "bytes": 3187,
+      "sha256": "c0dae1fec926bfffcd51100d8695e823765b7b38859f6763580318fd42698d55",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Codec/ISO14443-2A.c",
+          "beforeSha256": "addd8ffffac51a269f2a600eb210b89e5731238089324de1e206a0e2f344d137",
+          "afterSha256": "be0706d2a7f1c615a47d3100d34ec92f2f8bf2d7a28fde60a4d4a3fca47cca2d"
+        }
+      ]
+    },
+    {
+      "path": "patches/58-tag-transmit-phase-specialization.patch",
+      "bytes": 7430,
+      "sha256": "941cc825b89b8bdbbcaeb14e9213373bab4f86e3a638b8988c1a48759696f816",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Codec/ISO14443-2A.c",
+          "beforeSha256": "be0706d2a7f1c615a47d3100d34ec92f2f8bf2d7a28fde60a4d4a3fca47cca2d",
+          "afterSha256": "fb942d1ce1307eb40e3b9c59d868a5290d5d5072da1355ffc4d6da1acf4d41b5"
+        }
+      ]
+    },
+    {
+      "path": "patches/59-ultralight-response-length.patch",
+      "bytes": 1195,
+      "sha256": "dadea501763cc6c2f8235ff2e2433f2c0278059704f5a6c667949758dc874364",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/Reader14443A.c",
+          "beforeSha256": "a6eb7b23ab29e5edb66ed7f6b062ed549a10d6ede2bb1847fb425e1135a098b0",
+          "afterSha256": "a38b8b4158e78a36b99aa91bcee509cd38bda6ba2088b2b2447bb3cbe9a5880b"
+        }
+      ]
+    },
+    {
+      "path": "patches/60-usb-configuration-ownership.patch",
+      "bytes": 7035,
+      "sha256": "3487b6b47aeb6f66b02bd00d56b0b65fcc1b5aeba4ba04a55c331be7bf8b8a65",
+      "files": [
+        {
+          "path": "Firmware/Chameleon-Mini/Application/StandaloneClone.c",
+          "beforeSha256": "7b9503454d8b28ec235ad6da76278ea220c891ce58dcc078f49aa314e48cd35d",
+          "afterSha256": "a944c0bb144b4309be46154ae8e0bcdf33d9609eac4a349ebf4f578cbb9dfd9e"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Application/StandaloneClone.h",
+          "beforeSha256": "5379d64210f74a67398a08a3055ef1c72a0b4554bc3dfe3548dc34c2605771ac",
+          "afterSha256": "f33600e724e21edcd8a82c0f5e357b0e94f6fae7137a1d4c018cd785a5679c5f"
+        },
+        {
+          "path": "Firmware/Chameleon-Mini/Terminal/Terminal.c",
+          "beforeSha256": "81bebf3789562cf6fbad94b72463ec1ad2d48f34c1b6a5621e514df3a2df36f6",
+          "afterSha256": "591f78e27e9ac0668ec07bc16d29fb92fc989984f3d18dc5e7af00e16dfe0bf1"
+        }
+      ]
     }
   ]
 }

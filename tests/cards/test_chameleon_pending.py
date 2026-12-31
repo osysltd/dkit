@@ -153,6 +153,12 @@ int main(int argc,char **argv) {
         invoke(begin_old);TerminalBufferIdx=12;CommandLineProcessByte(0x1b);
         assert(TerminalBufferIdx==0 && TaskPending && !old_timeouts && !decoded);
         CommandLinePendingTaskBreak();assert(old_timeouts==1);
+    } else if(!strcmp(test,"cancel")) {
+        invoke(begin_old);CommandLinePendingTaskCancel();
+        assert(!TaskPending&&old_timeouts==1&&!messages&&CommandLinePendingTaskTimeout==NO_FUNCTION);
+        CommandLinePendingTaskCancel();assert(old_timeouts==1&&!messages);
+        TaskPending=true;CommandLinePendingTaskTimeout=reentrant_timeout;
+        CommandLinePendingTaskCancel();assert(TaskPending&&old_timeouts==2&&CommandLinePendingTaskTimeout==new_timeout);
     } else {assert(false);}
     return 0;
 }
@@ -168,6 +174,8 @@ class Pending(unittest.TestCase):
         signatures = ['static CommandStatusIdType CallCommandFunc(', 'bool CommandLineProcessByte(',
                       'INLINE void Timeout(', 'void CommandLineTick(', 'void CommandLinePendingTaskBreak(',
                       'bool CommandLinePendingTaskComplete(', 'void CommandLinePendingTaskFinished(']
+        if 'void CommandLinePendingTaskCancel(' in source['CommandLine.c']:
+            signatures.append('void CommandLinePendingTaskCancel(')
         actual = '\n\n'.join(function(source['CommandLine.c'], name) for name in signatures)
         actual += '\n\n' + '\n\n'.join(function(source['Commands.c'], 'CommandStatusIdType ' + name + '(')
                                        for name in ('CommandExecParamSend', 'CommandExecParamSendRaw'))
@@ -183,7 +191,7 @@ class Pending(unittest.TestCase):
 
     def test_actual_pending_boundaries(self):
         for case in ('completion', 'send', 'send_raw', 'invalid', 'missing_handler', 'break',
-                     'idle_break', 'replace', 'reentrant', 'escape'):
+                     'idle_break', 'replace', 'reentrant', 'escape', 'cancel'):
             with self.subTest(case=case):
                 subprocess.run([str(self.binary), case], check=True, timeout=3)
 

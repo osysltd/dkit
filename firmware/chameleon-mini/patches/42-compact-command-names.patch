@@ -1,0 +1,867 @@
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -22,388 +22,451 @@
+   ( ((c) >= 'A') && ((c) <= 'Z') ) || \
+   ( ((c) >= 'a') && ((c) <= 'z') ) || \
+   ( ((c) >= '0') && ((c) <= '9') ) || \
+   ( ((c) == '_') ) || \
+   ( ((c) == CHAR_GET_MODE) || ((c) == CHAR_SET_MODE) || ((c) == CHAR_EXEC_MODE_PARAM) ) \
+ )
+ 
+ #define IS_LOWERCASE(c) ( ((c) >= 'a') && ((c) <= 'z') )
+ #define TO_UPPERCASE(c) ( (c) - 'a' + 'A' )
+ 
+ #define IS_WHITESPACE(c) ( ((c) == ' ') || ((c) == '\t') )
+ 
+ #define NO_FUNCTION    ((void*) 0)
+ 
+ #define STATUS_MESSAGE_TRAILER    "\r\n"
+ #define OPTIONAL_ANSWER_TRAILER   "\r\n"
+ 
+ /* Include all command functions */
+ #include "Commands.h"
+ 
++/* Names have their exact length in flash; table entries keep only a flash pointer. */
++static const char Name_VERSION[] PROGMEM = COMMAND_VERSION;
++static const char Name_CONFIG[] PROGMEM = COMMAND_CONFIG;
++static const char Name_UID[] PROGMEM = COMMAND_UID;
++static const char Name_READONLY[] PROGMEM = COMMAND_READONLY;
++static const char Name_UPLOAD[] PROGMEM = COMMAND_UPLOAD;
++static const char Name_DOWNLOAD[] PROGMEM = COMMAND_DOWNLOAD;
++static const char Name_RESET[] PROGMEM = COMMAND_RESET;
++#ifdef SUPPORT_FIRMWARE_UPGRADE
++static const char Name_UPGRADE[] PROGMEM = COMMAND_UPGRADE;
++#endif
++static const char Name_MEMSIZE[] PROGMEM = COMMAND_MEMSIZE;
++static const char Name_UIDSIZE[] PROGMEM = COMMAND_UIDSIZE;
++static const char Name_RBUTTON[] PROGMEM = COMMAND_RBUTTON;
++static const char Name_RBUTTON_LONG[] PROGMEM = COMMAND_RBUTTON_LONG;
++static const char Name_LBUTTON[] PROGMEM = COMMAND_LBUTTON;
++static const char Name_LBUTTON_LONG[] PROGMEM = COMMAND_LBUTTON_LONG;
++static const char Name_LEDGREEN[] PROGMEM = COMMAND_LEDGREEN;
++static const char Name_LEDRED[] PROGMEM = COMMAND_LEDRED;
++static const char Name_PIN[] PROGMEM = COMMAND_PIN;
++static const char Name_LOGMODE[] PROGMEM = COMMAND_LOGMODE;
++static const char Name_LOGMEM[] PROGMEM = COMMAND_LOGMEM;
++static const char Name_LOGDOWNLOAD[] PROGMEM = COMMAND_LOGDOWNLOAD;
++static const char Name_STORELOG[] PROGMEM = COMMAND_STORELOG;
++static const char Name_LOGCLEAR[] PROGMEM = COMMAND_LOGCLEAR;
++static const char Name_SETTING[] PROGMEM = COMMAND_SETTING;
++static const char Name_CLEAR[] PROGMEM = COMMAND_CLEAR;
++static const char Name_STORE[] PROGMEM = COMMAND_STORE;
++static const char Name_RECALL[] PROGMEM = COMMAND_RECALL;
++static const char Name_CHARGING[] PROGMEM = COMMAND_CHARGING;
++static const char Name_HELP[] PROGMEM = COMMAND_HELP;
++static const char Name_RSSI[] PROGMEM = COMMAND_RSSI;
++static const char Name_SYSTICK[] PROGMEM = COMMAND_SYSTICK;
++#ifdef CONFIG_ISO14443A_READER_SUPPORT
++static const char Name_SEND_RAW[] PROGMEM = COMMAND_SEND_RAW;
++static const char Name_SEND[] PROGMEM = COMMAND_SEND;
++static const char Name_SEND_15693[] PROGMEM = COMMAND_SEND_15693;
++static const char Name_CHECK_KEYS[] PROGMEM = COMMAND_CHECK_KEYS;
++static const char Name_READ_MF[] PROGMEM = COMMAND_READ_MF;
++static const char Name_WRITE_MF[] PROGMEM = COMMAND_WRITE_MF;
++static const char Name_GETUID[] PROGMEM = COMMAND_GETUID;
++static const char Name_DUMP_MFU[] PROGMEM = COMMAND_DUMP_MFU;
++static const char Name_CLONE_MFU[] PROGMEM = COMMAND_CLONE_MFU;
++static const char Name_IDENTIFY_CARD[] PROGMEM = COMMAND_IDENTIFY_CARD;
++#endif
++static const char Name_TIMEOUT[] PROGMEM = COMMAND_TIMEOUT;
++static const char Name_THRESHOLD[] PROGMEM = COMMAND_THRESHOLD;
++static const char Name_AUTOCALIBRATE[] PROGMEM = COMMAND_AUTOCALIBRATE;
++static const char Name_FIELD[] PROGMEM = COMMAND_FIELD;
++#ifdef CONFIG_ISO14443A_READER_SUPPORT
++static const char Name_CLONE[] PROGMEM = COMMAND_CLONE;
++#endif
++#ifdef CONFIG_ISO15693_SNIFF_SUPPORT
++static const char Name_AUTOTHRESHOLD[] PROGMEM = COMMAND_AUTOTHRESHOLD;
++#endif
++#ifdef ENABLE_RUNTESTS_TERMINAL_COMMAND
++static const char Name_RUNTESTS[] PROGMEM = COMMAND_RUNTESTS;
++#endif
++#if defined(CONFIG_MF_DESFIRE_SUPPORT) && !defined(DISABLE_DESFIRE_TERMINAL_COMMANDS)
++static const char Name_SET_HEADER[] PROGMEM = DFCOMMAND_SET_HEADER;
++#endif
++static const char Name_LIST_END[] PROGMEM = COMMAND_LIST_END;
++
+ const PROGMEM CommandEntryType CommandTable[] = {
+     {
+-        .Command    = COMMAND_VERSION,
++        .Command    = Name_VERSION,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = CommandGetVersion,
+     },
+     {
+-        .Command    = COMMAND_CONFIG,
++        .Command    = Name_CONFIG,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetConfig,
+         .GetFunc    = CommandGetConfig
+     },
+     {
+-        .Command    = COMMAND_UID,
++        .Command    = Name_UID,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetUid,
+         .GetFunc    = CommandGetUid
+     },
+     {
+-        .Command    = COMMAND_READONLY,
++        .Command    = Name_READONLY,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .GetFunc    = CommandGetReadOnly,
+         .SetFunc    = CommandSetReadOnly
+ 
+     },
+     {
+-        .Command    = COMMAND_UPLOAD,
++        .Command    = Name_UPLOAD,
+         .ExecFunc   = CommandExecUpload,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     },
+     {
+-        .Command    = COMMAND_DOWNLOAD,
++        .Command    = Name_DOWNLOAD,
+         .ExecFunc   = CommandExecDownload,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     },
+     {
+-        .Command    = COMMAND_RESET,
++        .Command    = Name_RESET,
+         .ExecFunc   = CommandExecReset,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     },
+ #ifdef SUPPORT_FIRMWARE_UPGRADE
+     {
+-        .Command    = COMMAND_UPGRADE,
++        .Command    = Name_UPGRADE,
+         .ExecFunc   = CommandExecUpgrade,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     },
+ #endif
+     {
+-        .Command    = COMMAND_MEMSIZE,
++        .Command    = Name_MEMSIZE,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = CommandGetMemSize
+     },
+     {
+-        .Command    = COMMAND_UIDSIZE,
++        .Command    = Name_UIDSIZE,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = CommandGetUidSize
+     },
+     {
+-        .Command    = COMMAND_RBUTTON,
++        .Command    = Name_RBUTTON,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetRButton,
+         .GetFunc    = CommandGetRButton
+     },
+     {
+-        .Command    = COMMAND_RBUTTON_LONG,
++        .Command    = Name_RBUTTON_LONG,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetRButtonLong,
+         .GetFunc    = CommandGetRButtonLong
+     },
+     {
+-        .Command    = COMMAND_LBUTTON,
++        .Command    = Name_LBUTTON,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetLButton,
+         .GetFunc    = CommandGetLButton
+     },
+     {
+-        .Command    = COMMAND_LBUTTON_LONG,
++        .Command    = Name_LBUTTON_LONG,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetLButtonLong,
+         .GetFunc    = CommandGetLButtonLong
+     },
+     {
+-        .Command    = COMMAND_LEDGREEN,
++        .Command    = Name_LEDGREEN,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetLedGreen,
+         .GetFunc    = CommandGetLedGreen
+     },
+     {
+-        .Command    = COMMAND_LEDRED,
++        .Command    = Name_LEDRED,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetLedRed,
+         .GetFunc    = CommandGetLedRed
+     },
+     {
+-        .Command    = COMMAND_PIN,
++        .Command    = Name_PIN,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetPin,
+         .GetFunc    = CommandGetPin
+     },
+     {
+-        .Command    = COMMAND_LOGMODE,
++        .Command    = Name_LOGMODE,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetLogMode,
+         .GetFunc    = CommandGetLogMode
+     },
+     {
+-        .Command    = COMMAND_LOGMEM,
++        .Command    = Name_LOGMEM,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = CommandGetLogMem
+     },
+     {
+-        .Command    = COMMAND_LOGDOWNLOAD,
++        .Command    = Name_LOGDOWNLOAD,
+         .ExecFunc   = CommandExecLogDownload,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     },
+     {
+-        .Command    = COMMAND_STORELOG,
++        .Command    = Name_STORELOG,
+         .ExecFunc   = CommandExecStoreLog,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     },
+     {
+-        .Command    = COMMAND_LOGCLEAR,
++        .Command    = Name_LOGCLEAR,
+         .ExecFunc   = CommandExecLogClear,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_SETTING,
++        .Command	= Name_SETTING,
+         .ExecFunc	= NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc	= CommandSetSetting,
+         .GetFunc	= CommandGetSetting
+     },
+     {
+-        .Command	= COMMAND_CLEAR,
++        .Command	= Name_CLEAR,
+         .ExecFunc	= CommandExecClear,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc	= NO_FUNCTION,
+         .GetFunc	= NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_STORE,
++        .Command	= Name_STORE,
+         .ExecFunc	= CommandExecStore,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc	= NO_FUNCTION,
+         .GetFunc	= NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_RECALL,
++        .Command	= Name_RECALL,
+         .ExecFunc	= CommandExecRecall,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc	= NO_FUNCTION,
+         .GetFunc	= NO_FUNCTION
+     },
+     {
+-        .Command    = COMMAND_CHARGING,
++        .Command    = Name_CHARGING,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = CommandGetCharging
+     },
+     {
+-        .Command    = COMMAND_HELP,
++        .Command    = Name_HELP,
+         .ExecFunc   = CommandExecHelp,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_RSSI,
++        .Command	= Name_RSSI,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= CommandGetRssi
+     },
+     {
+-        .Command	= COMMAND_SYSTICK,
++        .Command	= Name_SYSTICK,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= CommandGetSysTick
+     },
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+     {
+-        .Command	= COMMAND_SEND_RAW,
++        .Command	= Name_SEND_RAW,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = CommandExecParamSendRaw,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_SEND,
++        .Command	= Name_SEND,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = CommandExecParamSend,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_SEND_15693,
++        .Command	= Name_SEND_15693,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = CommandExecParamSend15693,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_CHECK_KEYS,
++        .Command	= Name_CHECK_KEYS,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = CommandExecParamCheckKeys,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_READ_MF,
++        .Command	= Name_READ_MF,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = CommandExecParamReadMf,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
+-        .Command    = COMMAND_WRITE_MF,
++        .Command    = Name_WRITE_MF,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = CommandExecParamWriteMf,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_GETUID,
++        .Command	= Name_GETUID,
+         .ExecFunc 	= CommandExecGetUid,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_DUMP_MFU,
++        .Command	= Name_DUMP_MFU,
+         .ExecFunc 	= CommandExecDumpMFU,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_CLONE_MFU,
++        .Command	= Name_CLONE_MFU,
+         .ExecFunc 	= CommandExecCloneMFU,
+         .ExecParamFunc  = NO_FUNCTION,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
+     {
+-        .Command	= COMMAND_IDENTIFY_CARD,
++        .Command	= Name_IDENTIFY_CARD,
+         .ExecFunc 	= CommandExecIdentifyCard,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc 	= NO_FUNCTION,
+         .GetFunc 	= NO_FUNCTION
+     },
+ #endif
+     {
+-        .Command	= COMMAND_TIMEOUT,
++        .Command	= Name_TIMEOUT,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc 	= CommandSetTimeout,
+         .GetFunc 	= CommandGetTimeout
+     },
+     {
+-        .Command	= COMMAND_THRESHOLD,
++        .Command	= Name_THRESHOLD,
+         .ExecFunc 	= NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc 	= CommandSetThreshold,
+         .GetFunc 	= CommandGetThreshold
+     },
+     {
+-        .Command    = COMMAND_AUTOCALIBRATE,
++        .Command    = Name_AUTOCALIBRATE,
+         .ExecFunc   = CommandExecAutocalibrate,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     },
+     {
+-        .Command    = COMMAND_FIELD,
++        .Command    = Name_FIELD,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = CommandSetField,
+         .GetFunc    = CommandGetField
+     },
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+     {
+-        .Command        = COMMAND_CLONE,
++        .Command        = Name_CLONE,
+         .ExecFunc       = CommandExecClone,
+         .ExecParamFunc  = NO_FUNCTION,
+         .SetFunc        = NO_FUNCTION,
+         .GetFunc        = NO_FUNCTION
+     },
+ #endif
+ #ifdef CONFIG_ISO15693_SNIFF_SUPPORT
+     {
+-        .Command        = COMMAND_AUTOTHRESHOLD,
++        .Command        = Name_AUTOTHRESHOLD,
+         .ExecFunc       = NO_FUNCTION,
+         .ExecParamFunc  = NO_FUNCTION,
+         .SetFunc        = CommandSetAutoThreshold,
+         .GetFunc        = CommandGetAutoThreshold
+     },
+ #endif
+ 
+ #ifdef ENABLE_RUNTESTS_TERMINAL_COMMAND
+ #include "../Tests/ChameleonTerminalInclude.c"
+ #endif
+ #if defined(CONFIG_MF_DESFIRE_SUPPORT) && !defined(DISABLE_DESFIRE_TERMINAL_COMMANDS)
+     {
+-        .Command        = DFCOMMAND_SET_HEADER,
++        .Command        = Name_SET_HEADER,
+         .ExecFunc       = NO_FUNCTION,
+         .ExecParamFunc  = NO_FUNCTION,
+         .SetFunc        = CommandDESFireSetHeaderProperty,
+         .GetFunc        = NO_FUNCTION
+     },
+ #endif
+     {
+         /* This has to be last element */
+-        .Command    = COMMAND_LIST_END,
++        .Command    = Name_LIST_END,
+         .ExecFunc   = NO_FUNCTION,
+         .ExecParamFunc = NO_FUNCTION,
+         .SetFunc    = NO_FUNCTION,
+         .GetFunc    = NO_FUNCTION
+     }
+ };
+ 
+ #define STATUS_TABLE_ENTRY(Id, Text) \
+   { Id, STRINGIFY(Id) ":" Text }
+ 
+ typedef struct {
+     CommandStatusIdType Id;
+     CommandStatusMessageType Message;
+ } CommandStatusType;
+ 
+ static const CommandStatusType PROGMEM StatusTable[] = {
+     STATUS_TABLE_ENTRY(COMMAND_INFO_OK_ID, COMMAND_INFO_OK),
+     STATUS_TABLE_ENTRY(COMMAND_INFO_OK_WITH_TEXT_ID, COMMAND_INFO_OK_WITH_TEXT),
+     STATUS_TABLE_ENTRY(COMMAND_INFO_XMODEM_WAIT_ID, COMMAND_INFO_XMODEM_WAIT),
+     STATUS_TABLE_ENTRY(COMMAND_ERR_UNKNOWN_CMD_ID, COMMAND_ERR_UNKNOWN_CMD),
+@@ -464,68 +527,68 @@
+     } else {
+         /* This should not happen (TM) */
+     }
+ 
+     if (Status == TIMEOUT_COMMAND) {
+         TaskPending = true;
+         TaskPendingSince = SystemGetSysTick();
+     } else {
+         CommandLinePendingTaskTimeout = NO_FUNCTION;
+         CommandLinePendingTaskTimeoutMessage = NULL;
+     }
+ 
+     /* This delimiter has not been registered with this command */
+     return Status;
+ }
+ 
+ void CommandExecute(const char *command) {
+     uint8_t i;
+ 
+     for (i = 0; i < ARRAY_COUNT(CommandTable); i++) {
+-        if (strcmp_P(command, CommandTable[i].Command) == 0) {
++        if (strcmp_P(command, pgm_read_ptr(&CommandTable[i].Command)) == 0) {
+             CallCommandFunc(&CommandTable[i], CHAR_EXEC_MODE, NULL);
+             break;
+         }
+     }
+ }
+ 
+ static void DecodeCommand(void) {
+     uint8_t i;
+     bool CommandFound = false;
+     CommandStatusIdType StatusId = COMMAND_ERR_UNKNOWN_CMD_ID;
+     char *pTerminalBuffer = (char *) TerminalBuffer;
+ 
+     /* Do some sanity check first */
+     if (!IS_COMMAND_DELIMITER(pTerminalBuffer[0])) {
+         char *pCommandDelimiter = pTerminalBuffer;
+         char CommandDelimiter = '\0';
+ 
+         /* Search for command delimiter, store it and replace with '\0' */
+         while (!(IS_COMMAND_DELIMITER(*pCommandDelimiter)))
+             pCommandDelimiter++;
+ 
+         CommandDelimiter = *pCommandDelimiter;
+         *pCommandDelimiter = '\0';
+ 
+         /* Search in command table */
+         for (i = 0; i < ARRAY_COUNT(CommandTable); i++) {
+-            if (strcmp_P(pTerminalBuffer, CommandTable[i].Command) == 0) {
++            if (strcmp_P(pTerminalBuffer, pgm_read_ptr(&CommandTable[i].Command)) == 0) {
+                 /* Command found. Clear buffer, and call appropriate function */
+                 char *pParam = ++pCommandDelimiter;
+ 
+                 pTerminalBuffer[0] = '\0';
+                 CommandFound = true;
+ 
+                 StatusId = CallCommandFunc(&CommandTable[i], CommandDelimiter, pParam);
+ 
+                 break;
+             }
+         }
+     }
+ 
+     if (StatusId == TIMEOUT_COMMAND) // it is a timeout command, so we return
+         return;
+ 
+     /* Send command status message */
+     TerminalSendStringP(GetStatusMessageP(StatusId));
+     TerminalSendStringP(PSTR(STATUS_MESSAGE_TRAILER));
+ 
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.c
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.c
+@@ -376,42 +376,42 @@
+     return COMMAND_INFO_OK_ID;
+ }
+ 
+ CommandStatusIdType CommandExecRecall(char *OutMessage) {
+     MemoryRecall();
+     return COMMAND_INFO_OK_ID;
+ }
+ 
+ CommandStatusIdType CommandGetCharging(char *OutMessage) {
+     if (BatteryIsCharging()) {
+         return COMMAND_INFO_TRUE_ID;
+     } else {
+         return COMMAND_INFO_FALSE_ID;
+     }
+ }
+ 
+ CommandStatusIdType CommandExecHelp(char *OutMessage) {
+     const CommandEntryType *EntryPtr = CommandTable;
+     uint16_t ByteCount = TERMINAL_BUFFER_SIZE - 1; /* Account for '\0' */
+ 
+-    while (strcmp_P(COMMAND_LIST_END, EntryPtr->Command) != 0 && ByteCount > 0) {
+-        const char *CommandName = EntryPtr->Command;
++    while (strcmp_P(COMMAND_LIST_END, pgm_read_ptr(&EntryPtr->Command)) != 0 && ByteCount > 0) {
++        const char *CommandName = pgm_read_ptr(&EntryPtr->Command);
+         char c;
+ 
+         while ((c = pgm_read_byte(CommandName)) != '\0' && ByteCount > 1) {
+             *OutMessage++ = c;
+             CommandName++;
+             ByteCount--;
+         }
+ 
+         *OutMessage++ = ',';
+         ByteCount--;
+ 
+         EntryPtr++;
+     }
+ 
+     *--OutMessage = '\0';
+ 
+     return COMMAND_INFO_OK_WITH_TEXT_ID;
+ }
+ 
+ CommandStatusIdType CommandGetRssi(char *OutParam) {
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.h
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.h
+@@ -1,227 +1,226 @@
+ 
+ 
+ #ifndef COMMANDS_H_
+ #define COMMANDS_H_
+ 
+ #include "../Common.h"
+ 
+-#define MAX_COMMAND_LENGTH          16
+ #define MAX_STATUS_LENGTH           32
+ 
+ 
+ #define COMMAND_INFO_OK_ID              100
+ #define COMMAND_INFO_OK                 "OK"
+ #define COMMAND_INFO_OK_WITH_TEXT_ID    101
+ #define COMMAND_INFO_OK_WITH_TEXT       "OK WITH TEXT"
+ #define COMMAND_INFO_XMODEM_WAIT_ID     110
+ #define COMMAND_INFO_XMODEM_WAIT        "WAITING FOR XMODEM"
+ #define COMMAND_INFO_FALSE_ID			      120
+ #define COMMAND_INFO_FALSE			        "FALSE"
+ #define COMMAND_INFO_TRUE_ID			      121
+ #define COMMAND_INFO_TRUE			          "TRUE"
+ #define COMMAND_ERR_UNKNOWN_CMD_ID      200
+ #define COMMAND_ERR_UNKNOWN_CMD         "UNKNOWN COMMAND"
+ #define COMMAND_ERR_INVALID_USAGE_ID    201
+ #define COMMAND_ERR_INVALID_USAGE       "INVALID COMMAND USAGE"
+ #define COMMAND_ERR_INVALID_PARAM_ID    202
+ #define COMMAND_ERR_INVALID_PARAM       "INVALID PARAMETER"
+ #define COMMAND_ERR_TIMEOUT_ID		      203
+ #define COMMAND_ERR_TIMEOUT			        "TIMEOUT"
+ 
+ // this is just for the CommandLine module to know that this is a timeout command:
+ #define TIMEOUT_COMMAND				          255
+ 
+ 
+ #define COMMAND_CHAR_TRUE           '1'
+ #define COMMAND_CHAR_FALSE          '0'
+ #define COMMAND_CHAR_SUGGEST		    '?' /* <CMD>=? for help */
+ 
+ #define COMMAND_UID_BUFSIZE         32
+ 
+ #define COMMAND_IS_SUGGEST_STRING(x) ( ((x)[0] == COMMAND_CHAR_SUGGEST) && ((x)[1] == '\0') )
+ 
+ typedef uint8_t CommandStatusIdType;
+ typedef const char CommandStatusMessageType[MAX_STATUS_LENGTH];
+ 
+ typedef CommandStatusIdType(*CommandExecFuncType)(char *OutMessage);
+ typedef CommandStatusIdType(*CommandExecParamFuncType)(char *OutMessage, const char *InParams);
+ typedef CommandStatusIdType(*CommandSetFuncType)(char *OutMessage, const char *InParam);
+ typedef CommandStatusIdType(*CommandGetFuncType)(char *OutParam);
+ 
+ typedef struct {
+-    char Command[MAX_COMMAND_LENGTH];
++    const char *Command; /* PROGMEM name, read through pgm_read_ptr */
+     CommandExecFuncType ExecFunc;
+     CommandExecParamFuncType ExecParamFunc;
+     CommandSetFuncType SetFunc;
+     CommandGetFuncType GetFunc;
+ } CommandEntryType;
+ 
+ #define COMMAND_VERSION       "VERSION"
+ CommandStatusIdType CommandGetVersion(char *OutParam);
+ 
+ #define COMMAND_CONFIG        "CONFIG"
+ CommandStatusIdType CommandGetConfig(char *OutParam);
+ CommandStatusIdType CommandSetConfig(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_UID           "UID"
+ #define COMMAND_UID_RANDOM    "RANDOM"
+ CommandStatusIdType CommandGetUid(char *OutParam);
+ CommandStatusIdType CommandSetUid(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_READONLY      "READONLY"
+ CommandStatusIdType CommandGetReadOnly(char *OutParam);
+ CommandStatusIdType CommandSetReadOnly(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_UPLOAD        "UPLOAD"
+ CommandStatusIdType CommandExecUpload(char *OutMessage);
+ 
+ #define COMMAND_DOWNLOAD      "DOWNLOAD"
+ CommandStatusIdType CommandExecDownload(char *OutMessage);
+ 
+ #define COMMAND_RESET         "RESET"
+ CommandStatusIdType CommandExecReset(char *OutMessage);
+ 
+ #define COMMAND_UPGRADE       "UPGRADE"
+ CommandStatusIdType CommandExecUpgrade(char *OutMessage);
+ 
+ #define COMMAND_MEMSIZE       "MEMSIZE"
+ CommandStatusIdType CommandGetMemSize(char *OutParam);
+ 
+ #define COMMAND_UIDSIZE       "UIDSIZE"
+ CommandStatusIdType CommandGetUidSize(char *OutParam);
+ 
+ #define COMMAND_RBUTTON       "RBUTTON"
+ CommandStatusIdType CommandGetRButton(char *OutParam);
+ CommandStatusIdType CommandSetRButton(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_RBUTTON_LONG  "RBUTTON_LONG"
+ CommandStatusIdType CommandGetRButtonLong(char *OutParam);
+ CommandStatusIdType CommandSetRButtonLong(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_LBUTTON       "LBUTTON"
+ CommandStatusIdType CommandGetLButton(char *OutParam);
+ CommandStatusIdType CommandSetLButton(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_LBUTTON_LONG  "LBUTTON_LONG"
+ CommandStatusIdType CommandGetLButtonLong(char *OutParam);
+ CommandStatusIdType CommandSetLButtonLong(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_LEDGREEN      "LEDGREEN"
+ CommandStatusIdType CommandGetLedGreen(char *OutParam);
+ CommandStatusIdType CommandSetLedGreen(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_LEDRED     	"LEDRED"
+ CommandStatusIdType CommandGetLedRed(char *OutParam);
+ CommandStatusIdType CommandSetLedRed(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_PIN           "PIN"
+ CommandStatusIdType CommandGetPin(char *OutParam);
+ CommandStatusIdType CommandSetPin(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_LOGMODE       "LOGMODE"
+ CommandStatusIdType CommandGetLogMode(char *OutParam);
+ CommandStatusIdType CommandSetLogMode(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_LOGMEM        "LOGMEM"
+ CommandStatusIdType CommandGetLogMem(char *OutParam);
+ 
+ #define COMMAND_LOGDOWNLOAD	"LOGDOWNLOAD"
+ CommandStatusIdType CommandExecLogDownload(char *OutMessage);
+ 
+ #define COMMAND_STORELOG	     "LOGSTORE"
+ CommandStatusIdType CommandExecStoreLog(char *OutMessage);
+ 
+ #define COMMAND_LOGCLEAR	     "LOGCLEAR"
+ CommandStatusIdType CommandExecLogClear(char *OutMessage);
+ 
+ #define COMMAND_SETTING		"SETTING"
+ CommandStatusIdType CommandGetSetting(char *OutParam);
+ CommandStatusIdType CommandSetSetting(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_CLEAR		"CLEAR"
+ CommandStatusIdType CommandExecClear(char *OutMessage);
+ 
+ #define COMMAND_STORE		"STORE"
+ CommandStatusIdType CommandExecStore(char *OutMessage);
+ 
+ #define COMMAND_RECALL		"RECALL"
+ CommandStatusIdType CommandExecRecall(char *OutMessage);
+ 
+ #define COMMAND_CHARGING 	"CHARGING"
+ CommandStatusIdType CommandGetCharging(char *OutParam);
+ 
+ #define COMMAND_HELP          "HELP"
+ CommandStatusIdType CommandExecHelp(char *OutMessage);
+ 
+ #define COMMAND_RSSI		"RSSI"
+ CommandStatusIdType CommandGetRssi(char *OutParam);
+ 
+ #define COMMAND_SYSTICK		"SYSTICK"
+ CommandStatusIdType CommandGetSysTick(char *OutParam);
+ 
+ #define COMMAND_SEND_RAW	     "SEND_RAW"
+ CommandStatusIdType CommandExecParamSendRaw(char *OutMessage, const char *InParams);
+ 
+ #define COMMAND_SEND		"SEND"
+ CommandStatusIdType CommandExecParamSend(char *OutMessage, const char *InParams);
+ 
+ #define COMMAND_SEND_15693	"SEND_15693"
+ CommandStatusIdType CommandExecParamSend15693(char *OutMessage, const char *InParams);
+ 
+ #define COMMAND_CHECK_KEYS	"CHECK_KEYS"
+ CommandStatusIdType CommandExecParamCheckKeys(char *OutMessage, const char *InParams);
+ 
+ #define COMMAND_READ_MF		"READ_MF"
+ CommandStatusIdType CommandExecParamReadMf(char *OutMessage, const char *InParams);
+ 
+ #define COMMAND_WRITE_MF       "WRITE_MF"
+ CommandStatusIdType CommandExecParamWriteMf(char *OutMessage, const char *InParams);
+ 
+ #define COMMAND_GETUID		"GETUID"
+ CommandStatusIdType CommandExecGetUid(char *OutMessage);
+ 
+ #define COMMAND_DUMP_MFU	     "DUMP_MFU"
+ CommandStatusIdType CommandExecDumpMFU(char *OutMessage);
+ 
+ #define COMMAND_CLONE_MFU	"CLONE_MFU"
+ CommandStatusIdType CommandExecCloneMFU(char *OutMessage);
+ 
+ #define COMMAND_IDENTIFY_CARD	"IDENTIFY"
+ CommandStatusIdType CommandExecIdentifyCard(char *OutMessage);
+ 
+ #define COMMAND_TIMEOUT		"TIMEOUT"
+ CommandStatusIdType	CommandGetTimeout(char *OutMessage);
+ CommandStatusIdType	CommandSetTimeout(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_THRESHOLD	"THRESHOLD"
+ CommandStatusIdType CommandGetThreshold(char *OutParam);
+ CommandStatusIdType CommandSetThreshold(char *OutMessage, const char *InParam);
+ 
+ #define COMMAND_AUTOCALIBRATE "AUTOCALIBRATE"
+ CommandStatusIdType CommandExecAutocalibrate(char *OutMessage);
+ 
+ #define COMMAND_FIELD	     "FIELD"
+ CommandStatusIdType CommandSetField(char *OutMessage, const char *InParam);
+ CommandStatusIdType CommandGetField(char *OutMessage);
+ 
+ #define COMMAND_CLONE         "CLONE"
+ CommandStatusIdType CommandExecClone(char *OutMessage);
+ 
+ #ifdef CONFIG_ISO15693_SNIFF_SUPPORT
+ #define COMMAND_AUTOTHRESHOLD "AUTOTHRESHOLD"
+ CommandStatusIdType CommandGetAutoThreshold(char *OutParam);
+ CommandStatusIdType CommandSetAutoThreshold(char *OutMessage, const char *InParam);
+ #endif /*#ifdef CONFIG_ISO15693_SNIFF_SUPPORT*/
+ 
+ #ifdef ENABLE_RUNTESTS_TERMINAL_COMMAND
+ #include "../Tests/ChameleonTerminal.h"
+ #endif
+ 
+ #if defined(CONFIG_MF_DESFIRE_SUPPORT) && !defined(DISABLE_DESFIRE_TERMINAL_COMMANDS)
+ #include "../Application/DESFireCard/SetHeader.h"
+ #endif
+ 
+ #define COMMAND_LIST_END    ""
+ /* Defines the end of command list. This is no actual command */
+ 
+ #endif /* COMMANDS_H_ */
+--- a/Firmware/Chameleon-Mini/Tests/ChameleonTerminalInclude.c
++++ b/Firmware/Chameleon-Mini/Tests/ChameleonTerminalInclude.c
+@@ -1,12 +1,12 @@
+ /* ChameleonTerminalInclude.c */
+ 
+ #ifndef __TESTS_CHAMELEON_TERMINAL_INCLUDE_C__
+ #define __TESTS_CHAMELEON_TERMINAL_INCLUDE_C__
+ {
+-    .Command        = COMMAND_RUNTESTS,
++    .Command        = Name_RUNTESTS,
+     .ExecFunc       = CommandRunTests,
+     .ExecParamFunc  = NO_FUNCTION,
+     .SetFunc        = NO_FUNCTION,
+     .GetFunc        = NO_FUNCTION
+ },
+ #endif

@@ -54,7 +54,11 @@ Keep the whole checkout on the build host. The scripts use the shared
 verifier outside the individual component directories. On Debian or WSL
 the driver checks also use Bash, GNU patch, diffutils, dpkg-deb and flock
 from util-linux. Reserve space for a temporary extraction of the compiler
-and headers. Only one aggregate driver build may own `/root/x23` at a time.
+and headers. Aggregate builds, component builds and toolchain preparation share
+one workspace lock for `/root/x23`. Aggregate children inherit its descriptor,
+so independent driver compilations can still run together under that owner.
+Standalone module outputs are staged and checked before replacing a prior file;
+a failed compiler, strip or metadata check preserves the existing module.
 
 The package downloader reuses exact archives and checks replacements in a
 private directory before renaming them. The unpack step compares cached
@@ -116,3 +120,9 @@ Keep the output separate until its ARM64 identity, exported PC/SC interface,
 dependencies and regression checks pass. An approved update replaces only the
 tracked provider library. The tools installer deploys the library with its Python
 consumer; C source and input metadata remain on the host.
+
+A fresh pinned ARM64 provider build reproduced the tracked library exactly.
+Actual OpenSC 0.27.1 reader enumeration, filtering, exclusive access and
+cleanup-error reporting were checked with inert PC/SC fixtures on amd64 and
+explicit ARM64 QEMU; this is separate from physical X23 qualification. See the
+[build and comparison evidence](../docs/nfc-provider-build-review.md).

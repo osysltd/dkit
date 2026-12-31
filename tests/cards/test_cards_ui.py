@@ -250,10 +250,26 @@ class Interface(unittest.TestCase):
             self.assertEqual(nfc.menu(), ['capabilities', '--backend', 'pcsc'])
 
     def test_recovery_menu_selects_reader_or_inventory(self):
-        with patch('builtins.input', side_effect=['8', '2', 'exact reader']), contextlib.redirect_stdout(io.StringIO()):
+        with patch('builtins.input', side_effect=['8', '2', 'exact reader', '']), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(nfc.menu(), ['recover', '--backend', 'pcsc', '--reader', 'exact reader'])
-        with patch('builtins.input', side_effect=['8', '4']), contextlib.redirect_stdout(io.StringIO()):
+        with patch('builtins.input', side_effect=['8', '4', '']), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(nfc.menu(), ['recover', '--backend', 'pcsc', '--inventory'])
+
+    def test_external_recovery_menu_has_explicit_consent_path(self):
+        cases = [('2', ['exact reader'], ['--backend', 'pcsc', '--reader', 'exact reader']),
+                 ('3', ['/dev/exact'], ['--backend', 'chameleon', '--port', '/dev/exact']),
+                 ('4', [], ['--backend', 'pcsc', '--inventory'])]
+        for choice, selector, expected in cases:
+            for answer in ('', 'no', 'y', 'yes please', 'yes'):
+                with self.subTest(choice=choice, answer=answer), \
+                     patch('builtins.input', side_effect=['8', choice, *selector, answer]), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    arguments = nfc.menu()
+                consent = ['--allow-state-change'] if answer == 'yes' else []
+                self.assertEqual(arguments, ['recover', *expected, *consent])
+                options, rest = nfc.card_commands.backend(arguments[1:], 'recover')
+                self.assertEqual(options.allow_state_change, answer == 'yes')
+                self.assertEqual(rest, [])
 
     def test_relay_menu_is_explicit_and_private(self):
         with patch('builtins.input', side_effect=['5', '8', '/dev/serial/by-id/exact', '']), \

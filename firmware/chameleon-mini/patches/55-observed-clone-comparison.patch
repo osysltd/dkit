@@ -1,0 +1,100 @@
+--- a/Firmware/Chameleon-Mini/Memory.c
++++ b/Firmware/Chameleon-Mini/Memory.c
+@@ -438,31 +438,31 @@
+         FlashRead(buffer, FlashPlace(setting_index) + offset, sizeof(buffer));
+         for (uint8_t i = 0; i < sizeof(buffer); ++i) {
+             if (buffer[i] != 0xff) return false;
+         }
+     }
+     return true;
+ }
+ 
+-bool MemorySettingMatches(uint8_t Setting) {
++bool MemorySettingMatches(uint8_t Setting, uint16_t Bytes) {
+     uint8_t expected[32], observed[32];
+-    if (!Setting || Setting >= SETTINGS_COUNT) return false;
+-    for (uint16_t offset = 0; offset < MEMORY_SIZE_PER_SETTING; offset += sizeof(expected)) {
++    if (!Setting || Setting >= SETTINGS_COUNT || !Bytes || Bytes > MEMORY_SIZE_PER_SETTING) return false;
++    for (uint16_t offset = 0; offset < Bytes; offset += sizeof(expected)) {
+         FRAMRead(expected, offset, sizeof(expected));
+         FlashRead(observed, FlashPlace(Setting) + offset, sizeof(observed));
+-        if (memcmp(expected, observed, sizeof(expected)) != 0) return false;
++        if (memcmp(expected, observed, MIN((uint16_t)sizeof(expected), Bytes - offset)) != 0) return false;
+     }
+     return true;
+ }
+ 
+ bool MemoryStoreChecked(void) {
+     if (!InFlash()) return false;
+     MemoryStore();
+-    return MemorySettingMatches(GlobalSettings.ActiveSettingIdx);
++    return MemorySettingMatches(GlobalSettings.ActiveSettingIdx, MEMORY_SIZE_PER_SETTING);
+ }
+ 
+ /* Only a verified erase releases a saved-card setting for standalone cloning. */
+ bool MemoryDeleteSlot(void) {
+     uint8_t Setting = GlobalSettings.ActiveSettingIdx;
+     if (Setting < MEMORY_FIRST_SETTING || Setting == 0 || Setting >= SETTINGS_COUNT)
+         return false;
+     ConfigurationEnum Previous = GlobalSettings.ActiveSettingPtr->Configuration;
+--- a/Firmware/Chameleon-Mini/Memory.h
++++ b/Firmware/Chameleon-Mini/Memory.h
+@@ -31,17 +31,17 @@
+ void MemoryClear(void);
+ bool MemoryDeleteSlot(void);
+ void MemoryFill(uint16_t Address, uint8_t Value); /* a whole setting from this address on */
+ 
+ void MemoryRecall(void);
+ void MemoryStore(void);
+ bool MemorySettingIsErased(uint8_t setting_index);
+ bool MemoryStoreChecked(void);
+-bool MemorySettingMatches(uint8_t Setting);
++bool MemorySettingMatches(uint8_t Setting, uint16_t Bytes);
+ 
+ /* For use with XModem */
+ bool MemoryUploadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount);
+ bool MemoryDownloadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount);
+ 
+ /* EEPROM functions */
+ uint16_t WriteEEPBlock(uint16_t Address, const void *SrcPtr, uint16_t ByteCount);
+ uint16_t ReadEEPBlock(uint16_t Address, void *DestPtr, uint16_t ByteCount);
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -184,34 +184,35 @@
+     if (uid != NULL) {
+         ApplicationReset();
+         ApplicationSetUid(local_uid);
+     }
+     bool duplicate = false;
+     if (loaded) {
+         for (uint8_t Slot = 1; Slot < SETTINGS_COUNT; Slot++) {
+             if (Slot != target && GlobalSettings.Settings[Slot].Configuration == config &&
+-                    MemorySettingMatches(Slot)) {
++                    MemorySettingMatches(Slot, uid != NULL ? uid_length : image != NULL ? image_length : MEMORY_SIZE_PER_SETTING)) {
+                 duplicate = true;
+                 *stored_slot = Slot + SETTINGS_FIRST;
+                 break;
+             }
+         }
+     }
+     bool stored = loaded && !duplicate && MemoryStoreChecked();
+     CloneOutcome = duplicate ? CLONE_DUPLICATE : stored ? CLONE_SAVED : CLONE_WRITE_FAILED;
+     CloneSlot = *stored_slot;
+     if (!stored) GlobalSettings.Settings[target].Configuration = CONFIG_NONE;
+ 
+     CodecDeInit();
+     GlobalSettings.ActiveSettingIdx = original;
+     GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[original];
+     CopyWindow(0, CLONE_SCRATCH);
+     ConfigurationSetByIdForClone(CONFIG_ISO14443A_READER);
+-    ClonePartial = uid != NULL || config == CONFIG_ICLASS;
++    /* Only the original 64-byte Ultralight image is complete in this workflow. */
++    ClonePartial = config != CONFIG_MF_ULTRALIGHT;
+     if (stored) SETTING_UPDATE(GlobalSettings.Settings[target].Configuration);
+     return stored;
+ }
+ 
+ void StandaloneCloneText(char *text, uint16_t size, bool stored, uint8_t slot) {
+     const char *Format;
+     if (!stored && CloneOutcome == CLONE_DUPLICATE) Format = PSTR("Already stored in slot %u");
+     else if (stored) Format = PSTR("Cloned to slot %u");

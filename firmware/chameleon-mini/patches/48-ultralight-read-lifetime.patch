@@ -1,0 +1,197 @@
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -11,40 +11,41 @@
+ #include "../Random.h"
+ 
+ #include "../Terminal/Terminal.h"
+ 
+ #define CHECK_BCC(B) ((B[0] ^ B[1] ^ B[2] ^ B[3]) == B[4])
+ #define IS_CASCADE_BIT_SET(buf) (buf[0] & 0x04)
+ #define IS_ISO14443A_4_COMPLIANT(buf) (buf[0] & 0x20)
+ 
+ #define TRYCOUNT_MAX    16
+ 
+ #define FLAGS_MASK		0x03
+ #define FLAGS_PARITY_OK	0x01
+ #define FLAGS_NO_DATA	0x02
+ 
+ // TODO replace remaining magic numbers
+ 
+ uint8_t ReaderSendBuffer[CODEC_BUFFER_SIZE];
+ uint16_t ReaderSendBitCount;
+ uint8_t ReaderKeyCount;
+ 
++static uint8_t MFUReadAddress;
+ static bool Selected = false;
+ static bool CascadeTag = false;
+ Reader14443Command Reader14443CurrentCommand = Reader14443_Do_Nothing;
+ 
+ static enum {
+     STATE_IDLE,
+     STATE_HALT,
+     STATE_READY,
+     STATE_ACTIVE_CL1, // must be ordered sequentially
+     STATE_ACTIVE_CL2,
+     STATE_ACTIVE_CL3,
+     STATE_SAK_CL1, // must be ordered sequentially
+     STATE_SAK_CL2,
+     STATE_SAK_CL3,
+     STATE_ATS,
+     STATE_DESELECT,
+     STATE_DESFIRE_INFO,
+     STATE_UL_C_AUTH,
+     STATE_UL_EV1_GETVERSION,
+     STATE_END
+@@ -181,44 +182,46 @@
+     uint8_t currentByte, parity;
+     for (i = 0; i < (BitCount / 9); i++) {
+         currentByte = (Buffer[i + i / 8] >> (i % 8));
+         if (i % 8)
+             currentByte |= (Buffer[i + i / 8 + 1] << (8 - (i % 8)));
+         parity = OddParityBit(currentByte);
+         if (((Buffer[i + i / 8 + 1] >> (i % 8)) ^ parity) & 1) {
+             return false;
+         }
+     }
+     return true;
+ }
+ 
+ void Reader14443AAppTimeout(void) {
+     Reader14443AAppReset();
+     Reader14443ACodecReset();
+     ReaderState = STATE_IDLE;
+ }
+ 
+ void Reader14443AAppInit(void) {
++    MFUReadAddress = 0;
+     ReaderState = STATE_IDLE;
+ }
+ 
+ void Reader14443AAppReset(void) {
++    MFUReadAddress = 0;
+     if (Reader14443CurrentCommand == Reader14443_Write_Mf) {
+         memset(ReaderSendBuffer, 0, 24);
+         Reader_FWT = ISO14443A_RX_PENDING_TIMEOUT;
+     }
+     ReaderState = STATE_IDLE;
+     Reader14443CurrentCommand = Reader14443_Do_Nothing;
+     Selected = false;
+     CascadeTag = false;
+     LoginState = LOGIN_SELECT;
+     LoginKey = 0;
+     LoginTries = 0;
+     ReadState = READ_SELECT;
+     ReadTries = 0;
+ }
+ 
+ void Reader14443AAppTask(void) {
+ 
+ }
+ 
+ void Reader14443AAppTick(void) {
+@@ -948,97 +951,96 @@
+                     TryCount = 0;
+                 }
+             }
+ 
+             uint16_t rVal = Reader14443A_Select(Buffer, BitCount);
+             if (Selected) { // we are done finding the threshold
+                 Thresholds[(GlobalSettings.ActiveSettingPtr->ReaderThreshold - CODEC_THRESHOLD_CALIBRATE_MIN) / CODEC_THRESHOLD_CALIBRATE_STEPS] += 1;
+                 if (TryCount == TRYCOUNT_MAX) {
+                     CodecThresholdIncrement();
+                     TryCount = 0;
+                 }
+                 ReaderState = STATE_IDLE;
+                 Reader14443ACodecStart();
+                 return Reader14443A_Halt(Buffer);
+             }
+             return rVal;
+         }
+ 
+         case Reader14443_Clone_MF_Ultralight:
+         case Reader14443_Read_MF_Ultralight: {
+-            static uint8_t MFURead_CurrentAdress = 0;
+             static uint8_t MFUContents[64];
+ 
+             uint16_t rVal = Reader14443A_Select(Buffer, BitCount);
+             if (Selected) {
+-                if (MFURead_CurrentAdress != 0) {
++                if (MFUReadAddress != 0) {
+                     if (BitCount == 0) { // relaunch select protocol
+-                        MFURead_CurrentAdress = 0; // reset read address
++                        MFUReadAddress = 0; // reset read address
+                         Selected = false;
+                         ReaderState = STATE_IDLE;
+                         Reader14443ACodecStart();
+                         return 0;
+                     }
+                     bool readPageAgain = (BitCount < 162) || !checkParityBits(Buffer, BitCount);
+                     BitCount = removeParityBits(Buffer, BitCount);
+                     if (readPageAgain || ISO14443_CRCA(Buffer, 18)) { // the CRC function should return 0 if everything is ok
+-                        MFURead_CurrentAdress -= 4;
++                        MFUReadAddress -= 4;
+                     } else { // everything is ok for this page
+-                        memcpy(MFUContents + (MFURead_CurrentAdress - 4) * 4, Buffer, 16);
++                        memcpy(MFUContents + (MFUReadAddress - 4) * 4, Buffer, 16);
+                     }
+                 } else {
+                     uint16_t RefATQA;
+                     memcpy_P(&RefATQA, &CardIdentificationList[CardType_NXP_MIFARE_Ultralight].ATQA, 2);
+                     uint8_t RefSAK = pgm_read_byte(&CardIdentificationList[CardType_NXP_MIFARE_Ultralight].SAK);
+                     if (CardCharacteristics.ATQA != RefATQA || CardCharacteristics.SAK != RefSAK) { // seems to be no MiFare Ultralight card, so retry
+                         ReaderState = STATE_IDLE;
+                         Reader14443ACodecStart();
+                         return 0;
+                     }
+                 }
+-                if (MFURead_CurrentAdress == 16) {
++                if (MFUReadAddress == 16) {
+                     Selected = false;
+-                    MFURead_CurrentAdress = 0;
++                    MFUReadAddress = 0;
+ 
+                     if (Reader14443CurrentCommand == Reader14443_Read_MF_Ultralight) { // dump
+                         Reader14443CurrentCommand = Reader14443_Do_Nothing;
+                         CodecReaderFieldStop();
+                         if (CommandLinePendingTaskFinishedHex(COMMAND_INFO_OK_WITH_TEXT_ID, MFUContents, 16)) {
+                             for (uint8_t i = 16; i < sizeof(MFUContents); i += 16)
+                                 CommandLineAppendData(MFUContents + i, 16);
+                         }
+                     } else { // clone
+                         Reader14443CurrentCommand = Reader14443_Do_Nothing;
+                         CodecReaderFieldStop();
+                         uint8_t slot;
+                         bool stored = StandaloneCloneSave(CONFIG_MF_ULTRALIGHT, NULL, 0, MFUContents, 64, &slot);
+                         char answer[48];
+                         StandaloneCloneText(answer, sizeof(answer), stored, slot);
+                         CommandLinePendingTaskFinished(stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID, answer);
+                     }
+                     return 0;
+                 }
+                 Buffer[0] = 0x30; // MiFare Ultralight read command
+-                Buffer[1] = MFURead_CurrentAdress;
++                Buffer[1] = MFUReadAddress;
+                 ISO14443AAppendCRCA(Buffer, 2);
+ 
+-                MFURead_CurrentAdress += 4;
++                MFUReadAddress += 4;
+ 
+                 return addParityBits(Buffer, 4 * BITS_PER_BYTE);
+             }
+             return rVal;
+         }
+ 
+         /************************************
+          * This function identifies a PICC. *
+          ************************************/
+         case Reader14443_Identify: {
+             if (Identify(Buffer, &BitCount)) {
+                 Reader14443A_IdentifyEnd();
+                 return 0;
+             } else {
+                 return BitCount;
+             }
+         }
+         /****************************************
+          * This function do simple cloning UID. *
+          ****************************************/

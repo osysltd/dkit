@@ -55,11 +55,34 @@ cc2540() { # how many dongles with this chip and the sniffer firmware of TI are 
 	echo "$n"
 }
 
+kismet_browser() {
+	local delay=""
+	trap 'exit 0' HUP INT TERM
+	trap '[ -z "$delay" ] || { kill "$delay" 2>/dev/null || :; wait "$delay" 2>/dev/null || :; }' EXIT
+	sleep 8 & delay=$!
+	wait "$delay" || exit 0
+	delay=""
+	exec runuser -u "$OWNER" -- env "XDG_RUNTIME_DIR=/run/user/$id" WAYLAND_DISPLAY=wayland-0 \
+		"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$id/bus" xdg-open http://localhost:2501
+}
+
+kismet_stop_opener() { # Keep the operation status for the shared Wi-Fi EXIT cleanup.
+	local result="$1"
+	if [ -n "${KISMET_OPENER:-}" ]; then
+		if jobs -pr | grep -qx "$KISMET_OPENER"; then kill "$KISMET_OPENER" 2>/dev/null || :; fi
+		wait "$KISMET_OPENER" 2>/dev/null || :
+		KISMET_OPENER=""
+	fi
+	return "$result"
+}
+
 run() {
 	local dongles n result
 	command -v kismet > /dev/null || stop "Kismet is not installed. Run tools/install.sh again."
 	i="$(external || echo "$WIFI")"
-	guard; mon_on "$i"
+	guard
+	trap 'kismet_stop_opener "$?"; restore' EXIT
+	mon_on "$i"
 	record kismet
 	set -- -c "$i"
 	[ ! -e "${DKIT_TEST_ROOT:-}/sys/class/bluetooth/hci0" ] || set -- "$@" -c hci0
@@ -74,10 +97,11 @@ run() {
 	[ "$dongles" = 0 ] || echo "The CC2540 dongle also records the Bluetooth LE advertisements."
 	echo "The first time, choose a user name and a password there. Ctrl+C in this window ends Kismet."
 	id="$(id -u "$OWNER")"
-	(sleep 8; exec runuser -u "$OWNER" -- env "XDG_RUNTIME_DIR=/run/user/$id" WAYLAND_DISPLAY=wayland-0 \
-		"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$id/bus" xdg-open http://localhost:2501) > /dev/null 2>&1 &
+	kismet_browser > /dev/null 2>&1 &
+	KISMET_OPENER=$!
 	kismet --no-ncurses-wrapper -p "$OUT" -t "${F##*/}" "$@"
 	result=$?
+	kismet_stop_opener "$result"
 	if [ "$result" != 0 ]; then
 		echo "Kismet did not complete. Partial output: $F" >&2
 		return "$result"

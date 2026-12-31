@@ -60,14 +60,28 @@ def abilities():
     def create():
         made['central'] = Central(owner.device)
         return made['central']
+    primary = None
     try:
         c = initialize(lambda: owner.call(create, 20), 'central_init')
         tests = {'central': c.can_be_central, 'peripheral': c.can_be_peripheral, 'scan': c.can_scan, 'sniff': c.can_sniff_new_connection}
         return {name for name, test in tests.items() if test()}
     except (gatt.Lost, gatt.NoAnswer, gatt.NotPossible) as e:
-        raise Unavailable('The dongle does not tell what it can do.', 'no_dongle') from e
+        primary = Unavailable('The dongle does not tell what it can do.', 'no_dongle')
+        raise primary from e
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        owner.close(lambda: made['central'].stop() if 'central' in made else None)
+        try:
+            owner.close(lambda: made['central'].stop() if 'central' in made else None)
+        except Problem as cleanup:
+            if primary is not None and (not isinstance(primary, Exception) or isinstance(primary, EOFError)):
+                primary.bluetooth_cleanup_failure = 'dongle'
+                raise primary from cleanup
+            failed = Problem('Dongle capability cleanup failed.', 'dongle_cleanup_failed')
+            failed.bluetooth_cleanup_failure = 'dongle'
+            cause = primary if primary is not None else cleanup
+            raise failed from cause
 
 
 class Client:
@@ -77,6 +91,7 @@ class Client:
     def __init__(self, address, random, patience=15):
         Central = library().Central
         self.to, self.patience, self.generation, self.mtu, self.news, self.peer = (address, random), patience, 0, 23, [], None
+        self.subscription_error = False
         self.owner = open_device()
         self.device = self.owner.device
         self.central = None
@@ -90,7 +105,12 @@ class Client:
             try:
                 self.close()
             except Problem as cleanup:
-                raise Problem('%s; %s' % (type(primary).__name__, cleanup), 'dongle_cleanup_failed') from primary
+                if not isinstance(primary, Exception) or isinstance(primary, EOFError):
+                    primary.bluetooth_cleanup_failure = 'dongle'
+                    raise primary from cleanup
+                failed = Problem('%s; %s' % (type(primary).__name__, cleanup), 'dongle_cleanup_failed')
+                failed.bluetooth_cleanup_failure = 'dongle'
+                raise failed from primary
             raise
 
     def open(self):
@@ -116,6 +136,8 @@ class Client:
     def close(self):
         self.owner.close(lambda: self.peer.disconnect() if self.peer else None,
                          lambda: self.central.stop() if self.central else None)
+        if self.subscription_error:
+            raise Problem('Notification subscription cleanup failed.', 'subscription_cleanup_failed')
 
     def attributes(self):
         call(self.owner, self.peer.discover, 60)
@@ -149,12 +171,27 @@ class Client:
         before = (bytes(self.ask(lambda: self.peer.read(setting)) or b'') + b'\0\0')[:2]
         characteristic = next(c for s in self.peer.services() for c in s.characteristics() if c.value_handle == attribute.handle)
         characteristic.gatt.register_notification_callback(attribute.handle, lambda _handle, value, indication=False: out.append((kind, bytes(value))) if len(out) < 1000 else None)
+        primary = None
         try:
             self.ask(lambda: self.peer.write(setting, b'\1\0' if kind == 'notify' else b'\2\0'))
             time.sleep(seconds)
-            self.ask(lambda: self.peer.write(setting, before))
+        except BaseException as error:
+            primary = error
+            raise
         finally:
-            characteristic.gatt.unregister_notification_callback(attribute.handle)
+            cleanup = None
+            for action in (lambda: self.ask(lambda: self.peer.write(setting, before)),
+                           lambda: characteristic.gatt.unregister_notification_callback(attribute.handle)):
+                try:
+                    action()
+                except Exception as error:
+                    cleanup = cleanup or error
+            if cleanup is not None:
+                self.subscription_error = True
+                if primary is not None and (not isinstance(primary, Exception) or isinstance(primary, EOFError)):
+                    raise primary from cleanup
+                cause = primary if primary is not None else cleanup
+                raise Problem('Notification subscription cleanup failed.', 'subscription_cleanup_failed') from cause
         return list(out)
 
     def security(self):

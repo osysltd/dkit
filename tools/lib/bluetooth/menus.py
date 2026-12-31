@@ -267,9 +267,13 @@ class Menu:
         if ask('Search for a device to look like? Enter = yes, n = type a name: ').lower() in ('n', 'no'):
             return {'name': (ask('Name to show, Enter = %s: ' % NAME) or NAME)[:60]}
         listener = radio.start_links(8)
-        if listener:
-            print('A dongle is here too, so this also catches who connects to whom.')
-        found = [f for f in self.nearby('auto') if f[2]]
+        try:
+            if listener:
+                print('A dongle is here too, so this also catches who connects to whom.')
+            found = [f for f in self.nearby('auto') if f[2]]
+        except BaseException:
+            radio.stop_listener(listener)
+            raise
         links, near = radio.read_links(listener)
         together = {a for group in near for a in group}
         found.sort(key=lambda f: (f[0].lower() not in links, f[0].lower() not in together))

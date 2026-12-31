@@ -1,0 +1,98 @@
+--- a/Firmware/Chameleon-Mini/Codec/ISO15693.c
++++ b/Firmware/Chameleon-Mini/Codec/ISO15693.c
+@@ -67,6 +67,7 @@
+     volatile bool DemodFinished;
+     volatile bool LoadmodFinished;
+     volatile bool SlotMarker;
++    volatile bool InvalidFrame;
+ } Flags = { 0 };
+ 
+ typedef enum {
+@@ -169,6 +170,7 @@
+ 
+ /* Disable data demodulation interrupt and inform the codec to restart demodulation from scratch */
+ INLINE void ISO15693_GARBAGE(void) {
++    Flags.InvalidFrame = 1;
+     Flags.DemodFinished = 1;
+ 
+     /* Sets timer off for TCD0, disabling clock source. We have demodulated rubbish and don't need to probe the antenna anymore - From 14.12.1 [8331F–AVR–04/2013] */
+@@ -246,6 +248,8 @@
+                             *CodecBufferPtr = DataRegister;
+                             ++CodecBufferPtr;
+                             ++ByteCount;
++                        } else {
++                            Flags.InvalidFrame = 1;
+                         }
+                     }
+                 }
+@@ -285,6 +289,8 @@
+                             *CodecBufferPtr = DataRegister;
+                             ++CodecBufferPtr;
+                             ++ByteCount;
++                        } else {
++                            Flags.InvalidFrame = 1;
+                         }
+                     }
+                 }
+@@ -503,6 +509,7 @@
+ 
+ /* Reset global variables/interrupts to demodulate incoming reader data via ISRs */
+ void StartISO15693Demod(void) {
++    Flags.InvalidFrame = 0;
+     /* Reset global variables to default values */
+     CodecBufferPtr = CodecBuffer;
+     Flags.DemodFinished = 0;
+@@ -620,7 +627,9 @@
+     static bool Listening;
+     if (Flags.DemodFinished) {
+         Flags.DemodFinished = 0;
+-        Listening = ByteCount || Flags.SlotMarker;
++        Listening = (ByteCount || Flags.SlotMarker) && !Flags.InvalidFrame;
++        if (Flags.InvalidFrame)
++            LogEntry(LOG_INFO_GENERIC, "SNIFF R PARTIAL bits=0 reason=damaged", sizeof("SNIFF R PARTIAL bits=0 reason=damaged") - 1);
+         if (ByteCount) {
+             LEDHook(LED_CODEC_RX, LED_PULSE);
+             LogEntry(LOG_INFO_CODEC_SNI_READER_DATA, CodecBuffer, ByteCount);
+@@ -636,7 +645,7 @@
+         if (Count >= 0)
+             LogEntry(LOG_INFO_CODEC_SNI_CARD_DATA, CodecBuffer2, Count);
+         else if (Count == READER15693_DAMAGED)
+-            LogEntry(LOG_INFO_GENERIC, "SNIFF C DAMAGED", 15);
++            LogEntry(LOG_INFO_GENERIC, "SNIFF C PARTIAL bits=0 reason=damaged", sizeof("SNIFF C PARTIAL bits=0 reason=damaged") - 1);
+         StartISO15693Demod();
+     }
+ }
+@@ -697,6 +706,12 @@
+     if (Flags.DemodFinished) {
+         Flags.DemodFinished = 0;
+ 
++        if (Flags.InvalidFrame) {
++            CODEC_TIMER_LOADMOD.INTCTRLB = 0;
++            CODEC_TIMER_LOADMOD.PERBUF = ISO15693_T1_TIME;
++            StartISO15693Demod();
++            return;
++        }
+         uint16_t DemodByteCount = ByteCount;
+         uint16_t AppReceivedByteCount = 0;
+         bool bDualSubcarrier = false;
+@@ -716,7 +731,7 @@
+             if (PicoPass) {
+                 if (AppReceivedByteCount == ISO15693_APP_SOF_ONLY)
+                     AppReceivedByteCount = 0;
+-            } else if (AppReceivedByteCount > CODEC_BUFFER_SIZE - ISO15693_CRC16_SIZE) { /* CRC would be written outside codec buffer */
++            } else if (AppReceivedByteCount > UINT8_MAX - ISO15693_CRC16_SIZE) { /* CRC would be written outside codec buffer */
+                 CodecBuffer[ISO15693_ADDR_FLAGS] = ISO15693_RES_FLAG_ERROR;
+                 CodecBuffer[ISO15693_RES_ADDR_PARAM] = ISO15693_RES_ERR_NOT_SUPP;
+                 AppReceivedByteCount = 2;
+--- a/Firmware/Chameleon-Mini/Application/ISO15693-A.c
++++ b/Firmware/Chameleon-Mini/Application/ISO15693-A.c
+@@ -12,7 +12,8 @@
+ //Refer to ISO/IEC 15693-3:2001 page 41
+ uint16_t ISO15693CRC(const void *FrameBuf, uint16_t FrameBufSize, uint16_t Preset) {
+     uint16_t reg = Preset;
+-    uint8_t i, j;
++    uint16_t i;
++    uint8_t j;
+ 
+     const uint8_t *DataPtr = FrameBuf;
+ 

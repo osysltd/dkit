@@ -1,0 +1,100 @@
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -81,58 +81,63 @@
+     CardType_Innovision_Jewel,
+     CardType_Nokia_MIFARE_Classic_4k_emulated_6212,
+     CardType_Nokia_MIFARE_Classic_4k_emulated_6131
+ } CardType;
+ 
+ typedef struct {
+     uint16_t ATQA;
+     bool ATQARelevant;
+ 
+     uint8_t SAK;
+     bool SAKRelevant;
+ 
+-    uint8_t ATS[16];
++    const uint8_t *ATS;
+     uint8_t ATSSize;
+     bool ATSRelevant;
+ 
+     const char *Type;
+ } CardIdentificationType;
+ 
+ static const char CardName0[] PROGMEM = "MIFARE Mini";
+ static const char CardName1[] PROGMEM = "MIFARE Classic 1k";
+ static const char CardName2[] PROGMEM = "MIFARE Classic 4k";
+ static const char CardName3[] PROGMEM = "MIFARE Ultralight";
+ static const char CardName4[] PROGMEM = "MIFARE DESFire";
+ static const char CardName5[] PROGMEM = "MIFARE DESFire EV1";
+ static const char CardName6[] PROGMEM = "JCOP31";
+ static const char CardName7[] PROGMEM = "JCOP31 v2.4.1";
+ static const char CardName8[] PROGMEM = "JCOP41 v2.2";
+ static const char CardName9[] PROGMEM = "JCOP41 v2.3.1";
+ static const char CardName10[] PROGMEM = "MPCOS";
+ static const char CardName11[] PROGMEM = "Jewel";
+ static const char CardName12[] PROGMEM = "MIFARE Classic 4k - emulated (6212 Classic)";
+ static const char CardName13[] PROGMEM = "MIFARE Classic 4k - emulated (6131 NFC)";
+ 
++static const uint8_t CardATS0[] PROGMEM = {0x38, 0x77, 0xb1, 0x4a, 0x43, 0x4f, 0x50, 0x33, 0x31};
++static const uint8_t CardATS1[] PROGMEM = {0x78, 0x77, 0xb1, 0x02, 0x4a, 0x43, 0x4f, 0x50, 0x76, 0x32, 0x34, 0x31};
++static const uint8_t CardATS2[] PROGMEM = {0x38, 0x33, 0xb1, 0x4a, 0x43, 0x4f, 0x50, 0x34, 0x31, 0x56, 0x32, 0x32};
++static const uint8_t CardATS3[] PROGMEM = {0x38, 0x33, 0xb1, 0x4a, 0x43, 0x4f, 0x50, 0x34, 0x31, 0x56, 0x32, 0x33, 0x31};
++
+ static const CardIdentificationType PROGMEM CardIdentificationList[] = {
+     [CardType_NXP_MIFARE_Mini] 				= { .ATQA = 0x0004, .ATQARelevant = true, .SAK = 0x09, .SAKRelevant = true, .ATSRelevant = false, .Type = CardName0 },
+     [CardType_NXP_MIFARE_Classic_1k] 		= { .ATQA = 0x0004, .ATQARelevant = true, .SAK = 0x08, .SAKRelevant = true, .ATSRelevant = false, .Type = CardName1 },
+     [CardType_NXP_MIFARE_Classic_4k] 		= { .ATQA = 0x0002, .ATQARelevant = true, .SAK = 0x18, .SAKRelevant = true, .ATSRelevant = false, .Type = CardName2 },
+     [CardType_NXP_MIFARE_Ultralight]        = { .ATQA = 0x0044, .ATQARelevant = true, .SAK = 0x00, .SAKRelevant = true, .ATSRelevant = false, .Type = CardName3 },
+     // for the following two, setting ATSRelevant to true would cause checking the ATS value, but the NXP paper for distinguishing cards does not recommend this
+-    [CardType_NXP_MIFARE_DESFire] 			= { .ATQA = 0x0344, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = false, .ATSSize = 5, .ATS = {0x75, 0x77, 0x81, 0x02, 0x80}, .Type = CardName4 },
+-    [CardType_NXP_MIFARE_DESFire_EV1] 		= { .ATQA = 0x0344, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = false, .ATSSize = 5, .ATS = {0x75, 0x77, 0x81, 0x02, 0x80}, .Type = CardName5 },
+-    [CardType_IBM_JCOP31] 					= { .ATQA = 0x0304, .ATQARelevant = true, .SAK = 0x28, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 9, .ATS = {0x38, 0x77, 0xb1, 0x4a, 0x43, 0x4f, 0x50, 0x33, 0x31}, .Type = CardName6 },
+-    [CardType_IBM_JCOP31_v241] 				= { .ATQA = 0x0048, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 12, .ATS = {0x78, 0x77, 0xb1, 0x02, 0x4a, 0x43, 0x4f, 0x50, 0x76, 0x32, 0x34, 0x31}, .Type = CardName7 },
+-    [CardType_IBM_JCOP41_v22] 				= { .ATQA = 0x0048, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 12, .ATS = {0x38, 0x33, 0xb1, 0x4a, 0x43, 0x4f, 0x50, 0x34, 0x31, 0x56, 0x32, 0x32}, .Type = CardName8 },
+-    [CardType_IBM_JCOP41_v231] 				= { .ATQA = 0x0004, .ATQARelevant = true, .SAK = 0x28, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 13, .ATS = {0x38, 0x33, 0xb1, 0x4a, 0x43, 0x4f, 0x50, 0x34, 0x31, 0x56, 0x32, 0x33, 0x31}, .Type = CardName9 },
++    [CardType_NXP_MIFARE_DESFire] 			= { .ATQA = 0x0344, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = false, .ATSSize = 5, .Type = CardName4 },
++    [CardType_NXP_MIFARE_DESFire_EV1] 		= { .ATQA = 0x0344, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = false, .ATSSize = 5, .Type = CardName5 },
++    [CardType_IBM_JCOP31] 					= { .ATQA = 0x0304, .ATQARelevant = true, .SAK = 0x28, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 9, .ATS = CardATS0, .Type = CardName6 },
++    [CardType_IBM_JCOP31_v241] 				= { .ATQA = 0x0048, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 12, .ATS = CardATS1, .Type = CardName7 },
++    [CardType_IBM_JCOP41_v22] 				= { .ATQA = 0x0048, .ATQARelevant = true, .SAK = 0x20, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 12, .ATS = CardATS2, .Type = CardName8 },
++    [CardType_IBM_JCOP41_v231] 				= { .ATQA = 0x0004, .ATQARelevant = true, .SAK = 0x28, .SAKRelevant = true, .ATSRelevant = true, .ATSSize = 13, .ATS = CardATS3, .Type = CardName9 },
+     [CardType_Infineon_MIFARE_Classic_1k] 	= { .ATQA = 0x0004, .ATQARelevant = true, .SAK = 0x88, .SAKRelevant = true, .ATSRelevant = false, .Type = CardName1 },
+     [CardType_Gemplus_MPCOS] 				= { .ATQA = 0x0002, .ATQARelevant = true, .SAK = 0x98, .SAKRelevant = true, .ATSRelevant = false, .Type = CardName10 },
+     [CardType_Innovision_Jewel] 			= { .ATQA = 0x0C00, .ATQARelevant = true, .SAKRelevant = false, .ATSRelevant = false, .Type = CardName11 },
+     [CardType_Nokia_MIFARE_Classic_4k_emulated_6212] = { .ATQA = 0x0002, .ATQARelevant = true, .SAK = 0x38, .SAKRelevant = true, .ATSRelevant = false, .Type = CardName12 },
+     [CardType_Nokia_MIFARE_Classic_4k_emulated_6131] = { .ATQA = 0x0008, .ATQARelevant = true, .SAK = 0x38, .SAKRelevant = true, .ATSRelevant = false, .Type = CardName13 }
+ };
+ 
+ static CardType CardCandidates[ARRAY_COUNT(CardIdentificationList)];
+ static uint8_t CardCandidatesIdx = 0;
+ 
+ static enum {
+     LOGIN_SELECT,
+@@ -407,25 +412,25 @@
+             }
+             *BitCount = removeParityBits(Buffer, *BitCount);
+ 
+             if (Buffer[0] != *BitCount / 8 - 2 || ISO14443_CRCA(Buffer, Buffer[0] + 2)) {
+                 *BitCount = Reader14443A_Deselect(Buffer);
+                 return false;
+             }
+ 
+             uint8_t i;
+             for (i = 0; i < CardCandidatesIdx; i++) {
+                 CardIdentificationType card;
+                 memcpy_P(&card, &CardIdentificationList[CardCandidates[i]], sizeof(CardIdentificationType));
+-                if (!card.ATSRelevant || (card.ATSRelevant && card.ATSSize == Buffer[0] - 1 && memcmp(card.ATS, Buffer + 1, card.ATSSize) == 0))
++                if (!card.ATSRelevant || (card.ATSRelevant && card.ATSSize == Buffer[0] - 1 && memcmp_P(Buffer + 1, card.ATS, card.ATSSize) == 0))
+                     /*
+                      * If for this candidate the ATS is not relevant, it remains being a candidate.
+                      * If the ATS is relevant and the size is correct and the ATS is the same as the reference value, this candidate remains a candidate.
+                      */
+                     continue;
+ 
+                 // Else, we have to delete this candidate
+                 uint8_t j;
+                 for (j = i; j < CardCandidatesIdx - 1; j++)
+                     CardCandidates[j] = CardCandidates[j + 1];
+                 CardCandidatesIdx--;
+                 i--;

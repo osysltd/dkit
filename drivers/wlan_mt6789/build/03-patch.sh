@@ -5,7 +5,7 @@ G=$W/k/drivers/misc/mediatek/connectivity/wlan/core/gen4m
 S=$W/src/drivers/misc/mediatek/connectivity/wlan/core/gen4m
 P="$(cd "$(dirname "$0")/.." && pwd)"
 if [ "$#" = 0 ]; then
-	tree_lock
+	workspace_lock
 	tree_recover
 	verify_inputs drivers/wlan_mt6789 --git "$W/kern" --before "$S"
 	SOURCE_TREE=$S

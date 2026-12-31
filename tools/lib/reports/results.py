@@ -102,11 +102,7 @@ def json_kind(value):
         return 'payment_card', 'nfc', 'bank card'
     return None
 
-def first_link(data): # the link type in the header of a PCAP file. PCAPNG has it later, that is only known after reading
-    order = 'big' if data[:1] == b'\xa1' else 'little'
-    return None if data[:4] == b'\n\r\r\n' else int.from_bytes(data[20:24], order)
-
-def identify(path): # (Result without contents, the contents as far as they are needed)
+def identify(path, *, metadata_only): # (Result without contents, the contents as far as they are needed)
     if os.path.isdir(path):
         names = [n for n in os.listdir(path) if re.fullmatch(r'(DG([1-9]|1[0-6])|SOD)\.bin', n)]
         if not names:
@@ -117,11 +113,15 @@ def identify(path): # (Result without contents, the contents as far as they are 
         raise Damaged('it is no file')
     size = os.path.getsize(path)
     with open(path, 'rb') as f:
-        data = f.read(min(size, 1 << 16))
-        if capture.is_capture(data):
-            return Result(path, 'capture', 'bluetooth' if first_link(data) in BLUETOOTH_LINKS else 'wifi', 'recording of packets', source), None
+        try:
+            quality = capture.quality(f, metadata_only)
+        except capture.Damaged as error:
+            raise Damaged(str(error)) from None
+        if quality is not None:
+            domain = 'bluetooth' if any(i.link in BLUETOOTH_LINKS for i in quality.interfaces) else 'wifi'
+            return Result(path, 'capture', domain, 'recording of packets', source), quality
         if size <= SMALL:
-            data += f.read()
+            data = f.read(size)
     if size <= SMALL:
         if data[:1] in (b'{', b'['):
             try:
@@ -133,7 +133,7 @@ def identify(path): # (Result without contents, the contents as far as they are 
                 made = 'proxmark' if isinstance(value, dict) and value.get('Created') == 'proxmark3' else source
                 r = Result(path, *kind, made)
                 if r.format in ('bluetooth_assessment', 'apdu_result'):
-                    allowed = BLUETOOTH if r.format == 'bluetooth_assessment' else ('nfc', 'chameleon')
+                    allowed = BLUETOOTH if r.format == 'bluetooth_assessment' else apdu.BACKENDS.values()
                     r.source = value.get('tool') if value.get('tool') in allowed else None
                     r.when = local_time(value.get('start_utc'))
                 return r, value
@@ -143,11 +143,14 @@ def identify(path): # (Result without contents, the contents as far as they are 
                 return Result(path, 'bluetooth_report', 'bluetooth', 'report about a Bluetooth device', source), text
         elif data[:5] == b'Card ' and path.endswith('.txt') and re.match(rb'Card [0-9A-F]+\n(  )?(sector|Card, key|Application)', data):
             return Result(path, 'key_check', 'rfid', 'checked keys of a card', source or 'chameleon'), data.decode('utf-8', 'replace')
-        elif size in carddump.CLASSIC and (origins.load(path, data)[0] or classic_like(data)):
-            why = None if origins.load(path, data)[0] else 'valid_sector_ends'
-            return Result(path, 'classic', 'rfid', carddump.CLASSIC[size][0], source, why), data
-        elif type2_like(data):
-            return Result(path, 'type2', 'rfid', 'MIFARE Ultralight or NTAG', source, 'valid_check_bytes'), data
+        else:
+            if size in carddump.CLASSIC:
+                kinds, problem = origins.load(path, data)
+                if kinds or classic_like(data):
+                    why = None if kinds else 'valid_sector_ends'
+                    return Result(path, 'classic', 'rfid', carddump.CLASSIC[size][0], source, why), (data, kinds, problem)
+            if type2_like(data):
+                return Result(path, 'type2', 'rfid', 'MIFARE Ultralight or NTAG', source, 'valid_check_bytes'), data
     return Result(path, 'unknown', None, 'not a supported format', source), None
 
 # --- the contents
@@ -175,8 +178,7 @@ def classic(r, value):
         kinds = [k for i in range(size // 16) for k in ['unread' if i in lost else 'unknown'] * 16]
         r.title = carddump.CLASSIC[size][0]
     else:
-        data = value
-        kinds, why = origins.load(r.path, data)
+        data, kinds, why = value
         if why:
             r.warn('origins_not_usable')
         kinds = kinds or ['unknown'] * len(data)
@@ -300,15 +302,11 @@ def apdu_result(r, value):
     if r.partial:
         r.warn('apdu_exchange_incomplete')
 
-def packets(r, _):
-    try:
-        q = r.quality = capture.quality(r.path)
-    except capture.Damaged as e:
-        raise Damaged(str(e)) from None
-    if any(i.link in BLUETOOTH_LINKS for i in q.interfaces):
-        r.domain = 'bluetooth'
+def packets(r, q):
+    r.quality = q
     r.title = '%s with %s' % (q.format.upper(), ', '.join(dict.fromkeys(capture.LINKS.get(i.link, 'link type %d' % i.link) for i in q.interfaces)) or 'no interface')
     tail = {'coverage': 'partial', 'reason': 'file_%s' % q.tail} if q.tail else {}
+    r.partial = bool(q.tail)
     if q.tail:
         r.warn('file_' + q.tail)
     r.say('capture.packets', q.packets, 'packets', scope='file', **tail)
@@ -372,7 +370,7 @@ READERS = {'classic': classic, 'type2': type2, 'pm3_lf': low_frequency, 'desfire
 
 def read(path):
     """The Result of a file, Damaged if it is not what it says"""
-    r, contents = identify(path)
+    r, contents = identify(path, metadata_only=False)
     if r.format in READERS:
         try:
             READERS[r.format](r, contents)
@@ -463,7 +461,7 @@ def catalog(root, domain=None): # [(Result without contents, size)], what has a 
             if e.is_symlink() or e.name.endswith('.meta.json') or e.is_dir() and not e.name.startswith('passport-'):
                 continue
             try:
-                r = identify(e.path)[0]
+                r = identify(e.path, metadata_only=True)[0]
             except (OSError, Damaged):
                 continue
             if r.format != 'unknown' and domain in (None, r.domain):

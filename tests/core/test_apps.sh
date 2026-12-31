@@ -41,6 +41,11 @@ fresh; mkdir "$R/apps/empty"; refused "unknown empty folder" "empty is not in a 
 fresh; tool wifi/sub/four 4; refused "too deep" "too deep"
 fresh; mkdir "$R/apps/wifi/four.sh"; refused "a folder as a tool" "is no file"; is "a folder is no tool" "$(st app_path "$R" four)" "2 "
 fresh; tool wifi/mon 4; refused "the reserved name" "'mon' cannot be"
+for alias in pm ch sc km bt bcap bcap-sw; do
+	fresh; tool wifi/"$alias" 4
+	refused "launcher alias $alias cannot shadow a tool" "'$alias' cannot be"
+	is "alias $alias has no discoverable application path" "$(st app_path "$R" "$alias")" "2 "
+done
 fresh; tool wifi/Four 4; refused "capital letters" "'Four' cannot be"
 fresh; tool wifi/four 4; mv "$R/apps/wifi/four.sh" "$T/outside.sh"; ln -s "$T/outside.sh" "$R/apps/wifi/four.sh"; refused "a link" "four.sh is a link"; is "not through a link" "$(st app_path "$R" four)" "2 "
 fresh; mv "$R/apps/cards" "$T/cards"; ln -s "$T/cards" "$R/apps/cards"; refused "a category that is a link" "cards is a link"; is "not through its folder" "$(st app_path "$R" two-2)" "2 "; rm -r "${T:?}/cards"

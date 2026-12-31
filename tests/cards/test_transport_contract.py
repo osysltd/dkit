@@ -13,6 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.dont_write_bytecode = True
 from lib.cards import apdu, iso_dep
+from pcsc_fixture import load_smart_card
 
 checks = failed = 0
 def ok(label, condition, detail=''):
@@ -123,15 +124,10 @@ except ValueError:
 ok('missing status word is rejected', bounded)
 
 # The PC/SC boundary shares the logical exchange, with its T=0 wire rule.
-modules = {name: types.ModuleType(name) for name in ('smartcard', 'smartcard.CardConnection', 'smartcard.Exceptions', 'smartcard.System')}
-modules['smartcard.CardConnection'].CardConnection = types.SimpleNamespace(T0_protocol=0)
-modules['smartcard.Exceptions'].CardConnectionException = RuntimeError
-modules['smartcard.Exceptions'].NoCardException = ValueError
-modules['smartcard.System'].readers = lambda: []
-source = ROOT / 'tools/apps/cards/smart-card.py'
-namespace = {'__name__': 'pcsc_transport', '__file__': str(source)}
-with mock.patch.dict(sys.modules, modules):
-    exec(compile(source.read_text().split('\ntry:\n    main()')[0], str(source), 'exec'), namespace)
+pcsc = load_smart_card()
+connection = types.ModuleType('smartcard.CardConnection')
+connection.CardConnection = types.SimpleNamespace(T0_protocol=0)
+
 class SmartCard:
     def __init__(self, protocol):
         self.protocol, self.sent = protocol, []
@@ -142,8 +138,8 @@ class SmartCard:
         return ([], 0x6C, 3) if len(self.sent) == 1 else ([1, 2, 3], 0x90, 0)
 for protocol in (0, 1):
     smartcard = SmartCard(protocol)
-    with mock.patch.dict(sys.modules, modules):
-        reply = namespace['pcsc_transport'].sender(smartcard)(bytes.fromhex('01A4040001AA00'))
+    with mock.patch.dict(sys.modules, {'smartcard.CardConnection': connection}):
+        reply = pcsc.pcsc_transport.sender(smartcard)(bytes.fromhex('01A4040001AA00'))
     expected = bytes.fromhex('01A4040001AA' + ('' if protocol == 0 else '03'))
     ok('PC/SC preserves data for protocol %d' % protocol,
        reply == b'\x01\x02\x03\x90\0' and smartcard.sent[-1] == expected, smartcard.sent)

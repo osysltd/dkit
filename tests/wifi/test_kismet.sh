@@ -23,6 +23,7 @@ kismet_run() ( # what the launcher gives the tool, without a change to Wi-Fi
 	OWNER="$(id -un)" OUT="$T" WIFI=wlan0
 	. tools/apps/wifi/kismet.sh
 	external() { return 1; }; guard() { :; }; mon_on() { :; }; sleep() { :; }
+	restore() { local code=$?; trap - EXIT; exit "$code"; }
 	record() { F="$T/kismet-1"; }; stop() { echo "$*"; exit 1; }
 	run 2>&1
 )

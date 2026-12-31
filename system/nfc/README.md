@@ -112,6 +112,25 @@ bash system/nfc/build/build.sh update              # new packages into the repos
 | `check` | installs the packages from here over those of the phone with `tools/install.sh`, starts the service, and goes back, in a copy that is thrown away |
 | `update` | replaces the packages here with those that were built |
 
+The delivered set has two recorded build profiles. The native ARM64 chain above
+reproduces the four `x23.1` libraries/plugin byte-for-byte. The delivered `x23.2`
+nfcd/tools use the cross-build and `KEEP_SYMBOLS=1` profile described below;
+default native builds strip their debug information earlier and therefore have
+different debuglinks/build IDs. Use the recorded cross profile for exact
+reproduction, not binary editing or an unchecked `update`. Both profiles and
+the real package install/recovery cycle were verified in the
+[rebuild review](../../docs/nfc-provider-build-review.md).
+
+All steps hold one exclusive workspace lock, including `test` and `check`.
+`update` requires exactly one nonempty output for each delivered package and
+copies the complete set into a private directory before replacing `packages/`.
+Unrelated files in that directory are retained. A failed publication restores
+the previous directory when possible. If recovery cannot complete, the original
+directory remains at `.packages-before`; a new update refuses to overwrite it.
+Inspect both sets before choosing which to retain. A failure immediately after
+publication can leave both the new `packages/` and the original `.packages-before`.
+Do not delete the retained original until the intended package set is verified.
+
 The [source manifest](source-manifest.json) pins the six projects, their patches, and the packages
 that the phone has now, which `check` needs. libgbinder is only built to link against: the phone
 has the same version. With `NFC_OFFLINE=yes` nothing is loaded, and what is missing is an error.

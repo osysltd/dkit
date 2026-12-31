@@ -2,9 +2,11 @@
 
 Another tool can ask for the links, too, without WHAD in its own Python: start_links() starts this file with the
 Python of WHAD, and read_links() gives the result."""
+import contextlib
 import json
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import threading
@@ -12,10 +14,10 @@ import time
 
 if __name__ == '__main__': # started as a program, not imported
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-from lib.bluetooth import ble, ble_record, port # pylint: disable=wrong-import-position
+from lib.bluetooth import ble, ble_record, lifecycle, port # pylint: disable=wrong-import-position
 from lib.bluetooth.ble_record import address # pylint: disable=wrong-import-position
 from lib.bluetooth.whad_lifetime import Owner, initialize # pylint: disable=wrong-import-position
-from lib.bluetooth.problems import Problem # pylint: disable=wrong-import-position
+from lib.bluetooth.problems import Busy, Problem, Unavailable # pylint: disable=wrong-import-position
 
 INTERFACE, PYTHON, FINDER = 'uart0', '/opt/whad/bin/python', '/opt/whad/bin/whadup'
 ADV_IND, DIRECT, NONCONN, SCAN_RSP, SCAN_IND, CONNECT = 0, 1, 2, 4, 6, 5
@@ -261,36 +263,83 @@ def close(state):
     state['owner'].close(stop, join)
 
 
+def cleanup_warning(error):
+    """A closed terminal cannot receive a warning or replace the original error."""
+    with contextlib.suppress(OSError, ValueError):
+        print('Dongle cleanup incomplete: %s' % error, file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def release_on_error(state):
+    """Keep the original failure even when closing the dongle also fails."""
+    try:
+        yield
+    except BaseException:
+        try:
+            with lifecycle.undisturbed():
+                close(state)
+        except BaseException as error:
+            cleanup_warning(error)
+        raise
+
+
 def finish(state, code):
     """Bounded cleanup; an unresolved worker is never reported as success."""
-    sys.stdout.flush()
+    with release_on_error(state):
+        sys.stdout.flush()
     try:
-        close(state)
+        with lifecycle.undisturbed():
+            close(state)
     except (Problem, KeyboardInterrupt) as error:
-        print('Dongle cleanup incomplete: %s' % error, file=sys.stderr, flush=True)
+        cleanup_warning(error)
         code = code or 1
     os._exit(code)
 
 
 def tell_links(interface, seconds):
     """Listens for CONNECT_IND for a few seconds and prints the host<-client links as JSON, for start_links()"""
+    runtime = lifecycle.Runtime()
+    runtime.lock((INTERFACE, 'control'))
+    try:
+        return owned_links(interface, seconds)
+    finally:
+        runtime.unlock()
+
+
+def owned_links(interface, seconds):
+    """The caller holds the shared dongle lease until the scanner has stopped."""
     table = Table()
     state = {'owner': Owner()}
-    worker = threading.Thread(target=listen, args=(interface, table, state), daemon=True)
-    state['worker'] = worker
-    worker.start()
-    end = time.monotonic() + seconds
-    while worker.is_alive() and time.monotonic() < end:
-        worker.join(0.5)
-    now = time.monotonic()
-    with table.lock:
-        links = {host: [{'client': c, 'random': v['random'], 'count': v['count']}
-                        for c, v in clients.items()] for host, clients in table.links.items()}
-    near = [[key[0] for key in group] for group in table.proximity(now)]
-    json.dump({'links': links, 'near': near, 'error': state.get('error'),
-               'error_reason': state.get('error_reason'), 'error_stage': state.get('error_stage')}, sys.stdout)
-    sys.stdout.flush()
+    with release_on_error(state):
+        worker = threading.Thread(target=listen, args=(interface, table, state), daemon=True)
+        worker.start()
+        state['worker'] = worker
+        end = time.monotonic() + seconds
+        while worker.is_alive() and time.monotonic() < end:
+            worker.join(0.5)
+        now = time.monotonic()
+        with table.lock:
+            links = {host: [{'client': c, 'random': v['random'], 'count': v['count']}
+                            for c, v in clients.items()] for host, clients in table.links.items()}
+        near = [[key[0] for key in group] for group in table.proximity(now)]
+        json.dump({'links': links, 'near': near, 'error': state.get('error'),
+                   'error_reason': state.get('error_reason'), 'error_stage': state.get('error_stage')}, sys.stdout)
     finish(state, 0)
+
+
+def sniff(path=None):
+    """The wrapper's direct WHAD views, including the probe, have one shared lease."""
+    runtime = lifecycle.Runtime()
+    runtime.lock((INTERFACE, 'control'))
+    try:
+        if not dongle_there():
+            raise Unavailable('No dongle with the firmware ButteRFly was found.', 'no_dongle')
+        command = ['/opt/whad/bin/wsniff', '-i', INTERFACE]
+        command += ['-o', path, 'ble', '-f'] if path else ['ble', '-a']
+        status = subprocess.call(command)
+        return 128 - status if status < 0 else status
+    finally:
+        runtime.unlock()
 
 
 def dongle_there():
@@ -306,12 +355,41 @@ def dongle_there():
 
 def start_links(seconds):
     """The process that listens beside the built-in Bluetooth, or None without a dongle"""
-    if not dongle_there():
+    runtime = lifecycle.Runtime()
+    try:
+        runtime.lock((INTERFACE, 'control'))
+    except Busy:
         return None
+    try:
+        if not dongle_there():
+            return None
+    finally:
+        runtime.unlock()
     try:
         return subprocess.Popen([PYTHON, os.path.abspath(__file__), INTERFACE, str(seconds)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     except OSError:
         return None
+
+
+def stop_listener(process):
+    """Give the scanner or optional listener time to release its port before reaping it."""
+    if process is None:
+        return
+    with lifecycle.undisturbed():
+        if process.stdout is not None:
+            with contextlib.suppress(OSError):
+                process.stdout.close()
+        try:
+            if process.poll() is not None:
+                return
+            process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError) as error:
+            cleanup_warning('listener did not stop cleanly (%s)' % type(error).__name__)
 
 
 def read_links(process):
@@ -324,9 +402,13 @@ def read_links(process):
         return ({host.lower(): [c['client'].lower() for c in clients] for host, clients in data.get('links', {}).items()},
                 [[a.lower() for a in group] for group in data.get('near', [])])
     except (subprocess.SubprocessError, ValueError, OSError):
-        process.kill()
         return {}, []
+    finally:
+        stop_listener(process)
 
 
 if __name__ == '__main__':
-    tell_links(sys.argv[1], int(sys.argv[2]))
+    from lib.bluetooth import cli
+    if sys.argv[1:2] == ['--sniff'] and len(sys.argv) in (2, 3):
+        sys.exit(cli.guarded(sniff, sys.argv[2] if len(sys.argv) == 3 else None))
+    sys.exit(cli.guarded(tell_links, sys.argv[1], int(sys.argv[2])))

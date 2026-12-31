@@ -154,6 +154,8 @@ def device_log(s=None): # download the whole device log, accumulate it on the ph
         print('The device log is empty. Set LOGMODE=MEMORY, emulate or sniff a card, then download again.')
         return
     binp = store.save(path('log', 'bin'), raw)  # the raw download, kept as evidence
+    if s:
+        s.keep(binp)
     jsonl, text = chlog.paths(OUT)
     before = chlog.load(jsonl)
     merged = chlog.accumulate(before, new, time.strftime('%Y-%m-%dT%H:%M:%S'))
@@ -164,7 +166,6 @@ def device_log(s=None): # download the whole device log, accumulate it on the ph
           % (len(new), len(merged) - len(before), len(merged), cats, binp, text))
     if s:
         s.observe('device_log.entries', len(merged), 'entries', scope='device_log', source='chameleon')
-        s.keep(binp)
 
 def known_keys(kind): # every dkit key list for this card type (all Proxmark dicts) and your own, without repeats
     return key_lists.known_keys(OUT, kind)

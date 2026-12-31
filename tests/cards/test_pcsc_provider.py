@@ -80,8 +80,6 @@ assert lib.SCardEstablishContext(0,None,None,C.byref(c))==0
         try:
             env = dict(os.environ, DKIT_PCSC_NATIVE=str(self.native), DKIT_PCSC_READER='selected',
                        DKIT_PCSC_STATUS_FD=str(write), TEST_ADAPTER=str(self.adapter), **environment)
-            if os.environ.get('DKIT_TEST_PROVIDER_BASELINE'):
-                env['TEST_ADAPTER'] = str(self.native)
             result = subprocess.run([sys.executable, '-c', prefix + body], env=env,
                                     pass_fds=(write,), capture_output=True, timeout=10)
         finally:

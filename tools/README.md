@@ -260,9 +260,11 @@ weakens a pairing or changes messages of the encryption. What was tried on hardw
 [`docs/qualification.md`](../docs/qualification.md#bluetooth).
 
 **The dongle and its port.** ButteRFly restarts as soon as its serial port is closed, and that can crash the X23. A recorded
-kernel allocator failure occurred in the USB driver; its exact cause remains unconfirmed. That is why dkit keeps the DTR line of the port up when it closes it after a
-normal end. If a program is killed with `kill -9`, or the dongle cannot be stopped, it still restarts, so that it does not go on
-announcing itself. Programs of WHAD that you start by hand restart it as well, unless you run
+kernel allocator failure occurred in the USB driver; its exact cause remains unconfirmed.
+Normal release attempts to keep DTR up, even if an earlier stop action failed. A failed
+stop is reported and does not prove that radio activity ended or the dongle restarted.
+If the process is killed before release, DTR can still drop and trigger a reset.
+Programs of WHAD that you start by hand restart it as well, unless you run
 `python3 /usr/local/lib/dkit/lib/bluetooth/port.py` once after plugging in the dongle.
 
 Each dkit operation owns its WHAD handles. If a worker has not finished cleanup,
@@ -275,6 +277,16 @@ port, timeout, unsupported operation and protocol failure. Messages omit raw
 exception text and private device details. A startup failure does not trigger an
 automatic retry or reset. These diagnostics do not establish the cause of the
 previous intermittent five-second startup failures.
+
+Interrupted notification subscriptions attempt to restore the previous CCCD
+setting and unregister their callbacks; a failed release is reported as failed
+cleanup. Failed connection setup releases its own listeners.
+Local HCI captures retain complete records when helper output is truncated;
+the result reports incomplete capture instead of treating the missing tail as
+success. A failed shutdown remains a failure during subsequent run cleanup.
+If the nRF scanner cannot deliver its table to the menu, the scan record
+reports failure. The menu discards output from a failed scanner. On cancellation
+the optional listener gets time to stop and release the port before forced exit.
 
 #### More about the Bluetooth tables
 
@@ -304,7 +316,7 @@ The files can hold personal data, so only your user can read them.
 | Chameleon | `chameleon` | Card slots of a [ChameleonMini RevG](../firmware/chameleon-mini/README.md) or ChameleonTiny on USB: saves and loads cards, checks a MIFARE Classic card for known keys, [changes the UID of a magic card](#a-new-uid-for-a-magic-card), sends commands |
 | Proxmark3 | `proxmark` | Recognizes cards with a [Proxmark3](../firmware/proxmark3/README.md) on USB, finds the keys of a MIFARE Classic, saves the card, [reads bank cards](../firmware/proxmark3/README.md#bank-cards-emv), opens the console and writes the firmware |
 | Key lists | `keys` | Shows the lists of known keys. `dkit keys update` downloads the newest ones from the project Proxmark3, for Cards, Chameleon and Proxmark3. Keys that only MifareClassicTool, Flipper Zero, Unleashed, Momentum or the collection of UberGuidoZ have go to `mfc_more.dic`, `mfulc_more.dic`, `mfulaes_more.dic` and `mfp_more.dic`. It also gets the list of the public root keys of payment systems for the [check of bank cards](#rsa-keys-of-bank-cards) |
-| Smart card | `smart-card` | Reads a chip card in a USB reader (CCID): the kind of card and the certificates of a card for signing in. For a bank card it lists the payment directory only; it sends no GPO and reads no records, and points to the Cards tool (`dkit cards --backend pcsc --profile emv`) for an explicit read. If a sign-in card has a PIN, you can type it to see what the card shows only then; the tries that are left are shown, and it is not saved. It also works over SSH: `dkit smart-card`. |
+| Smart card | `smart-card` | Reads a chip card in a USB reader (CCID): the kind of card and the certificates of a card for signing in. For a bank card it lists the payment directory only; it sends no GPO and reads no records. An explicit read uses `dkit cards read --backend pcsc --profile emv --reader "exact PC/SC reader name" --allow-state-change`; GPO may change card counters. If a sign-in card has a PIN, you can type it to see what the card shows only then; the tries that are left are shown, and it is not saved. It also works over SSH: `dkit smart-card`. |
 | Card dumps | `mfdread` | Shows a saved card without a reader: UID, SAK, keys, the rights of each block, values and text. It lists what NFC, Chameleon and Proxmark3 saved in `~/dkit-data`; `dkit mfdread file.bin` shows any other file. |
 
 For public MIFARE Plus version inventory, or an explicitly configured block read:
@@ -376,8 +388,7 @@ represent. Value files keep lower/upper bounds separate from current value and
 credit. Unknown transaction state or extended features prevent generation rather
 than supplying defaults. Existing image files are not rewritten; an incorrect
 capacity counter in an old image can now cause import validation to reject it.
-The proposed inert archive and its storage/atomicity choices remain a decision gate; see the
-[second-sink proposal](../docs/chameleon-archive-proposal.md).
+The proposed inert archive and its storage/atomicity choices remain a decision gate.
 
 Normal auto mode saves required private captures and summary results. Choose **auto with full
 private APDU diagnostics** explicitly to add raw command/response journals. This choice does
@@ -395,6 +406,11 @@ re-download overlaps, then clears the device so logging continues; the device lo
 when its memory is full, so clearing frees it. Set `LOGMODE=MEMORY` first (standalone or over USB)
 to record. Keys, nonces and the session IV are kept in the file but hidden in the readable copy,
 which, like every file under `~/dkit-data`, only your user can read.
+
+The session links the raw download as soon as it is saved, even if merging
+the log or clearing the device later fails. A local recording that runs out
+of space marks the session as failed and lists only the files it created.
+Treat these files as incomplete.
 
 A saved MIFARE Classic has a second file, `.meta.json`. It says which bytes the card gave, which
 were calculated, which come from the key search and which could not be read. **Card dumps**
@@ -740,6 +756,9 @@ Reader sessions use one owner per NFC controller. The owning invocation restores
 its initial power state and requested reader mode and settles only its own session
 records. `dkit cards recover --backend nfcd` handles abandoned state only when the user, boot, data
 folder and daemon identity match; a live owner reports busy.
+An incomplete owner identity blocks recovery before any power change. If
+enabling NFC fails, the record distinguishes a failed rollback from the
+original error. Check `dkit reports show ID` for the cleanup result.
 
 Bounded manual APDUs use the same explicit backend and reader selection:
 
@@ -771,6 +790,10 @@ recovering a failed PC/SC inventory worker. Chameleon recovery uses an explicit 
 recovery ledger without selecting a card. A pending restoration requires
 `--allow-state-change` and passes the ledger's device and saved-state checks
 before writing. A live owner remains busy.
+
+The Recovery menu inspects by default. For PC/SC, its inventory or Chameleon,
+type `yes` at the recovery prompt to permit the same bounded restoration as
+`--allow-state-change`. Other answers preserve pending state.
 
 Logical APDU exchanges have bounded continuation, response size and elapsed time.
 The shared handling of `61xx` and `6Cxx` preserves command data and channel semantics.
@@ -816,6 +839,11 @@ rights of the big sectors of a 4K card, the right SAK, and Ultralight added.
 | SSH autostart | `ssh-autostart` | Whether SSH starts with Droidian |
 | SSH network | `ssh-network` | Whether SSH can be reached from every network or only over the USB cable |
 
+SSH switches report failed service changes or queries as errors. Autostart
+restores its original link or absence if reloading systemd fails, and preserves
+a concurrent replacement instead of overwriting it. Check the reported state
+before relying on a failed change.
+
 ### Records of earlier runs
 
 Doctor reports fine, warning, failure and incomplete counts separately. Its status is 0 for
@@ -843,6 +871,7 @@ dkit reports show ID                  # the first characters of the ID are enoug
 dkit reports verify ID                # are the files still the same?
 dkit reports compare ID ID            # or two files
 dkit reports files                    # the saved files with a known format
+dkit reports files --domain bluetooth # includes Bluetooth PCAP and PCAPNG
 dkit reports import FILE              # an older file as a record, the file stays as it is
 dkit reports export ID html           # or json
 dkit reports capabilities             # what the NFC chip of the phone can do
@@ -914,6 +943,9 @@ has to be changed: [`lib/apps.sh`](lib/apps.sh) finds the tool. The header of
 [`install.sh`](install.sh) describes what goes into the file. More files of the same tool
 have the same name with the ending `.py`, `.c` or `.so` and are beside it. The tool finds them
 with `$APP_DIR`, and another tool with `app_dir "$DIR" <name>`.
+
+Launcher commands `mon` and `lists`, and aliases `pm`, `ch`, `sc`, `km`, `bt`,
+`bcap` and `bcap-sw`, are reserved and cannot name an application.
 
 Setup declares managed configuration paths in `MANAGED`, retained external package
 trees in `EXTERNAL`, user settings as `schema|key` in `SETTINGS`, and service state

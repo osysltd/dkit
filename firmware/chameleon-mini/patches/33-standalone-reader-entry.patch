@@ -1,0 +1,12 @@
+--- a/Firmware/Chameleon-Mini/Terminal/Commands.c
++++ b/Firmware/Chameleon-Mini/Terminal/Commands.c
+@@ -785,6 +785,9 @@
+ #ifndef CONFIG_ISO14443A_READER_SUPPORT
+     return COMMAND_ERR_INVALID_USAGE_ID;
+ #else
++    if (GlobalSettings.ActiveSettingIdx != 0 ||
++            GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER)
++        return COMMAND_ERR_INVALID_USAGE_ID;
+     ConfigurationSetById(CONFIG_ISO14443A_READER, false);
+ 
+     ApplicationReset();

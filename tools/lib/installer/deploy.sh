@@ -244,7 +244,6 @@ remove_deployment() { # the same recovery record covers removal, including icons
 	printf '%s\n' "$DEPLOYED" > "$WORK/deployed" && touch "$WORK/pending" || die "cannot record the pending removal"
 	CHANGED=yes
 	effects remove "$WORK/effects" || die "the installed resources could not be restored; the tools were kept"
-	app_folder remove $DEPLOYED || die "the app folder could not be restored"
 	mv -T "$DEST" "$WORK/old" || die "the installed tree could not be retained"
 	for t in $DEPLOYED; do SRC="$WORK/old" hook "$t" remove_runtime || die "the owned runtime of $t could not be stopped"; done
 	CHANGED=""

@@ -3,6 +3,7 @@ import contextlib
 import io
 import os
 import pathlib
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -112,6 +113,18 @@ class RequiredRecords(unittest.TestCase):
             result = self.shell('SESSION=abc; SESSION_REQUIRED=yes; owned() { return 7; }; '
                                 'trap tracked_exit EXIT; exit ' + str(primary))
             self.assertEqual(result.returncode, expected)
+
+    def test_shell_interruption_status_is_persisted_as_interrupted(self):
+        for code, execution in ((0, 'completed'), (1, 'failed'), (4, 'failed'), (130, 'interrupted')):
+            with self.subTest(code=code):
+                output = self.root / ('shell-' + str(code))
+                result = self.shell('OUT=' + shlex.quote(str(output)) + '; DIR=' +
+                                    shlex.quote(str(ROOT / 'tools')) + '; TOOL=proxmark; '
+                                    'owned() { "$@"; }; tracked rfid; exit ' + str(code))
+                self.assertEqual(result.returncode, code, result.stderr)
+                records = session.summaries(str(output))
+                self.assertEqual(len(records), 1)
+                self.assertEqual(records[0]['execution'], execution)
 
     def test_required_shell_begin_refuses_empty_success(self):
         result = self.shell('owned() { return 0; }; session_begin nfc required; exit $?')

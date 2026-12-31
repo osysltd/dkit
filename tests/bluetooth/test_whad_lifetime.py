@@ -1,7 +1,5 @@
 """Synthetic handles and controlled workers; no WHAD import or radio access."""
-import os
 import pathlib
-import subprocess
 import sys
 import threading
 import time
@@ -18,7 +16,6 @@ from lib.bluetooth.problems import Busy, Problem
 class Lifetime(unittest.TestCase):
     def setUp(self):
         self.closed = []
-        self.real_close = os.close
         self.patches = [patch.object(port, '_open', lambda: iter([101, 102])),
                         patch.object(port, '_drop', lambda *_: None),
                         patch.object(port.os, 'close', self.closed.append)]
@@ -33,22 +30,12 @@ class Lifetime(unittest.TestCase):
             item.stop()
 
     def test_factory_failure_releases_handles(self):
-        backend, ports = whad_backend, port
-        if os.environ.get('DKIT_TEST_WHAD_BASELINE'):
-            ports = types.ModuleType('baseline_port')
-            backend = types.ModuleType('baseline_backend')
-            for name, module in [('port', ports), ('whad_backend', backend)]:
-                with patch.object(os, 'close', self.real_close):
-                    source = subprocess.check_output(['git', 'show', 'HEAD:tools/lib/bluetooth/' + name + '.py'], cwd=ROOT, text=True)
-                exec(compile(source, name + '.py', 'exec'), module.__dict__)
-            backend.port = ports
-            ports._open, ports._drop = lambda: iter([101, 102]), lambda *_: None
         device = types.ModuleType('whad.device')
         device.WhadDevice = types.SimpleNamespace(create=lambda _: (_ for _ in ()).throw(OSError('factory failed')))
-        with patch.object(backend, 'library', lambda: None), patch.dict(sys.modules, {'whad': types.ModuleType('whad'), 'whad.device': device}):
+        with patch.object(whad_backend, 'library', lambda: None), patch.dict(sys.modules, {'whad': types.ModuleType('whad'), 'whad.device': device}):
             with self.assertRaises(Exception):
-                backend.open_device()
-        self.assertFalse(ports._held, 'factory failure leaked its acquired port handles')
+                whad_backend.open_device()
+        self.assertFalse(port._held, 'factory failure leaked its acquired port handles')
         self.assertEqual(self.closed, [101, 102])
 
     def test_foreign_release_and_partial_acquisition(self):
@@ -167,12 +154,6 @@ class Lifetime(unittest.TestCase):
         self.assertFalse(port._held)
 
     def test_capability_lock_released_on_success_and_failure(self):
-        target = cli
-        if os.environ.get('DKIT_TEST_WHAD_BASELINE') == 'cli':
-            target = types.ModuleType('baseline_cli')
-            with patch.object(os, 'close', self.real_close):
-                source = subprocess.check_output(['git', 'show', 'HEAD:tools/lib/bluetooth/cli.py'], cwd=ROOT, text=True)
-            exec(compile(source, 'cli.py', 'exec'), target.__dict__)
         actions = []
         runtime = types.SimpleNamespace(lock=lambda *_: actions.append('lock'), unlock=lambda: actions.append('unlock'))
         with patch.object(cli.radio, 'dongle_there', lambda: True), patch.object(cli.lifecycle, 'Runtime', lambda: runtime):
@@ -184,9 +165,9 @@ class Lifetime(unittest.TestCase):
                 with patch.object(whad_backend, 'abilities', capabilities):
                     if isinstance(result, Exception):
                         with self.assertRaises(OSError):
-                            target.tell_capabilities('nrf52840', None)
+                            cli.tell_capabilities('nrf52840', None)
                     else:
-                        target.tell_capabilities('nrf52840', None)
+                        cli.tell_capabilities('nrf52840', None)
         self.assertEqual(actions, ['lock', 'unlock', 'lock', 'unlock'])
 
     def test_scanner_cleanup_waits_for_worker(self):
@@ -216,9 +197,4 @@ class Lifetime(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if os.environ.get('DKIT_TEST_WHAD_BASELINE') == 'cli':
-        unittest.main(defaultTest='Lifetime.test_capability_lock_released_on_success_and_failure')
-    elif os.environ.get('DKIT_TEST_WHAD_BASELINE'):
-        unittest.main(defaultTest='Lifetime.test_factory_failure_releases_handles')
-    else:
-        unittest.main()
+    unittest.main()

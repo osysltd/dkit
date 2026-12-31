@@ -1,0 +1,99 @@
+--- a/Firmware/Chameleon-Mini/Button.c
++++ b/Firmware/Chameleon-Mini/Button.c
+@@ -204,17 +204,17 @@
+             }
+             break;
+ 
+         case BUTTON_ACTION_LEFT_LONG:
+             if (!GlobalSettings.ActiveSettingIdx) {
+                 SettingsCycleDirection(true);
+                 break;
+             }
+-            /* Fall through: left-long on a card deletes that selected card. */
++            /* Fall through. */
+         case BUTTON_ACTION_DELETE_SLOT: {
+             uint8_t Slot = GlobalSettings.ActiveSettingIdx + 1;
+             bool Deleted = MemoryDeleteSlot();
+             LEDFeedbackSequence(Slot, 1, Deleted ? 0 : LED_FEEDBACK_DELETE_ERROR);
+             break;
+         }
+ 
+         default:
+--- a/Firmware/Chameleon-Mini/Settings.c
++++ b/Firmware/Chameleon-Mini/Settings.c
+@@ -45,26 +45,36 @@
+ 
+ void SettingsSave(void) {
+ #if ENABLE_EEPROM_SETTINGS
+     WriteEEPBlock((uint16_t) &StoredSettings, &GlobalSettings, sizeof(SettingsType));
+ #endif
+ }
+ 
+ void SettingsCycleDirection(bool Previous) {
++    bool HasCard = false;
++    for (uint8_t Card = 1; Card < SETTINGS_COUNT; Card++)
++        HasCard |= GlobalSettings.Settings[Card].Configuration != CONFIG_NONE;
++    if (!HasCard) {
++        SettingsSetActiveById(SETTINGS_FIRST);
++        SettingsReturnToReader();
++        LEDFeedbackSequence(1, 1, 0);
++        return;
++    }
+     uint8_t Current = GlobalSettings.ActiveSettingIdx;
+     for (uint8_t Count = 0; Count < SETTINGS_COUNT; Count++) {
+         Current = (Current + (Previous ? SETTINGS_COUNT - 1 : 1)) % SETTINGS_COUNT;
+         if (Current && GlobalSettings.Settings[Current].Configuration != CONFIG_NONE) {
+             SettingsSetActiveById(INDEX_TO_SETTING(Current));
+             LEDFeedback(true, Current + 1);
+             return;
+         }
+         if (!Previous && !Current && GlobalSettings.ActiveSettingIdx) {
+             SettingsSetActiveById(SETTINGS_FIRST);
++            SettingsReturnToReader();
+             LEDFeedback(true, 1);
+             return;
+         }
+     }
+     SettingsSetActiveById(SETTINGS_FIRST);
+     SettingsReturnToReader();
+     LEDFeedbackSequence(1, 1, 0);
+ }
+--- a/Firmware/Chameleon-Mini/Terminal/CommandLine.c
++++ b/Firmware/Chameleon-Mini/Terminal/CommandLine.c
+@@ -1,16 +1,17 @@
+ /*
+  * CommandLine.c
+  *
+  *  Created on: 04.05.2013
+  *      Author: skuser
+  */
+ 
+ #include "CommandLine.h"
++#include "XModem.h"
+ #include "Settings.h"
+ #include "System.h"
+ 
+ #define CHAR_GET_MODE   		'?'     /* <Command>? */
+ #define CHAR_SET_MODE   		'='     /* <Command>=<Param> */
+ #define CHAR_EXEC_MODE  		'\0'    /* <Command> */
+ #define CHAR_EXEC_MODE_PARAM 	' '	   /* <Command> <Param> ... <ParamN> */
+ 
+@@ -491,17 +492,17 @@
+ 
+ uint16_t TerminalBufferIdx = 0;
+ 
+ void (*CommandLinePendingTaskTimeout)(void) = NO_FUNCTION;  // gets called on Timeout
+ const char *CommandLinePendingTaskTimeoutMessage = NULL; // optional fixed PROGMEM reply
+ static bool TaskPending = false;
+ 
+ bool CommandLineIsBusy(void) {
+-    return TaskPending;
++    return TaskPending || XModemIsActive();
+ }
+ 
+ static uint16_t TaskPendingSince;
+ 
+ static const char *GetStatusMessageP(CommandStatusIdType StatusId) {
+     uint8_t i;
+ 
+     for (i = 0; i < ARRAY_COUNT(StatusTable); i++) {

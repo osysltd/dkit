@@ -460,15 +460,18 @@ def operation(lease, *, apdu_log=None):
                     result.observe('screen.inhibition', 'owned_during_operation')
                     try:
                         yield result
-                    except BaseException:
+                    except BaseException as error:
+                        if getattr(error, 'reader_cleanup', None) == 'failed':
+                            result.cleanup = 'failed'
                         logs.__exit__(*sys.exc_info())
                         raise
                     else:
                         logs.close()
-    except BaseException:
+    except BaseException as error:
         logs.__exit__(*sys.exc_info())
         if not result.ended:
-            result.cleanup = 'unknown' if getattr(lease, 'state', None) else 'not_required'
+            result.cleanup = ('failed' if getattr(error, 'reader_cleanup', None) == 'failed' else
+                              'unknown' if getattr(lease, 'state', None) else 'not_required')
             result.__exit__(*sys.exc_info())
         raise
     finally:

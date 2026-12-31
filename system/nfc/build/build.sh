@@ -18,9 +18,9 @@ export DEB_BUILD_OPTIONS PYTHONDONTWRITEBYTECODE=1 GIT_NO_LAZY_FETCH=1
 SHIP="libnfcdef libncicore nfcd nfcd-tools libnciplugin nfcd-binder-plugin"
 [ "$(id -u)" = 0 ] || { echo "run it as root" >&2; exit 1; }
 [ -d "$C" ] && [ -e /proc/sys/fs/binfmt_misc/nfc-arm64 ] || { echo "run chroot.sh first" >&2; exit 1; }
+[ ! -L "$B/build.lock" ] || { echo "linked build lock" >&2; exit 1; }
 exec 9> "$B/build.lock"
-how=-x; case "$*" in test|check) how=-s;; esac # these two change no sources and may run at the same time
-flock $how -n 9 || { echo "another build is running" >&2; exit 1; }
+flock -x -n 9 || { echo "another build is running" >&2; exit 1; }
 
 verified() { python3 "$REPO/build/verify.py" system/nfc "$@"; }
 listed() { # name, repository, commit and patches of each source, in the order of the build
@@ -91,11 +91,43 @@ build() {
 }
 
 update() {
-	local p
+	(
+	local p stage="" before="$HERE/.packages-before" committed=no files=() selected=()
 	[ -e "$W/complete" ] || { echo "there is no complete build" >&2; return 1; }
-	rm -f "${HERE:?}"/packages/*.deb
-	for p in $SHIP; do cp "$W/${p}"_*_arm64.deb "$HERE/packages/"; done
+	[ ! -e "$before" ] && [ ! -L "$before" ] || { echo "package recovery remains at $before" >&2; return 1; }
+	[ -d "$HERE/packages" ] && [ ! -L "$HERE/packages" ] || { echo "invalid package directory" >&2; return 1; }
+	for p in $SHIP; do
+		files=("$W/${p}"_*_arm64.deb)
+		[ "${#files[@]}" = 1 ] && [ -f "${files[0]}" ] && [ ! -L "${files[0]}" ] && [ -s "${files[0]}" ] ||
+			{ echo "expected one complete built package: $p" >&2; return 1; }
+		selected+=("${files[0]}")
+	done
+	package_cleanup() {
+		local status=$?
+		trap - EXIT
+		if [ "$committed" = no ] && [ -d "$before" ]; then
+			if [ ! -e "$HERE/packages" ] && mv "$before" "$HERE/packages"; then :
+			else echo "package recovery incomplete; original packages retained at $before" >&2; status=1
+			fi
+		fi
+		[ -z "$stage" ] || rm -rf -- "$stage" || status=1
+		exit "$status"
+	}
+	trap package_cleanup EXIT
+	trap 'exit 130' HUP INT TERM
+	stage="$(mktemp -d "$HERE/.packages-new.XXXXXXXX")"
+	# Preserve non-package files while replacing only the complete delivered set.
+	cp -a "$HERE/packages/." "$stage/"
+	rm -f -- "$stage"/*.deb
+	for p in "${selected[@]}"; do cp "$p" "$stage/"; cmp "$p" "$stage/${p##*/}"; done
+	sync "$stage"
+	mv "$HERE/packages" "$before"
+	mv "$stage" "$HERE/packages"
+	stage=""; committed=yes
+	sync "$HERE"
+	rm -rf -- "$before"
 	ls -l "$HERE/packages"
+	)
 }
 
 tests() { # on copies of the built sources, each test program by itself

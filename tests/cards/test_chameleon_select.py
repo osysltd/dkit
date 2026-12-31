@@ -42,6 +42,7 @@ HEADER = r'''
 #define ISO14443A_CMD_SELECT_CL3 0x97
 #define ISO14443A_UID0_CT 0x88
 static unsigned starts, resets, checksum_errors;
+static void StandaloneCloneObserve(bool present) {(void)present;}
 uint16_t Reader_FWT;
 static void Reader14443ACodecStart(void) {++starts;}
 static void Reader14443ACodecReset(void) {++resets;}

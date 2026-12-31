@@ -1,0 +1,335 @@
+--- a/Firmware/Chameleon-Mini/Settings.c
++++ b/Firmware/Chameleon-Mini/Settings.c
+@@ -34,88 +34,112 @@
+ #endif
+     }
+ };
+ 
+ void SettingsLoad(void) {
+     ReadEEPBlock((uint16_t) &StoredSettings, &GlobalSettings, sizeof(SettingsType));
+     /* The serialized pointer belongs to the old firmware's RAM layout. */
+     if (GlobalSettings.ActiveSettingIdx >= SETTINGS_COUNT) {
+         GlobalSettings.ActiveSettingIdx = 0;
+     }
+     GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[GlobalSettings.ActiveSettingIdx];
+ }
+ 
+ void SettingsSave(void) {
+ #if ENABLE_EEPROM_SETTINGS
+     WriteEEPBlock((uint16_t) &StoredSettings, &GlobalSettings, sizeof(SettingsType));
+ #endif
+ }
+ 
+ void SettingsCycle(void) {
++    bool HasCard = false;
++    for (uint8_t Card = 1; Card < SETTINGS_COUNT; Card++)
++        HasCard |= GlobalSettings.Settings[Card].Configuration != CONFIG_NONE;
++    if (!HasCard) {
++        SettingsSetActiveById(SETTINGS_FIRST);
++        SettingsReturnToReader();
++        LEDFeedback(true, 1);
++        return;
++    }
+     uint8_t i = SETTINGS_COUNT;
+     uint8_t SettingIdx = GlobalSettings.ActiveSettingIdx;
+ 
+     while (i-- > 0) {
+         /* Try to set one of the SETTINGS_COUNT following settings.
+          * But only set if it is not CONFIG_NONE. */
+         SettingIdx = (SettingIdx + 1) % SETTINGS_COUNT;
+ 
+         if (GlobalSettings.Settings[SettingIdx].Configuration != CONFIG_NONE) {
+             SettingsSetActiveById(INDEX_TO_SETTING(SettingIdx));
+             break;
+         }
+     }
+ }
+ 
++static void SettingsActivate(uint8_t SettingIdx) {
++    GlobalSettings.ActiveSettingIdx = SettingIdx;
++    GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[SettingIdx];
++
++    /* Recall new memory contents ( Moved this to allow for Access to new Memory in Application init())*/
++    MemoryRecall();
++
++    /* Settings have changed. Progress changes through system */
++    ConfigurationSetById(GlobalSettings.ActiveSettingPtr->Configuration, false);
++    LogSetModeById(GlobalSettings.ActiveSettingPtr->LogMode);
++
++
++    SETTING_UPDATE(GlobalSettings.ActiveSettingIdx);
++    SETTING_UPDATE(GlobalSettings.ActiveSettingPtr);
++}
++
+ bool SettingsSetActiveById(uint8_t Setting) {
+     if ((Setting >= SETTINGS_FIRST) && (Setting <= SETTINGS_LAST)) {
+         uint8_t SettingIdx = SETTING_TO_INDEX(Setting);
+ 
+         /* Break potentially pending timeout task (manual timeout) */
+         CommandLinePendingTaskBreak();
+ 
+         if (SettingIdx != GlobalSettings.ActiveSettingIdx) {
+             /* Store current memory contents permanently */
+             MemoryStore();
+ 
+-            GlobalSettings.ActiveSettingIdx = SettingIdx;
+-            GlobalSettings.ActiveSettingPtr = &GlobalSettings.Settings[SettingIdx];
+-
+-            /* Recall new memory contents ( Moved this to allow for Access to new Memory in Application init())*/
+-            MemoryRecall();
+-
+-            /* Settings have changed. Progress changes through system */
+-            ConfigurationSetById(GlobalSettings.ActiveSettingPtr->Configuration, false);
+-            LogSetModeById(GlobalSettings.ActiveSettingPtr->LogMode);
+-
+-
+-            SETTING_UPDATE(GlobalSettings.ActiveSettingIdx);
+-            SETTING_UPDATE(GlobalSettings.ActiveSettingPtr);
++            SettingsActivate(SettingIdx);
+         }
+ 
+         /* Notify LED. blink according to current setting */
+         LEDHook(LED_SETTING_CHANGE, LED_BLINK + SettingIdx);
+ 
+         return true;
+     } else {
+         return false;
+     }
++}
++
++/* The caller is already in slot 1 or has verified the current slot erased. */
++void SettingsReturnToReader(void) {
++    if (GlobalSettings.ActiveSettingIdx == 0 &&
++            GlobalSettings.Settings[0].Configuration == CONFIG_ISO14443A_READER)
++        return;
++    CommandLinePendingTaskBreak();
++    GlobalSettings.Settings[0].Configuration = CONFIG_ISO14443A_READER;
++    SettingsActivate(0);
++    SETTING_UPDATE(GlobalSettings.Settings[0].Configuration);
+ }
+ 
+ uint8_t SettingsGetActiveById(void) {
+     return INDEX_TO_SETTING(GlobalSettings.ActiveSettingIdx);
+ }
+ 
+ void SettingsGetActiveByName(char *SettingOut, uint16_t BufferSize) {
+     SettingOut[0] = SettingsGetActiveById() + '0';
+     SettingOut[1] = '\0';
+ }
+ 
+ bool SettingsSetActiveByName(const char *Setting) {
+     uint8_t SettingNr = Setting[0] - '0';
+ 
+     if (Setting[1] == '\0') {
+         LogEntry(LOG_INFO_SETTING_SET, Setting, 1);
+         return SettingsSetActiveById(SettingNr);
+     } else {
+         return false;
+     }
+--- a/Firmware/Chameleon-Mini/Settings.h
++++ b/Firmware/Chameleon-Mini/Settings.h
+@@ -56,26 +56,28 @@
+         case 1:
+             eeprom_update_byte((uint8_t *)EEAddr, *(uint8_t *)addr);
+             break;
+ 
+         case 2:
+             eeprom_update_word((uint16_t *)EEAddr, *(uint16_t *)addr);
+             break;
+ 
+         default:
+             eeprom_update_block((uint8_t *)addr, (uint8_t *)EEAddr, size);
+     }
+ #endif
+ }
+ 
+ #define SETTING_UPDATE(x)	SettingUpdate(&(x), sizeof(x))
+ 
+ void SettingsLoad(void);
+ void SettingsSave(void);
+ 
+ void SettingsCycle(void);
++/* Skip source storage only after a verified erase or when already in slot 1. */
++void SettingsReturnToReader(void);
+ bool SettingsSetActiveById(uint8_t Setting);
+ uint8_t SettingsGetActiveById(void);
+ void SettingsGetActiveByName(char *SettingOut, uint16_t BufferSize);
+ bool SettingsSetActiveByName(const char *Setting);
+ 
+ #endif /* SETTINGS_H_ */
+--- a/Firmware/Chameleon-Mini/Memory.c
++++ b/Firmware/Chameleon-Mini/Memory.c
+@@ -451,40 +451,41 @@
+         FRAMRead(expected, offset, sizeof(expected));
+         FlashRead(observed, FlashPlace(GlobalSettings.ActiveSettingIdx) + offset, sizeof(observed));
+         if (memcmp(expected, observed, sizeof(expected)) != 0) return false;
+     }
+     return true;
+ }
+ 
+ /* Only a verified erase releases a saved-card setting for standalone cloning. */
+ bool MemoryDeleteSlot(void) {
+     uint8_t Setting = GlobalSettings.ActiveSettingIdx;
+     if (Setting < MEMORY_FIRST_SETTING || Setting == 0 || Setting >= SETTINGS_COUNT)
+         return false;
+     ConfigurationEnum Previous = GlobalSettings.ActiveSettingPtr->Configuration;
+     ConfigurationSetById(CONFIG_NONE, false); /* stop the codec and cancel pending RF work */
+     MemoryClear();
+     if (!MemorySettingIsErased(Setting)) {
+         ConfigurationSetById(Previous, false);
+         return false;
+     }
+     SETTING_UPDATE(GlobalSettings.ActiveSettingPtr->Configuration);
++    SettingsReturnToReader();
+     return true;
+ }
+ 
+ bool MemoryUploadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount) {
+     if (BlockAddress >= MEMORY_SIZE_PER_SETTING) {
+         /* Prevent writing out of bounds by silently ignoring it */
+         return true;
+     } else {
+         /* Calculate bytes left in memory and start writing */
+         uint32_t BytesLeft = MEMORY_SIZE_PER_SETTING - BlockAddress;
+         ByteCount = MIN(ByteCount, BytesLeft);
+ 
+         /* Store to local memory */
+         FRAMWrite(Buffer, BlockAddress, ByteCount);
+ 
+         return true;
+     }
+ }
+ 
+ bool MemoryDownloadBlock(void *Buffer, uint32_t BlockAddress, uint16_t ByteCount) {
+--- a/Firmware/Chameleon-Mini/Button.c
++++ b/Firmware/Chameleon-Mini/Button.c
+@@ -169,41 +169,41 @@
+                 CodecReaderFieldStop();
+             }
+             break;
+         }
+ 
+         case BUTTON_ACTION_STORE_LOG: {
+             LogSRAMToFRAM();
+             break;
+         }
+ 
+         case BUTTON_ACTION_CLONE: {
+             CommandExecute("CLONE");
+             break;
+         }
+         case BUTTON_ACTION_CLONE_MFU: {
+             CommandExecute("CLONE_MFU");
+             break;
+         }
+ 
+         case BUTTON_ACTION_DELETE_SLOT: {
+-            LEDFeedback(MemoryDeleteSlot());
++            LEDFeedback(MemoryDeleteSlot(), 3);
+             break;
+         }
+ 
+         default:
+             break;
+ 
+     }
+ }
+ 
+ void ButtonInit(void) {
+     BUTTON_PORT.DIRCLR = BUTTON_MASK;
+     BUTTON_PORT.BUTTON_R_PINCTRL = PORT_OPC_PULLUP_gc;
+     BUTTON_PORT.BUTTON_L_PINCTRL = PORT_OPC_PULLUP_gc;
+ }
+ 
+ void ButtonTick(void) {
+     static uint8_t ButtonRPressTick = 0;
+     static uint8_t ButtonLPressTick = 0;
+     uint8_t ThisButtonState = ~BUTTON_PORT.IN;
+ 
+--- a/Firmware/Chameleon-Mini/LED.c
++++ b/Firmware/Chameleon-Mini/LED.c
+@@ -1,39 +1,48 @@
+ #include "LED.h"
+ #include "Settings.h"
+ #include "Map.h"
+ 
+ #include "Terminal/CommandLine.h"
+ #include "System.h"
+ 
+ #define BLINK_PRESCALER	1 /* x LEDTick(); */
+ 
+ LEDActionEnum LEDGreenAction = LED_NO_ACTION;
+ LEDActionEnum LEDRedAction = LED_NO_ACTION;
+ uint8_t LEDFeedbackTicks;
+ static uint8_t FeedbackMask, FeedbackPrevious;
+ 
+-void LEDFeedback(bool Success) {
++void LEDFeedback(bool Success, uint8_t Blinks) {
+     FeedbackPrevious = LED_PORT.OUT & LED_MASK;
++    /* Replace queued slot-number blinks, including one already in its on phase. */
++    if (LEDGreenAction >= LED_BLINK_1X && LEDGreenAction <= LED_BLINK_8X) {
++        LEDGreenAction = LED_NO_ACTION;
++        FeedbackPrevious &= ~LED_GREEN;
++    }
++    if (LEDRedAction >= LED_BLINK_1X && LEDRedAction <= LED_BLINK_8X) {
++        LEDRedAction = LED_NO_ACTION;
++        FeedbackPrevious &= ~LED_RED;
++    }
+     FeedbackMask = Success ? LED_GREEN : LED_RED;
+     LED_PORT.OUTCLR = LED_MASK;
+-    LEDFeedbackTicks = 7; /* six edges, then a tick to restore the previous steady state */
++    LEDFeedbackTicks = 2 * Blinks + 1; /* edges, then a tick to restore steady state */
+ }
+ 
+ static const MapEntryType PROGMEM LEDFunctionMap[] = {
+     { .Id = LED_NO_FUNC, 		.Text = "NONE" 				},
+     { .Id = LED_POWERED, 		.Text = "POWERED" 			},
+     { .Id = LED_TERMINAL_CONN, 	.Text = "TERMINAL_CONN"		},
+     { .Id = LED_TERMINAL_RXTX,	.Text = "TERMINAL_RXTX" 	},
+     { .Id = LED_SETTING_CHANGE,	.Text = "SETTING_CHANGE" 	},
+     { .Id = LED_MEMORY_STORED, 	.Text = "MEMORY_STORED"		},
+     { .Id = LED_MEMORY_CHANGED,	.Text = "MEMORY_CHANGED"	},
+     { .Id = LED_CODEC_RX,		.Text = "CODEC_RX"			},
+     { .Id = LED_CODEC_TX,		.Text = "CODEC_TX"			},
+     { .Id = LED_FIELD_DETECTED,	.Text = "FIELD_DETECTED"	},
+     { .Id = LED_LOG_MEM_FULL,	.Text = "LOGMEM_FULL"		},
+ };
+ 
+ INLINE void Tick(uint8_t Mask, LEDActionEnum *Action) {
+     static uint8_t LEDRedBlinkPrescaler = 0;
+     static uint8_t LEDGreenBlinkPrescaler = 0;
+     uint8_t *BlinkPrescaler = (Action == &LEDGreenAction) ? &LEDGreenBlinkPrescaler : &LEDRedBlinkPrescaler;
+--- a/Firmware/Chameleon-Mini/LED.h
++++ b/Firmware/Chameleon-Mini/LED.h
+@@ -44,29 +44,29 @@
+     LED_NO_ACTION = 0x00,
+     LED_OFF = 0x10,
+     LED_ON = 0x11,
+     LED_TOGGLE = 0x12,
+     LED_PULSE = 0x13,
+     LED_BLINK = 0x20,
+     LED_BLINK_1X = 0x20,
+     LED_BLINK_2X, /* Have to be sequentially ordered */
+     LED_BLINK_3X,
+     LED_BLINK_4X,
+     LED_BLINK_5X,
+     LED_BLINK_6X,
+     LED_BLINK_7X,
+     LED_BLINK_8X,
+ } LEDActionEnum;
+ 
+ 
+ 
+ void LEDInit(void);
+ void LEDTick(void);
+-/* Three green blinks for success, three red for failure; independent of LED functions. */
+-void LEDFeedback(bool Success);
++/* Internal callers use one idle blink or three result blinks, independent of LED functions. */
++void LEDFeedback(bool Success, uint8_t Blinks);
+ 
+ void LEDGetFuncList(char *List, uint16_t BufferSize);
+ void LEDSetFuncById(uint8_t Mask, LEDHookEnum Func);
+ void LEDGetFuncByName(uint8_t Mask, char *Function, uint16_t BufferSize);
+ bool LEDSetFuncByName(uint8_t Mask, const char *Function);
+ 
+ #endif /* LED_H */

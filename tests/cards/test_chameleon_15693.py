@@ -20,7 +20,7 @@ READER_FRAME, CARD_FRAME, SENT = 0x44, 0x46, 0x41
 DATA = 0x110
 
 
-def vicinity(card, blocks=28, size=4, info=0x8F, afi=0x10, locks=0, form=1, uid=UID):
+def vicinity(card, blocks=28, size=4, info=0x8F, afi=0x10, locks=0, form=2, uid=UID):
     card.load(uid + bytes([0x5A, afi, blocks - 1, size - 1, 0x01, info, locks, form]))
     card.load(bytes([1, 0, 1]), 0x12) # blocks 2 and 4 are locked
     card.load(bytes(i * 7 & 0xFF for i in range(blocks * size)), DATA)
@@ -184,7 +184,7 @@ class Vicinity(Firmware):
         self.assertEqual(ask(iso(0x02, 0x28)), iso(0))
         self.assertEqual(ask(iso(0x02, 0x27, 0x45)), iso(1, 0x12))
         self.assertEqual(ask(iso(0x02, 0x29, 0x77)), iso(0))
-        self.assertEqual(card.data(0, 16), UID + bytes([0x77, 0x44, 27, 3, 1, 0x8F, 1, 1]))
+        self.assertEqual(card.data(0, 16), UID + bytes([0x77, 0x44, 27, 3, 1, 0x8F, 1, 2]))
         card.lib.read_only(1)
         self.assertEqual(ask(iso(0x02, 0x21, 5, new)), iso(1, 0x13))
         self.assertEqual(ask(iso(0x02, 0x29, 0x78)), iso(1, 0x13))
@@ -320,6 +320,10 @@ class Clone(Firmware):
                 want[9] = 0 # the family was not told
             if not want[13] & 8:
                 want[12] = 0
+            blocks = settings.get('blocks', 28)
+            want[16 + blocks:DATA] = b'\x80' * (256 - blocks)
+            if not want[13] & 4:
+                want[16:16 + blocks] = b'\x40' * blocks # lock status was not read
             self.assertEqual(reader.slot(2, 0, DATA + size), want)
             self.assertEqual(reader.slot(2, DATA + size, 100), bytes(100))
             self.assertEqual(reader.lib.slot_type(2), card_type('ISO15693'))
@@ -335,7 +339,8 @@ class Clone(Firmware):
         shown = CSN + SECURED + bytes.fromhex('FEFFFFFFFFFFFFFF')
         self.assertEqual(reader.slot(2, 0, 8192), shown + b'\xff' * (8192 - len(shown)))
         self.assertEqual(reader.lib.slot_type(2), card_type('ICLASS'))
-        self.assertEqual(world.clone(), (True, True, 3)) # the next free slot
+        self.assertEqual(world.clone(), (True, False, 2)) # identical acquired image, no new slot
+        self.assertEqual(reader.lib.slot_type(3), 0)
 
     def test_nothing_is_stored_without_a_card_or_a_free_slot(self):
         self.assertEqual(self.world().clone(), (False, False, 0))

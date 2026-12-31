@@ -1,6 +1,7 @@
 # Unpacks the headers and the compiler and gets the kernel source
 set -e
 . "$(dirname "$0")/kernel.sh"
+workspace_lock
 TOOL_PATH=$PATH
 export PATH="$HOST_PATH"
 cd "$W"

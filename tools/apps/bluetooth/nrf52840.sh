@@ -36,21 +36,13 @@ setup() { # ModemManager would send modem commands to the dongle's USB serial po
 remove() { rm -f "${RULE:?}" && udevadm control --reload; }
 
 need_whad() { [ -x /opt/whad/bin/wsniff ] || { echo "WHAD is not installed. Run tools/install.sh again."; return 3; }; }
-need_dongle() {
-	need_whad || return
-	echo "Looking for the dongle ..." >&2
-	python3 "$DIR/lib/bluetooth/port.py" # whadup and wsniff open and close the port
-	/opt/whad/bin/whadup 2>/dev/null | grep -q uart0 && return
-	echo "No nRF52840 with the firmware ButteRFly was found. Connect the dongle. To write the firmware: sudo python3 /opt/e104-bt5040u/flash.py"
-	return 3
-}
 
 run() {
 	export OUT
 	case "$1" in
 	'') ;;
 	scan) [ $# = 1 ] || { echo "use: dkit nrf52840 scan"; return 2; }
-	      need_dongle || return
+	      need_whad || return
 	      trap : INT
 	      /opt/whad/bin/python "$APP_DIR/nrf52840.py" uart0 "$OUT"; return;;
 	analyze) [ $# -le 2 ] || { echo "use: dkit nrf52840 analyze [recording.pcap]"; return 2; }
@@ -76,15 +68,15 @@ run() {
 	6) python3 "$DIR/lib/bluetooth/ble_record.py" "$OUT"; return;;
 	*) stop "There is no $m.";;
 	esac
-	need_dongle || return
 	echo "Starting, the first time this takes up to half a minute. Ctrl+C ends it."
 	trap : INT
 	case "$m" in
 	''|1) /opt/whad/bin/python "$APP_DIR/nrf52840.py" uart0 "$OUT";;
 	2) tracked bluetooth; record ble; f="$F.pcap"
-	   /opt/whad/bin/wsniff -i uart0 -o "$f" ble -f; echo; echo "Saved: $f"
+	   python3 "$DIR/lib/bluetooth/radio.py" --sniff "$f" || return $?
+	   echo; echo "Saved: $f"
 	   python3 "$DIR/lib/bluetooth/ble_record.py" "$f";;
-	3) /opt/whad/bin/wsniff -i uart0 ble -a;;
+	3) python3 "$DIR/lib/bluetooth/radio.py" --sniff;;
 	4) /opt/whad/bin/python "$APP_DIR/nrf52840.py" --trackers uart0 "$OUT";;
 	7) /opt/whad/bin/python "$APP_DIR/nrf52840.py" --menu "$OUT";;
 	esac

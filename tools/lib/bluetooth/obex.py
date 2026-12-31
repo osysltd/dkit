@@ -7,6 +7,7 @@ import stat
 
 from lib.bluetooth import gatt
 from lib.bluetooth.bluez_backend import PROPERTIES, BusError
+from lib.bluetooth.problems import Problem
 
 OBEX, CLIENT, TRANSFER = 'org.bluez.obex', 'org.bluez.obex.Client1', 'org.bluez.obex.Transfer1'
 SESSION, BOOK, MESSAGES = 'org.bluez.obex.Session1', 'org.bluez.obex.PhonebookAccess1', 'org.bluez.obex.MessageAccess1'
@@ -51,26 +52,48 @@ class Connection:
         if self.adapter:
             options['Source'] = self.bus.variant('s', self.adapter)
         self.stop = self.bus.listen(OBEX, PROPERTIES, 'PropertiesChanged', self.changed)
-        call = self.bus.start(OBEX, '/org/bluez/obex', CLIENT, 'CreateSession', '(sa{sv})', self.address, options, seconds=self.seconds)
         try:
+            call = self.bus.start(OBEX, '/org/bluez/obex', CLIENT, 'CreateSession', '(sa{sv})', self.address, options, seconds=self.seconds)
             if not self.bus.wait(self.seconds, lambda: call.done):
                 call.cancel()
                 raise gatt.NoAnswer
             self.path = call.result()[0]
-        except BusError as e:
-            self.stop()
-            raise translated(e) from e
-        except BaseException:
-            self.stop()
+        except BaseException as primary:
+            try:
+                self.stop()
+            except Exception as cleanup:
+                if not isinstance(primary, Exception) or isinstance(primary, EOFError):
+                    primary.bluetooth_cleanup_failure = 'obex_session'
+                    raise primary from cleanup
+                failed = Problem('The failed OBEX session could not be released.', 'obex_cleanup_failed')
+                failed.bluetooth_cleanup_failure = 'obex_session'
+                raise failed from primary
+            if isinstance(primary, BusError):
+                raise translated(primary) from primary
             raise
         return self
 
-    def __exit__(self, *_):
-        self.stop()
+    def __exit__(self, _kind, primary, _trace):
+        cleanup = None
+        try:
+            self.stop()
+        except Exception as error:
+            cleanup = error
         try:
             self.bus.call(OBEX, '/org/bluez/obex', CLIENT, 'RemoveSession', '(o)', self.path)
-        except BusError:
-            pass # it has ended by itself
+        except BusError as error:
+            if error.name not in ('DoesNotExist', 'UnknownObject', 'ServiceUnknown', 'NameHasNoOwner'):
+                cleanup = cleanup or error
+        except Exception as error:
+            cleanup = cleanup or error
+        if cleanup is not None:
+            if primary is not None and (not isinstance(primary, Exception) or isinstance(primary, EOFError)):
+                primary.bluetooth_cleanup_failure = 'obex_session'
+                raise primary from cleanup
+            failed = Problem('The OBEX session could not be released.', 'obex_cleanup_failed')
+            failed.bluetooth_cleanup_failure = 'obex_session'
+            cause = primary if primary is not None else cleanup
+            raise failed from cause
 
     def changed(self, path, values):
         if values[0] == TRANSFER:

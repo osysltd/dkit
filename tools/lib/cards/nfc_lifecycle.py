@@ -79,8 +79,14 @@ class ScreenInhibitor:
             self.close()
         except Exception as cleanup_error:
             if kind is None:
+                cleanup_error.reader_cleanup = 'failed'
+                cleanup_error.reader_cleanup_only = True
                 raise
-            print(str(cleanup_error), file=sys.stderr)
+            error.reader_cleanup = 'failed'
+            try:
+                print(str(cleanup_error), file=sys.stderr)
+            except Exception:
+                pass  # The primary already carries the failed cleanup outcome.
         return False
 
 
@@ -115,7 +121,7 @@ class Lease:
 
     def previous(self):
         try:
-            descriptor = os.open(self.state_path, os.O_RDONLY | os.O_NOFOLLOW)
+            descriptor = os.open(self.state_path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         except FileNotFoundError:
             return None
         with os.fdopen(descriptor, 'rb') as file:
@@ -134,8 +140,8 @@ class Lease:
                      and state['changed'] is not state['initial']
                      and isinstance(state['sessions'], list) and len(state['sessions']) <= 1024
                      and all(isinstance(item, str) and session.ID.fullmatch(item) for item in state['sessions'])
-                     and isinstance(state['writer'], dict))
-        except (ValueError, TypeError):
+                     and session.valid_writer(state['writer']))
+        except (ValueError, TypeError, RecursionError):
             valid = False
         if not valid:
             raise RecoveryRequired('NFC recovery state is damaged; no hardware was changed')
@@ -158,23 +164,39 @@ class Lease:
 
     def __enter__(self):
         self.lock()
+        self.state = None
         try:
             if self.previous() is not None:
                 raise RecoveryRequired('an earlier NFC operation needs dkit cards recover --backend nfcd')
+            writer = session.writer()
+            if not session.valid_writer(writer):
+                raise RecoveryRequired('NFC owner identity is unavailable')
             initial = self.power()
-            self.state = {'schema_version': 1, 'owner': secrets.token_hex(16), 'writer': session.writer(),
+            self.state = {'schema_version': 1, 'owner': secrets.token_hex(16), 'writer': writer,
                           'identity': self.identity, 'root': self.root, 'initial': initial,
                           'changed': not initial, 'sessions': []}
-            self.save() # Persist restoration intent before changing power.
+            try:
+                self.save()  # Persist restoration intent before changing power.
+            except BaseException as error:
+                # replace() may have published the marker before its directory sync failed.
+                # We do not own any power change yet.
+                attempted, self.state = self.state, None
+                try:
+                    if self.previous() == attempted:
+                        self.discard()
+                except Exception:
+                    error.reader_cleanup = 'failed'
+                raise
             if not initial:
                 self.set_power(True)
                 if not self.power():
                     raise RuntimeError('NFC did not switch on')
             return self
         except BaseException:
-            if self.state is not None:
-                self.finish()
-            self.unlock()
+            if self.state is None:
+                self.unlock()
+            else:
+                self.__exit__(*sys.exc_info())
             raise
 
     def track(self, record):
@@ -213,8 +235,11 @@ class Lease:
                 try:
                     self.screen.close()
                 except Exception as error:
-                    print(str(error), file=sys.stderr)
                     errors.append(error)
+                    try:
+                        print(str(error), file=sys.stderr)
+                    except Exception:
+                        pass  # Failure is retained even when diagnostics cannot be written.
             status = 'failed' if errors else 'restored'
             try:
                 session.settle(self.root, 'nfc', status, self.state['owner'], self.state['sessions'])
@@ -226,7 +251,10 @@ class Lease:
                 except Exception as error:
                     errors.append(error)
             if errors:
-                print('NFC cleanup failed; recovery is still pending.', file=sys.stderr)
+                try:
+                    print('NFC cleanup failed; recovery is still pending.', file=sys.stderr)
+                except Exception:
+                    pass  # The recovery record and failed return value are authoritative.
             return not errors
         finally:
             apdu.CURRENT_BUDGET.reset(token)

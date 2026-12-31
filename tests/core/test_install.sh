@@ -37,7 +37,7 @@ again
 mkdir "$T/src/lib/reports/deep"; mv "$T/src/lib/bluetooth/ble_record.py" "$T/src/lib/reports/deep/"
 : > "$T/src/lib/reports/deep/__init__.py"
 sed -i 's/from lib.bluetooth import ble_record, lifecycle, privileged/from lib.reports.deep import ble_record\nfrom lib.bluetooth import lifecycle, privileged/' "$T/src/lib/bluetooth/capture.py"
-sed -i 's/from lib.bluetooth import ble, ble_record, port/from lib.reports.deep import ble_record\nfrom lib.bluetooth import ble, port/; s/from lib.bluetooth.ble_record import address/from lib.reports.deep.ble_record import address/' "$T/src/lib/bluetooth/radio.py"
+sed -i 's/from lib.bluetooth import ble, ble_record, /from lib.reports.deep import ble_record\nfrom lib.bluetooth import ble, /; s/from lib.bluetooth.ble_record import address/from lib.reports.deep.ble_record import address/' "$T/src/lib/bluetooth/radio.py"
 sed -i 's/parents\[2\]/parents[3]/' "$T/src/lib/reports/deep/ble_record.py"
 stage_from "$T/src" reports
 status=$?; is "the moved module stages successfully" "$status" 0

@@ -125,9 +125,15 @@ def recovery():
     if backend is None:
         return BACK
     if backend == 'inventory':
-        return ['recover', '--backend', 'pcsc', '--inventory']
-    arguments = ['recover', '--backend', backend]
-    selector(arguments, backend)
+        arguments = ['recover', '--backend', 'pcsc', '--inventory']
+    else:
+        arguments = ['recover', '--backend', backend]
+        selector(arguments, backend)
+    if backend != 'nfcd':
+        print('Inspection preserves pending state. Consented recovery may restore saved Chameleon slot state '
+              'or probe the selected PC/SC resource without APDUs; live owners remain protected.')
+        if input('Type yes to allow pending recovery changes, Enter to inspect only: ').strip().lower() == 'yes':
+            arguments.append('--allow-state-change')
     return arguments
 
 

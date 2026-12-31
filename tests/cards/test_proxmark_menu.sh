@@ -8,7 +8,7 @@ mkdir -p "$T/pm3/bin" "$T/out/proxmark3"
 cat > "$T/pm3/bin/proxmark3" <<'CLIENT'
 #!/bin/bash
 echo "$*" >> "$LOG"
-[ -n "$FAIL" ] && [ "$FAIL" = "${*: -1}" ] && exit 1
+[ -n "$FAIL" ] && [ "$FAIL" = "${*: -1}" ] && exit "${CLIENT_CODE:-1}"
 case "${*: -1}" in "emv scan"*) echo '{}' > emv-scan.json;; esac
 exit 0
 CLIENT
@@ -22,6 +22,7 @@ data_folder() { :; }
 tracked() { echo "$1" > "$T/domain"; }
 stop() { echo "$*"; exit 9; }
 ask() { local a; read -r a; echo "$a"; }
+mktemp() { [ "${FAIL_MARKER:-no}" != yes ] || return 1; command mktemp "$@"; }
 menu() { # menu answers on stdin: capture the client calls, the exit code and the kept files
 	: > "$LOG"; rm -f "$OUT/proxmark3/"*; touch -d '1 minute ago' "$OUT/proxmark3"
 	( cd "$OUT/proxmark3" || exit 1
@@ -58,4 +59,27 @@ expect "a failed save is an error" "$CODE" 1
 
 menu 5
 expect "the other menu entries are left intact" "$(cat "$LOG")" "/dev/ttyTEST -c hw version"
+
+for operation in '1:hf search' '2:lf search' '4:/dev/ttyTEST' '5:hw version'; do
+	for code in 1 4 130; do
+		FAIL="${operation#*:}" CLIENT_CODE="$code" menu "${operation%%:*}"
+		expect "menu ${operation%%:*} preserves client status $code" "$CODE" "$code"
+	done
+done
+FAIL_MARKER=yes menu 1
+expect "a failed recording marker prevents the client from starting" "$(cat "$LOG")" ""
+expect "a failed recording marker fails the operation" "$CODE" 1
+
+pm3_flash() { echo "$1" > "$T/flash-port"; return "${FLASH_CODE:-0}"; }
+for code in 0 1 4 130; do
+	FLASH_CODE="$code" menu 6
+	expect "firmware dispatch preserves status $code" "$CODE" "$code"
+	expect "firmware dispatch uses the selected port" "$(cat "$T/flash-port")" /dev/ttyTEST
+done
+for operation in 'emv reader' 'emv scan --qvsdc'; do
+	for code in 4 130; do
+		FAIL="$operation" CLIENT_CODE="$code" menu 7 yes
+		expect "EMV dispatch preserves $operation status $code" "$CODE" "$code"
+	done
+done
 exit "$FAILED"

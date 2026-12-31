@@ -77,7 +77,12 @@ def fixture(mode, path, descriptor):
         peer.sendall(struct.pack('!I', ipc.MAX_PACKET + 1))
         time.sleep(2)
         return 1
-    return ipc.serve(peer)
+    if mode == 'inventory_cleanup':
+        ipc.Native.close = lambda self: ['FixtureCleanupFailed']
+    code = ipc.serve(peer)
+    if mode == 'exit_delay':
+        time.sleep(.2) # close acknowledgement precedes process exit
+    return code
 
 
 def abandoned_owner(folder, mode, path):
@@ -109,13 +114,18 @@ class Worker(unittest.TestCase):
         self.log = self.folder / 'events'
         self.mode = 'normal'
         self.children = []
-        self.patcher = patch.object(pcsc, '_spawn_worker', self.spawn)
+        self.prepare_delay, self.prepare_until = 0, None
+        self.started_at = self.ready_at = None
+        self.patcher = patch.object(pcsc, '_spawn_worker', self.start_worker)
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
-        grace = patch.object(pcsc, 'STOP_GRACE', .12)
-        grace.start()
-        self.addCleanup(grace.stop)
         self.addCleanup(self.reap)
+
+    def start_worker(self, descriptor, lease):
+        self.started_at = time.monotonic()
+        child = self.spawn(descriptor, lease)
+        self.ready_at = time.monotonic() # actual outer return, including wrapped fixture preparation
+        return child
 
     def spawn(self, descriptor, lease):
         child = subprocess.Popen([sys.executable, __file__, '--fixture', self.mode, str(self.log),
@@ -125,7 +135,13 @@ class Worker(unittest.TestCase):
         end = time.monotonic() + 5
         while time.monotonic() < end:
             if any(row[0] == child.pid and row[1] == 'ready' for row in self.events(include_ready=True)):
-                return child
+                if self.prepare_delay:
+                    time.sleep(self.prepare_delay)
+                while self.prepare_until is not None and time.monotonic() < self.prepare_until:
+                    time.sleep(.005)
+                if time.monotonic() < end:
+                    return child
+                break
             if child.poll() is not None:
                 raise RuntimeError('fixture worker exited before ready')
             time.sleep(.005)
@@ -196,6 +212,15 @@ class Worker(unittest.TestCase):
         self.assertEqual([row[1] for row in self.events()], ['inventory'])
         self.assertNotIn('smartcard.System', sys.modules)
 
+    def test_inventory_cleanup_failure_has_explicit_failed_outcome(self):
+        self.mode = 'inventory_cleanup'
+        with self.assertRaises(pcsc.TransportError) as caught:
+            pcsc.inventory(lock_dir=self.folder)
+        self.assertEqual(getattr(caught.exception, 'pcsc_cleanup', {}).get('status'), 'failed')
+        self.assertIn('NativeCleanupFailed', caught.exception.pcsc_cleanup['errors'])
+        self.assertTrue(list(self.folder.glob('*.json')))
+        self.assertTrue(all(child.poll() is not None for child in self.children))
+
     def test_inventory_sentinel_cannot_select_a_real_reader(self):
         with self.assertRaises(ValueError):
             pcsc.Connection(pcsc.INVENTORY, lock_dir=self.folder)
@@ -210,40 +235,50 @@ class Worker(unittest.TestCase):
 
     def test_every_native_stage_has_finite_deadline_and_quarantine(self):
         for operation in ('inventory', 'create', 'connect', 'reconnect', 'transmit', 'getATR', 'getProtocol', 'control'):
-            with self.subTest(operation=operation), tempfile.TemporaryDirectory(dir=self.folder) as folder:
-                self.mode = 'block:' + operation
-                start = time.monotonic()
-                card = None
-                try:
-                    with self.assertRaises(pcsc.Deadline):
-                        if operation == 'inventory':
-                            pcsc.inventory(timeout=.8, lock_dir=folder)
-                        else:
-                            card = pcsc.Connection('fixture', timeout=.8, lock_dir=folder)
-                            card._channel.timeout = .15
-                            card.connect()
-                            if operation == 'reconnect': card.reconnect()
-                            if operation == 'transmit': card.transmit([0])
-                            if operation == 'getATR': card.getATR()
-                            if operation == 'getProtocol': card.getProtocol()
-                            if operation == 'control': card.control(1, [])
-                finally:
-                    if card:
-                        with self.assertRaises(pcsc.TransportError): card.release()
-                self.assertLess(time.monotonic() - start, 2)
-                self.assertIn(operation, [row[1] for row in self.events()])
-                self.assertTrue(list(Path(folder).glob('*.json')))
-                with self.assertRaises(pcsc.Busy):
-                    pcsc.Lease(pcsc.INVENTORY if operation == 'inventory' else 'fixture', lock_dir=folder)
+            with self.subTest(operation=operation):
+                self.assert_native_stage(operation)
+
+    def assert_native_stage(self, operation):
+        # Only deliberately blocked native calls use a shortened abort grace.
+        with tempfile.TemporaryDirectory(dir=self.folder) as folder, patch.object(pcsc, 'STOP_GRACE', .12):
+            self.mode = 'block:' + operation
+            self.ready_at = None
+            card = None
+            try:
+                with self.assertRaises(pcsc.Deadline):
+                    if operation == 'inventory':
+                        pcsc.inventory(timeout=.8, lock_dir=folder)
+                    else:
+                        card = pcsc.Connection('fixture', timeout=.8, lock_dir=folder)
+                        card._channel.timeout = .15
+                        card.connect()
+                        if operation == 'reconnect': card.reconnect()
+                        if operation == 'transmit': card.transmit([0])
+                        if operation == 'getATR': card.getATR()
+                        if operation == 'getProtocol': card.getProtocol()
+                        if operation == 'control': card.control(1, [])
+            finally:
+                if card:
+                    with self.assertRaises(pcsc.TransportError): card.release()
+            # Fixture interpreter preparation has its own five-second bound.
+            # This interval covers the selected native request and bounded cleanup.
+            self.assertIsNotNone(self.ready_at)
+            self.assertLess(time.monotonic() - self.ready_at, 2)
+            self.assertIn(operation, [row[1] for row in self.events()])
+            self.assertTrue(list(Path(folder).glob('*.json')))
+            with self.assertRaises(pcsc.Busy):
+                pcsc.Lease(pcsc.INVENTORY if operation == 'inventory' else 'fixture', lock_dir=folder)
+
+    def test_slow_fixture_preparation_does_not_consume_native_stage_budget(self):
+        self.prepare_delay = 1.2
+        self.assert_native_stage('inventory')
 
     def test_late_reply_is_not_returned_but_proved_cleanup_can_clear_state(self):
         self.mode = 'delay:transmit'
         with self.open(timeout=2) as card:
             card.connect()
             card._channel.timeout = .15
-            # Long enough for the native call to finish during bounded cleanup.
-            with patch.object(pcsc, 'STOP_GRACE', .5):
-                with self.assertRaises(pcsc.Deadline): card.transmit([7])
+            with self.assertRaises(pcsc.Deadline): card.transmit([7])
             with self.assertRaises(pcsc.TransportError): card.getATR()
         self.assertEqual(card.cleanup, 'restored')
         self.assertFalse(list(self.folder.glob('*.json')))
@@ -284,8 +319,27 @@ class Worker(unittest.TestCase):
         self.assertFalse(any(row[1] == 'disconnect' for row in self.events()))
         self.assertEqual(card.cleanup, 'failed')
 
+    def test_expired_deadline_prevents_worker_start(self):
+        with self.assertRaises(pcsc.Deadline):
+            self.open(deadline=time.monotonic() - 1)
+        self.assertEqual(self.children, [])
+        self.assertFalse(list(self.folder.glob('*.json')))
+
+    def test_constructor_deadline_expiring_during_preparation_prevents_native_calls(self):
+        deadline = time.monotonic() + 1.5
+        self.prepare_until = deadline + .01
+        with self.assertRaises(pcsc.Deadline):
+            self.open(deadline=deadline)
+        self.assertLess(self.started_at, deadline, 'deadline must be valid at worker start')
+        self.assertGreater(self.ready_at, deadline, 'deadline must expire during preparation')
+        self.assertEqual(self.events(), [], 'no inventory, create or other native operation may start')
+        self.assertEqual(len(self.children), 1)
+        self.assertEqual(self.children[0].poll(), 0)
+        self.assertFalse(list(self.folder.glob('*.json')))
+
     def test_absolute_and_apdu_deadlines_prevent_native_send(self):
-        with self.open(deadline=time.monotonic() + 1) as card:
+        # Expire the request after setup, independently of interpreter startup time.
+        with self.open() as card:
             card.connect()
             card._channel.deadline = time.monotonic() - 1
             with self.assertRaises(pcsc.Deadline): card.transmit([0])
@@ -299,6 +353,7 @@ class Worker(unittest.TestCase):
                 with self.assertRaises(apdu.Cancelled): card.transmit([0])
             finally:
                 apdu.CURRENT_BUDGET.reset(token)
+        self.assertFalse(any(row[1] == 'transmit' for row in self.events()))
 
     def test_cleanup_failure_preserves_primary_and_quarantine(self):
         self.mode = 'error:disconnect'
@@ -329,6 +384,7 @@ class Worker(unittest.TestCase):
         finally:
             close()
 
+    @patch.object(pcsc, 'STOP_GRACE', .12)
     def test_hanging_cleanup_is_bounded_and_never_restored(self):
         self.mode = 'block:disconnect'
         card = self.open()
@@ -358,9 +414,14 @@ class Worker(unittest.TestCase):
         with self.open(): pass
 
     def test_handoff_failure_marker_is_not_hidden_by_connection_release(self):
+        self.mode = 'exit_delay'
         card = self.open()
         card.connect()
         card.handoff()
+        self.assertEqual(card._channel.process.returncode, 0)
+        self.assertEqual((card.cleanup, card.cleanup_errors), ('restored', ()))
+        self.assertIsNotNone(card.lease.fd, 'handoff must retain the reader lock')
+        self.assertFalse(card.lease.path.exists(), 'verified worker cleanup clears its marker')
         card.lease.begin() # an external native owner failed to confirm cleanup
         with self.assertRaises(pcsc.TransportError): card.release()
         self.assertEqual(card.cleanup, 'failed')

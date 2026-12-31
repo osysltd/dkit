@@ -143,7 +143,10 @@ export. If a patch no longer fits, it stops and shows where.
 - `patches/wpa3-version.patch` – recognize the WPA3 version flag in the existing RSN path
 - [`../toolchain`](../toolchain) – version of the kernel, compiler, headers and source, for all drivers
 - `build/01` to `04` – source tree, headers, patch, build; `05` compares the result with the
-  stock driver, built the same way as `stock` before the patch
+  stock driver, built the same way as `stock` before the patch. `05-inspect.sh`
+  accepts no arguments and publishes no module. It reports symbols, imports,
+  metadata, checksums and compiler warnings, and fails on missing kernel exports
+  or failed producers. Checked replacement belongs to `drivers/build-all.sh --update`.
 - `build/patch.js` – the Node entry point for a clean source tree. It delegates
   to the checked Bash script and requires the same Linux or WSL environment.
 
