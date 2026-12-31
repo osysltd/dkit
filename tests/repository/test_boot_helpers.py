@@ -9,7 +9,7 @@ import sys
 import tarfile
 import tempfile
 
-SOURCE = (pathlib.Path(__file__).resolve().parents[2] / 'install-droidian-x23.sh').read_text()
+SOURCE = (pathlib.Path(__file__).resolve().parents[2] / 'install-droidian.sh').read_text()
 
 
 def helper(name):
@@ -27,7 +27,7 @@ def put(path, text):
 with tempfile.TemporaryDirectory() as temporary:
     base = pathlib.Path(temporary)
     script = base / 'backup.py'
-    put(script, helper('x23-backup'))
+    put(script, helper('dkit-backup'))
     root = base / 'root'
     put(root / 'proc/bootconfig', 'androidboot.serialno = "AB12"\n')
     put(root / 'proc/cmdline', 'quiet splash\n')
@@ -102,7 +102,7 @@ print('Backup verifies manifests and identities, preserves existing data and rej
 with tempfile.TemporaryDirectory() as temporary:
     base = pathlib.Path(temporary)
     script = base / 'wait.sh'
-    put(script, helper('x23-wait-sim'))
+    put(script, helper('dkit-wait-sim'))
     put(base / 'clock', '0')
     put(base / 'bin/awk', '#!/bin/sh\ncat "$CLOCK"\n')
     put(base / 'bin/gdbus', '''#!/bin/sh
@@ -141,10 +141,10 @@ def setup_fixture(base, failure=''):
     put(root / 'dev/dm-0', 'lv')
     (root / 'dev/droidian').mkdir()
     (root / 'dev/droidian/droidian-rootfs').symlink_to('../dm-0')
-    put(root / 'usr/local/sbin/x23-backup', helper('x23-backup'))
-    body = helper('x23-setup')
+    put(root / 'usr/local/sbin/dkit-backup', helper('dkit-backup'))
+    body = helper('dkit-setup')
     body = re.sub(r'/(?:var/lib/|usr/lib/|lib/systemd/|etc/|sys/|dev/droidian/|dev/mmcblk0p)', lambda m: str(root) + m[0], body)
-    body = body.replace('/usr/local/sbin/x23-backup capture', str(root / 'usr/local/sbin/x23-backup') + ' capture ' + str(root))
+    body = body.replace('/usr/local/sbin/dkit-backup capture', str(root / 'usr/local/sbin/dkit-backup') + ' capture ' + str(root))
     put(base / 'setup.sh', body)
     put(base / 'extents', '5')
     put(base / 'pvsize', '536870912' if failure == 'pvresize' else '1072693248')
@@ -179,10 +179,10 @@ for failure in ('', 'pvs', 'lvs', 'findmnt', 'vgs', 'lvextend', 'systemd-growfs'
         root, env, command = setup_fixture(base, failure)
         r = subprocess.run(command, env=env, capture_output=True, text=True)
         assert r.returncode == 0, (failure, r.stderr)
-        ready = root / 'var/lib/x23/ready'
+        ready = root / 'var/lib/dkit/first-boot/ready'
         assert ready.exists() == (not failure), (failure, r.stdout, r.stderr, (base / 'calls').read_text())
         assert (root / 'var/lib/dkit/backup/AB12/backup.tar.gz').exists(), (failure, r.stdout, r.stderr)
-        assert (root / 'var/lib/x23/held').exists(), (failure, r.stdout, r.stderr)
+        assert (ready.parent / 'held').exists(), (failure, r.stdout, r.stderr)
         if not failure:
             calls = (base / 'calls').read_text()
             r = subprocess.run(command, env=env, capture_output=True, text=True)

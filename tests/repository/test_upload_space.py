@@ -19,7 +19,7 @@ foreach ($name in 'Droidian ZIP','Volla ZIP','userdata.img','boot.img','vendor_b
     $records[$name] = @{bytes=[long]$i}; $i++
 }
 $need = Get-UploadRequirement $records 10
-Must ($need -eq (256MB + 31)) 'complete peak counts tree, both archives, all images and reserve'
+Must ($need -eq (256MB + 41)) 'complete peak counts the tree and its bundle, both downloads, all images and reserve'
 Must ((Get-UploadRequirement $records 0 -ImagesOnly) -eq (256MB + 18)) 'expansion excludes archives already occupying disk'
 function Get-AvailableBytes([string]$Path) { return $script:free }
 foreach ($script:free in ([long]$need, [long]($need + 1))) {
@@ -39,7 +39,7 @@ $root = Join-Path $PWD 'inventory'
 [void][IO.Directory]::CreateDirectory($root)
 $empty = Get-PreviousOutputs $root
 Must ($empty.Count -eq 0 -and $empty.Bytes -eq 0) 'empty inventory'
-foreach ($name in '.upload-previous-a','.upload-previous-b','.upload-work-active','droidian','unrelated') {
+foreach ($name in '.upload-previous-a','.upload-previous-b','.upload-work-active','.upload','unrelated') {
     $directory = Join-Path $root $name
     [void][IO.Directory]::CreateDirectory($directory)
     [IO.File]::WriteAllBytes((Join-Path $directory 'data'), [byte[]](1,2,3))

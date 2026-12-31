@@ -6,6 +6,7 @@ import re
 import shutil
 import struct
 import subprocess
+import tarfile
 import tempfile
 import zipfile
 
@@ -72,22 +73,26 @@ with tempfile.TemporaryDirectory(prefix='.upload-test-', dir=ROOT) as folder:
         shutil.copyfile(os.environ['DKIT_TEST_UPLOAD_SOURCE'], repo / 'Prepare-Upload.ps1')
     shutil.copyfile(ROOT / '.gitattributes', repo / '.gitattributes')
     (repo / '.gitmodules').touch()
-    installer = repo / 'install-droidian-x23.sh'
+    installer = repo / 'install-droidian.sh'
     installer.write_bytes(b'old')
     subprocess.run([git, 'add', installer.name, '.gitignore', '.gitattributes'], cwd=repo, check=True)
-    installer.write_bytes(b'changed')
-    new = Path('new folder/another/[test] ü.txt')
+    script_source = b'changed\nDKIT_SHA256=""\nDKIT_SPACE=0\n'
+    installer.write_bytes(script_source)
+    new = Path('tools/new folder/another/[test] ü.txt')
     (repo / new).parent.mkdir(parents=True)
     (repo / new).write_bytes(b'new')
-    (repo / 'embedded').mkdir()
-    subprocess.run([git, 'init', '-q'], cwd=repo / 'embedded', check=True)
-    (repo / 'embedded/file').write_bytes(b'nested')
-    (repo / 'embedded/.gitignore').write_text('ignored.txt\n')
-    (repo / 'embedded/ignored.txt').touch()
+    (repo / 'tools/install.sh').write_bytes(b'tools installer')
+    (repo / 'tools/embedded').mkdir()
+    subprocess.run([git, 'init', '-q'], cwd=repo / 'tools/embedded', check=True)
+    (repo / 'tools/embedded/file').write_bytes(b'nested')
+    (repo / 'tools/embedded/.gitignore').write_text('ignored.txt\n')
+    (repo / 'tools/embedded/ignored.txt').touch()
+    (repo / 'local.txt').touch()
     (repo / new.parent / '.gitattributes').touch()
     (repo / 'x23-backup.tar.gz').write_bytes(b'private')
-    (repo / 'backup/0123').mkdir(parents=True)
-    (repo / 'backup/0123/backup.tar.gz').write_bytes(b'private')
+    (repo / 'tools/backup/0123').mkdir(parents=True)
+    (repo / 'tools/backup/0123/backup.tar.gz').write_bytes(b'private')
+    (repo / 'tools/unused.IMG').touch()
     (repo / 'boot.img').write_bytes(b'local')
     (repo / '__pycache__').mkdir()
     (repo / '__pycache__/x.pyc').touch()
@@ -117,26 +122,33 @@ with tempfile.TemporaryDirectory(prefix='.upload-test-', dir=ROOT) as folder:
     run('Cannot determine destination free space', space='$null')
     assert not (temp / 'calls').exists(), 'unknown space must stop before any download'
     run()
-    output = repo / 'droidian'
+    output = repo / '.upload'
     assert not (repo / 'upload').exists()
-    assert (output / new).read_bytes() == b'new'
-    assert (output / installer.name).read_bytes() == b'changed'
-    assert (output / 'embedded/file').read_bytes() == b'nested'
-    assert not list(output.rglob('.git'))
-    for metadata in ('.gitignore', '.gitattributes', '.gitmodules', 'Prepare-Upload.ps1'):
-        assert not list(output.rglob(metadata)), metadata
-    assert {p.name for p in output.rglob('*') if p.is_file()} == {
-        *images, installer.name, 'README.md', new.name, 'file'}
+    assert not (repo / 'droidian').exists()
+    archive_path = output / 'dkit.tar.gz'
+    assert archive_path.is_file(), 'dkit must ship as a single archive'
+    with tarfile.open(archive_path, 'r:gz') as archive:
+        members = {member.name: archive.extractfile(member).read() for member in archive if member.isfile()}
+    assert members == {new.as_posix(): b'new', 'tools/install.sh': b'tools installer',
+                       'tools/embedded/file': b'nested'}, members.keys()
+    emitted_script = (output / installer.name).read_text()
+    digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    assert f'DKIT_SHA256="{digest}"' in emitted_script
+    assert int(re.search(r'^DKIT_SPACE=(\d+)$', emitted_script, re.M)[1]) >= sum(map(len, members.values()))
+    assert installer.read_bytes() == script_source
+    assert {p.name for p in output.iterdir()} == {*images, installer.name, archive_path.name}
     for name, data in images.items():
         assert (output / name).read_bytes() == data
     assert (repo / 'boot.img').read_bytes() == b'local'
     assert not list(temp.rglob('outside'))
-    subprocess.run([git, 'check-ignore', '-q', 'droidian/README.md'], cwd=repo, check=True)
+    subprocess.run([git, 'check-ignore', '-q', '.upload/dkit.tar.gz'], cwd=repo, check=True)
     (output / 'mine').touch()
     (repo / new).unlink()
     run()
     assert len((temp / 'calls').read_text().splitlines()) == 4
-    assert not (output / new).exists() and not (output / 'mine').exists()
+    with tarfile.open(archive_path, 'r:gz') as archive:
+        assert new.as_posix() not in archive.getnames()
+    assert not (output / 'mine').exists()
     assert len(list(repo.glob('.upload-previous-*/mine'))) == 1
     (temp / 'b.zip').write_bytes(b'bad')
     run('Wrong size')

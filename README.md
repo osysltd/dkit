@@ -20,9 +20,9 @@ needed to prepare the files.
 
 ## Prepare the folder on Windows
 
-Use a Git checkout, Windows PowerShell 5.1, Git and `curl.exe` on PATH.
+Use a Git checkout, Windows PowerShell 5.1, Git, `curl.exe` and `tar` on PATH.
 Use a drive that supports files larger than 4 GB. The script calculates the
-additional free space required for the current Git-visible files, both ZIPs,
+additional free space required for the dkit sources and archive, both ZIPs,
 four expanded images and a 256 MiB reserve, and checks again before expansion.
 Existing output already occupies space on that volume and is not counted twice.
 Previous output directories are inventoried and retained, never deleted automatically.
@@ -36,15 +36,14 @@ Each run downloads both ZIPs below and verifies the archives and four images
 against the checksums in this guide. It reads the vendor partition directly
 from the compressed sparse image. No WSL or temporary `super.raw` is needed.
 If a download expires or a check fails, the script stops before replacing
-`droidian`. A successful rerun preserves the old folder as `.upload-previous-<id>`.
+`.upload`. A successful rerun preserves the old folder as `.upload-previous-<id>`.
 
-The script includes current working copies and new files visible to Git.
-New folders with files are picked up automatically. Review `git status --short`
-for private files first. The script leaves out itself, Git metadata (including
-`.gitignore`, `.gitattributes` and `.gitmodules`), local images, calibration
-backups and previous output. Copy the **entire `droidian` folder** into
-`Download` in internal storage. Check that the installer is at
-`Download/droidian/install-droidian-x23.sh`, then [continue with step 4](#4-install-in-volla-boot-manager).
+The script packs the current Git-visible files under `tools`, `drivers`,
+`firmware` and `system` into `dkit.tar.gz`. Review `git status --short` for
+private files first. Git metadata, local images and calibration backups are
+excluded. The prepared `install-droidian.sh` contains the SHA-256 and the
+space requirement of its matching archive. Copy the **six files inside `.upload`**
+directly into `Download` in internal storage, then [continue with step 4](#4-install-in-volla-boot-manager).
 
 ## 1. Download
 
@@ -55,7 +54,7 @@ three ready-to-use images. The second contains the source for `vendor.img`.
 |---|---|---|
 | [Download Droidian nightly · 2026-11-15 (ZIP)](https://github.com/droidian-images/droidian/releases/download/nightly/droidian-OFFICIAL-phosh-phone-volla_vidofnir-api32-arm64-next_20261115.zip) | 1.7 GB | Extract `userdata.img`, `boot.img` and `vendor_boot.img` from `data/`. |
 | [Download Volla Halium 12 Bootstrap v3 (ZIP)](https://volla.tech/filedump/volla-vidofnir-12.0-ubports-installer-bootstrap-v3.zip) | 0.5 GB | Use only `super.img` to [make `vendor.img`](#2-make-vendorimg). |
-| this repository | 10 MB | `install-droidian-x23.sh` and, if you want them, the folder `drivers` |
+| this repository | 10 MB | `install-droidian.sh` and, if you want them, the folder `drivers` |
 
 - **Ignore the rest of both archives.** `flash_all.sh` and the other images are
   for replacing Volla OS in the internal storage.
@@ -98,19 +97,21 @@ Checksums for the two downloads and the extracted files:
 
 ## 3. Copy to the phone
 
-Create the folder `Download/droidian` in the internal storage and copy into it:
+Copy these files directly into `Download` in the internal storage:
 
 ```
 userdata.img
 boot.img
 vendor_boot.img
 vendor.img
-install-droidian-x23.sh
+install-droidian.sh
 drivers                    optional, the whole folder
 ```
 
-The installer adds the Wi-Fi drivers it finds in `drivers`. You can leave out
-folders you do not need:
+If you used `Prepare-Upload.ps1`, copy its `dkit.tar.gz` and matching
+`install-droidian.sh` together. The prepared archive includes `drivers`,
+so for that workflow you only need the archive, installer and four images.
+With manual preparation you can copy the desired folders under `drivers`:
 
 | Folder | Driver for |
 |---|---|
@@ -129,9 +130,8 @@ RTL8192EU and RTL8188ETV. Details are in the folders.
    installed, tap **Install** and follow the wizard: it prepares the card.
 2. If the card already has a Droidian, delete its entry. This erases everything
    in it.
-3. Tap **Free space** → **Create** and keep the whole size. Then **Install OS** →
-   **Continue** → **Ubuntu Touch**. It only serves as a template and is not
-   installed.
+3. Tap **Free space** → **Create** and keep the whole size. Then tap
+   **Install OS** → **Continue** → **Ubuntu Touch** to select the template.
 4. Open **Partition layout (advanced users)**. If it is missing, turn off
    **Simplified mode** in the settings of Boot Manager. Set the partition `ut`:
 
@@ -140,28 +140,56 @@ RTL8192EU and RTL8188ETV. Details are in the folders.
    | Size | `95`, switched to **percent** |
    | **Sparsed** | on |
 
-   Leave `ut_data` as it is. It gets the rest, and the drivers go there: they need
-   1 GB, which a 32 GB card does not have left if `ut` gets more than 95 percent.
+   Leave `ut_data` as it is. It gets the remaining 5% of the allocated space
+   for the drivers.
 5. Tap **Install**. On the next screen use **Choose** to replace all four files:
 
-   | Line | File from `Download/droidian` |
+   | Line | File from `Download` |
    |---|---|
    | `ut` | `userdata.img` |
    | `boot` | `boot.img` |
    | `vendor_boot` | `vendor_boot.img` |
-   | `_install.sh_` | `install-droidian-x23.sh` |
+   | `_install.sh_` | `install-droidian.sh` |
 
    Leave `logo` as it is. `vendor.img` and the drivers are not on this
    list: the script finds them by itself.
 6. Tap **Install**. Keep the screen on and wait for
    `Done: Droidian was added to the boot menu`.
 
+The installer checks the two partition numbers supplied by Boot Manager.
+With readable sysfs it requires a removable SD disk and one exact
+`PARTNAME=userdata` on a separate non-removable disk. An Android
+`by-name/userdata` link must agree with this identification if visible.
+
+When Boot Manager cannot read `mmcblk0/removable`,
+the installer checks the SD device directly. Android `sm list-disks` must
+identify `disk:179,0`, the menu must be on partition 1 and Android `/data`
+must be on a different device major. The installer checks the device numbers,
+partition lengths and verified `sgdisk` table against the X23 template
+(`8301` for the menu, `8305` for `ut`, `8302` for `ut_data`).
+Android can expose the `userdata` link while denying access to its target.
+In that case the checks above establish disk identity independently.
+A link pointing to MMC storage still stops installation. A visible target
+must resolve to a separate non-MMC block device.
+The installer repeats these checks before writing drivers. A conflicting or
+incomplete identification stops the operation. The GPT checks support up to
+2,147,483,647 sectors. Both installation and recovery use the layout Boot
+Manager prepared. Free space and other partitions are preserved.
+
+With a prepared dkit bundle, the installer verifies and extracts `dkit.tar.gz`
+directly into the Droidian entry's `dkit` folder, for example `rom0/dkit`, before
+activating the menu entry. The install report gives the exact path under the boot volume.
+Extraction uses local timestamps on the boot volume. The dkit files stay
+outside the boot ramdisk. Optional Wi-Fi boot drivers are selected from the
+unpacked `drivers` folder.
+
 ## 5. First start
 
 1. Restart the phone and choose **Droidian** in the boot menu: volume keys to
    move, power key to confirm.
 2. Wait. The first start takes a few minutes with a black screen, because the
-   file system grows to the size of the card.
+   file system grows within the `ut` partition.
+   Setup keeps its first-boot state in `/var/lib/dkit/first-boot`.
 3. The passcode is `1234`. **Change it before you connect to a network**: it is
    also the password of the user `droidian` for `sudo` and SSH. Use digits only,
    the lock screen has a number pad:
@@ -189,7 +217,35 @@ pending; a completed login or a marker file does not establish upgrade readiness
 
 ## Tools and SSH
 
-Copy the repository to the phone, without the images, and run this in Droidian:
+### Install dkit from the SD card
+
+In Droidian, connect to the internet and check the SD layout:
+
+```sh
+lsblk -o NAME,PATH,RM,FSTYPE,PARTLABEL,MOUNTPOINTS /dev/mmcblk0
+```
+
+On the X23, identify the first partition `/dev/mmcblk0p1` by its label
+`abm_settings` and filesystem `ext4`. If it already has a mount point, use that
+path. Otherwise mount it read-only:
+
+```sh
+sudo mkdir -p /mnt/boot-manager
+sudo mount -t ext4 -o ro,noload,nodev,nosuid /dev/mmcblk0p1 /mnt/boot-manager
+```
+
+Run the installer from a terminal in Droidian. Replace `rom0/dkit/tools/install.sh`
+with the path printed in `Download/install-droidian.log` if Boot Manager assigned
+a different entry number. If you mounted the partition yourself, unmount it
+after the command finishes.
+
+```sh
+sudo bash /mnt/boot-manager/rom0/dkit/tools/install.sh
+sudo umount /mnt/boot-manager
+```
+
+For a manual installation without the bundle, copy the repository files
+without the images to a folder in Droidian and run the desired command there.
 
 ```sh
 sudo bash tools/install.sh              # all tools
@@ -236,30 +292,47 @@ does not come up, take the card out.
 | Problem | What to do |
 |---|---|
 | Boot Manager does not accept the card, or `failed to get meta` | Give the card an MBR partition table instead of GPT on a PC. This erases it. Boot Manager converts it by itself. |
+| `Storage check failed` | Read the reason in `Download/install-droidian.log`. For example, `mmcblk0/removable is 0, expected 1` means the kernel does not mark the selected disk as removable. Save the report before another attempt. Do not bypass the check or reformat the card based on this message. |
 | `partition ut_data is too small for the drivers` | Install again with `95` percent for `ut`. |
 | `Check that userdata.img was chosen for 'ut' and Sparsed was enabled` | Install again with **Sparsed** on. |
-| `vendor.img not found` | Copy it to `Download/droidian`. |
+| `missing or linked Download/vendor.img` | Copy the approved `vendor.img` directly into `Download`. |
 | Black screen for more than 10 minutes | Restart into Volla OS and run the installation once more: the script then saves the log of the failed start to `Download/droidian-x23-last-boot.txt`. |
 | Random errors, apps do not start | Try another SD card. |
 | USB devices time out (`error -110`) when the screen is off | Turn off **Screen off power saver** in the settings and restart the phone. It cuts the time for real-time tasks, and with it USB interrupts, to 5 percent. `tools/install.sh` does this for you. The battery lasts shorter without it. |
-| No mobile network after some starts | Installations made before 2026-12-28 do not have the fix `x23-wait-sim`: install again, or bring the network back until the next start with `sudo systemctl restart ModemManager`. |
+| No mobile network after some starts | Use Doctor to check for `dkit-wait-sim`. To retry modem initialization, run `sudo systemctl restart ModemManager`. |
 | `4G` with an exclamation mark, no mobile data | Droidian did not create a data connection. Add one with the access point (APN) of your operator: `sudo nmcli connection add type gsm ifname "*" con-name Mobile apn internet`. |
 | Mobile network, sound, Bluetooth or NFC do not work after `--nfc-emulation on` | Restart the phone once. If that does not help: `sudo bash tools/install.sh --nfc-emulation off`, it needs no internet, and restart again. |
 | The phone does not see any USB device | Take everything out of the USB port and restart. It can happen when something was plugged in during the start. |
 | A Chameleon or Proxmark3 is not found, or its port answers nothing (ModemManager grabbed it) | Installations made before 2026-12-29 wrote the udev ignore rule but did not apply it to an already connected reader: install the tool again, or unplug and replug the reader. |
 
-The report of the installer is in `Download/droidian-x23-log.txt`.
+The report of the installer is in `Download/install-droidian.log`.
+Check the selected `ut` and `ut_data` paths. If the running script is readable,
+compare its logged SHA-256 with the file selected for `_install.sh_` to identify
+which installer produced the report.
+On failure the installer lists visible partition names, parents, removable
+flags, starts and lengths in 512-byte sectors, and SD device paths. A question
+mark means the field was unavailable. If sysfs is hidden, the report shows
+the inspected GPT rows when available. The report does not copy partition
+contents. Review custom partition names before sharing the report.
 
-If an SD partition write fails after it starts, its contents may be incomplete;
-the installer leaves the new boot entry inactive. Menu recovery does not undo a
-raw partition write. Keep Volla OS available and use Boot Manager for the approved
-installation or recovery procedure, after resolving the reported failure.
+
+The installer prepares the kernel and ramdisk in a new directory inside the
+existing Boot Manager ROM directory. The menu points to these files when the
+installer activates it after verifying the driver image. The installer reads
+the image back through a pipe and checks SHA-256. A failed write, read or hash
+check leaves the entry inactive.
+Keep Volla OS available and preserve the partitions. Do not manually activate
+the entry or run the script yourself. If Boot Manager invokes the installer
+again for the same inactive entry and partition pair, the installer verifies
+the existing driver image without rewriting it. A mismatch or conflicting menu
+entry stops recovery. Use the fresh install
+procedure above when Boot Manager only offers to create a new entry.
 
 To remove Droidian, delete its entry in Volla Boot Manager.
 
 ## In this repository
 
-- `install-droidian-x23.sh` – the installer. Boot Manager runs it, do not start
+- `install-droidian.sh` – the installer. Boot Manager runs it, do not start
   it by hand. Its header lists everything it adds to Droidian.
 - [`drivers/wlan_mt6789/`](drivers/wlan_mt6789/README.md) – the built-in Wi-Fi driver with
   monitor mode, its patch and build scripts

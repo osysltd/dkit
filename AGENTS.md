@@ -169,7 +169,7 @@ one is feasible.
 
 ## Architecture and ownership
 
-- The [OS installer](install-droidian-x23.sh) owns Boot Manager integration
+- The [OS installer](install-droidian.sh) owns Boot Manager integration
   and the setup it prepares for first boot.
 - [Drivers](drivers/) own kernel modules and their builds. The [toolchain](drivers/toolchain/)
   owns kernel and compiler inputs. [Firmware](firmware/) owns peripheral packages.

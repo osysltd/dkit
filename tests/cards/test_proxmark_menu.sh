@@ -32,10 +32,10 @@ menu() { # menu answers on stdin: capture the client calls, the exit code and th
 }
 
 menu 1
-expect "missing key lists are announced" "$(grep -c 'dkit keys update' "$T/text")" 1
+expect "missing key lists are announced" "$(grep -c 'dkit update keys' "$T/text")" 1
 mkdir -p "$T/pm3/share/proxmark3/dictionaries"; echo FFFFFFFFFFFF > "$T/pm3/share/proxmark3/dictionaries/mfc_default_keys.dic"
 menu 1
-expect "key lists that are there are not announced" "$(grep -c 'dkit keys update' "$T/text")" 0
+expect "key lists that are there are not announced" "$(grep -c 'dkit update keys' "$T/text")" 0
 
 menu 7 yes
 expect "a bank card is read, then saved after a yes" "$(cat "$LOG")" "--incognito /dev/ttyTEST -c emv reader

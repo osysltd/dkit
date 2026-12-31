@@ -1,7 +1,7 @@
 # The word lists of SecLists with rockyou, of wpa2-wordlists and Probable-Wordlists, and those of
 # dirb, wfuzz and John from Debian, in the folders where Kali has them. Always the current version,
 # so nothing is pinned here. The installer does not download them, because they need about 6 GB:
-# dkit wordlists update does.
+# dkit update wordlists does.
 
 NAME="Word lists"
 COMMENT="Download or update rockyou, SecLists and others"
@@ -154,7 +154,7 @@ run() {
 	0:) show_lists
 	    [ "$(ask "Type u to download or update them, Enter ends: ")" = u ] || return 0;;
 	1:update) ;;
-	*) echo "use: dkit wordlists [update]" >&2; return 2;;
+	*) echo "use: dkit wordlists or dkit update wordlists" >&2; return 2;;
 	esac
 	update_lists
 }

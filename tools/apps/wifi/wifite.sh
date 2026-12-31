@@ -8,7 +8,7 @@ ORDER=80
 PACKAGES="wifite aircrack-ng reaver pixiewps hcxdumptool hcxtools tshark"
 ROOT=yes
 
-LISTS=/usr/share/wordlists # from "dkit wordlists update"
+LISTS=/usr/share/wordlists # from "dkit update wordlists"
 OWN_LIST=/usr/share/dict/wordlist-probable.txt
 
 run() {

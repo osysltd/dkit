@@ -5,7 +5,8 @@
 #
 #   dkit <tool>        dkit alone lists the tools. mfdread also takes files, and the
 #                      Bluetooth tools take commands. The exit code is that of the tool
-#   dkit lists update  downloads or updates the card keys and the word lists
+#   dkit update        updates dkit from GitHub
+#   dkit update lists  runs both list updates; keys or wordlists selects one
 #   mon on [channel]   monitor mode
 #   mon off            normal Wi-Fi again, only what "mon on" or a tool has changed
 
@@ -30,7 +31,7 @@ usage() {
 	local names name
 	names="$(app_list "$DIR")" || { echo "The tools in $DIR are damaged, install them again." >&2; exit 1; }
 	echo "mon on [channel] | mon off"
-	echo "dkit lists update, the same as dkit keys update and dkit wordlists update"
+	echo "dkit update | dkit update lists | dkit update wordlists | dkit update keys"
 	echo "dkit <tool>, the tools are (pm = proxmark, ch = chameleon, sc = smart-card, km = kismet, bt = bluetooth, bcap = bettercap, bcap-sw = bettercap-switch):"
 	for name in $names; do
 		(app_load "$DIR" "$name" && printf '  %-17s %s\n' "$name" "$COMMENT")
@@ -38,18 +39,49 @@ usage() {
 	exit 1
 }
 
-case "$1" in
+update_dkit() (
+	command -v git >/dev/null || { app_error "Git is required for dkit update."; exit 1; }
+	work="$(mktemp -d)" || { app_error "Cannot create a temporary checkout."; exit 1; }
+	trap 'rm -rf -- "${work:?}"' EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' HUP TERM
+	GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --branch main --single-branch -- \
+		https://github.com/osysltd/volla-x23-droidian.git "$work/source" ||
+		{ app_error "Could not fetch dkit from GitHub."; exit 1; }
+	installer="$work/source/tools/install.sh"
+	[ -f "$installer" ] && [ ! -L "$installer" ] && [ ! -L "$work/source/tools" ] ||
+		{ app_error "The checkout is missing tools/install.sh."; exit 1; }
+	if [ "$(id -u)" = 0 ]; then
+		bash "$installer" --update
+	else
+		sudo bash "$installer" --update
+	fi
+)
+
+TOOL="$1"
+UPDATE_LIST=no
+case "$1:$2" in
+keys:update|wordlists:update) app_error "Use dkit update $1."; exit 1;;
+esac
+if [ "$1" = update ]; then
+	case "$#:$2" in
+	1:) update_dkit; exit $?;;
+	2:lists)
+		CODE=0
+		for name in keys wordlists; do
+			app_exists "$DIR" "$name" || continue
+			bash "$SELF" update "$name" || CODE=1
+		done
+		exit "$CODE";;
+	2:keys|2:wordlists) TOOL="$2"; UPDATE_LIST=yes;;
+	*) usage;;
+	esac
+fi
+
+case "$TOOL" in
 mon) ROOT=yes;;
-lists) # each with the rights it needs, and one that fails does not stop the other
-	[ "$#:$2" = 2:update ] || usage
-	CODE=0
-	for name in keys wordlists; do
-		app_exists "$DIR" "$name" || continue
-		bash "$SELF" "$name" update || CODE=1
-	done
-	exit "$CODE";;
 ''|-*|*[!a-z0-9-]*) usage;;
-*) app_load "$DIR" "$1"
+*) app_load "$DIR" "$TOOL"
    case $? in 0) ;; 1) usage;; *) exit 1;; esac;;
 esac
 case "$ROOT" in
@@ -59,11 +91,13 @@ esac
 
 . "$DIR/lib/common.sh"
 . "$DIR/lib/wifi.sh"
-if [ "$1" = mon ]; then
+if [ "$TOOL" = mon ]; then
 	TOOL=""
 	mon_command "$2" "$3"
+elif [ "$UPDATE_LIST" = yes ]; then
+	run update
+	exit $?
 else
-	TOOL="$1"
 	shift
 	run "$@"
 	CODE=$?

@@ -7,6 +7,7 @@
 #                                      version, but no new packages
 #   sudo bash install.sh --remove      remove the icons and commands, the
 #                                      packages and drivers stay
+#   sudo bash install.sh --update      install the current tool set without updating the lists
 #
 #   sudo bash install.sh --nfc-emulation on    other packages for the NFC chip, with which the
 #                                              phone can also be a card (folder system/nfc)
@@ -100,6 +101,12 @@ if [ "$1" = --remove ]; then
 	say "The icons and commands are removed. The packages, the USB Wi-Fi drivers and the tools in /opt stay."
 	exit 0
 fi
+UPDATE=no
+if [ "$1" = --update ]; then
+	[ "$#" = 1 ] || die "--update takes no other arguments"
+	UPDATE=yes
+	shift
+fi
 TOOLS=""
 for t in "$@"; do
 	case "$t" in ''|*[!a-z0-9-]*|-*) die "unknown option $t";; esac
@@ -140,6 +147,7 @@ activate_deploy
 
 FAILED=""
 for t in $TOOLS; do
+	[ "$UPDATE:$t" != yes:keys ] || continue # List updates have their own dkit update commands.
 	say "Setting up $t"
 	hook "$t" setup || { say "$t was not set up; the installation will be restored."; FAILED="$FAILED $t"; }
 done

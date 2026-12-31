@@ -12,9 +12,9 @@ load_device() { # folder devices
 }
 
 # The serial number names the folder of what belongs to only one phone. It identifies the
-# phone, so no message shows it. The same as in x23-setup of install-droidian-x23.sh
+# phone, so no message shows it. The same as in dkit-setup of install-droidian.sh
 phone_serial() { # one identity validator, installed from the self-contained OS installer
-	local helper="$1/usr/local/sbin/x23-backup"
+	local helper="$1/usr/local/sbin/dkit-backup"
 	[ -x "$helper" ] || return 1
 	"$helper" identity "${1:-/}" 2>/dev/null
 }

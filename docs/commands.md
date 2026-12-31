@@ -2,6 +2,8 @@
 
 What to type in a terminal on the phone, or over SSH. Every icon in the folder **Tools** starts one of
 these commands without arguments. What the tools do in detail is in the [tools guide](../tools/README.md).
+After installation, run the commands below through `PATH` from any working
+directory. The installer installs the `dkit` launcher in `/usr/local/bin`.
 
 Only test networks, devices and cards you own or are allowed to test.
 
@@ -11,7 +13,10 @@ Only test networks, devices and cards you own or are allowed to test.
 dkit                       # lists all tools
 dkit <tool>                # starts a tool. Most of them ask for what they need
 dkit <tool> <arguments>    # without questions, for the tools that take arguments
-dkit lists update          # downloads or updates all key lists and word lists
+dkit update                # installs the current dkit release tree from GitHub
+dkit update lists          # runs both list updates
+dkit update keys           # updates the key lists only
+dkit update wordlists      # updates the word lists only
 mon on                     # Wi-Fi monitor mode
 mon off                    # normal Wi-Fi again
 ```
@@ -21,21 +26,30 @@ mon off                    # normal Wi-Fi again
 - **Results** are in `~/dkit-data`, only for your user. `dkit reports` shows earlier ones.
 - **Ctrl+C** ends a running tool. Wi-Fi is then put back as it was.
 - **Exit code:** 0 means that it worked. For the others see the guide of the tool.
-- **Tab key:** `dkit be` and Tab gives `bettercap`. It completes the names of the tools, `lists` and
-  `mon`, then `update` after `keys`, `wordlists` and `lists`, and `on` and `off` after `mon`. The short
+- **Tab key:** `dkit be` and Tab gives `bettercap`. It completes the tools, `update` and `mon`,
+  then `keys`, `lists` and `wordlists` after `update`, and `on` and `off` after `mon`. The short
   names are left out. After the first installation open a new terminal.
 - **Short names:** `pm` = `proxmark`, `ch` = `chameleon`, `sc` = `smart-card`, `km` = `kismet`,
   `bt` = `bluetooth`, `bcap` = `bettercap`, `bcap-sw` = `bettercap-switch`.
+
+## Updates
+
+`dkit update` fetches the `main` branch of the [project repository](https://github.com/osysltd/volla-x23-droidian)
+and runs the fetched installer to deploy the full current tool set. It requires
+Git, internet access and permission to run the installer with `sudo`. The
+installer replaces the managed tree and retires obsolete tool files and menu
+entries. Recordings in `~/dkit-data` are preserved. Run the list commands below
+when you want to refresh those files.
 
 ## Key lists and word lists
 
 | Command | What it does | sudo |
 |---|---|---|
 | `dkit keys` | Shows the key lists with number, size and date, and offers to update them | no |
-| `dkit keys update` | Downloads or updates the known card keys and the root keys of bank cards | no |
+| `dkit update keys` | Downloads or updates the known card keys and the root keys of bank cards | no |
 | `dkit wordlists` | Shows the word lists with their sizes, and offers to update them | yes |
-| `dkit wordlists update` | Downloads or updates SecLists with rockyou, wpa2-wordlists and a list of Probable-Wordlists, and installs the lists of dirb, wfuzz and John if they are missing | yes |
-| `dkit lists update` | Both updates, one after the other. If one fails, the other still runs | for the second one |
+| `dkit update wordlists` | Downloads or updates SecLists with rockyou, wpa2-wordlists and a list of Probable-Wordlists, and installs the lists of dirb, wfuzz and John if they are missing | yes |
+| `dkit update lists` | Both updates, one after the other. If one fails, the other still runs | for the second one |
 
 An update needs internet. The installer downloads the key lists, but never the word lists.
 
@@ -48,7 +62,7 @@ An update needs internet. The installer downloads the key lists, but never the w
 The first download needs 8 GB of free space, and 6.3 GB stay in use. Later updates fetch only what has changed.
 The list of Probable-Wordlists comes by BitTorrent: during the download others in the torrent see the
 address of your connection and get parts of the file from the phone, after it nothing is shared. It is the
-last one, so you can stop it with Ctrl+C, and a later `dkit wordlists update` goes on from there.
+last one, so you can stop it with Ctrl+C, and a later `dkit update wordlists` goes on from there.
 
 | Where | What |
 |---|---|
@@ -191,7 +205,7 @@ sudo rm -r /usr/share/seclists /usr/share/wpa2-wordlists /usr/share/wordlists
 |---|---|
 | Something is wrong and you do not know where | `dkit doctor` |
 | Wi-Fi is gone after a tool | `mon off` |
-| `The key lists are missing` | `dkit keys update` |
+| `The key lists are missing` | `dkit update keys` |
 | `Another update of the word lists is running` | Wait for it, or close the other window |
 | `/usr/share/seclists is not from this tool` | Another program has put it there. Move it away, then update again |
 | `could not read Username for 'https://github.com'` | GitHub limits downloads without an account for a while. Try again later |

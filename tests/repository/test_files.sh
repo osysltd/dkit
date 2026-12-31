@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.." || exit 1
 FAILED=0
 bad() { echo "FAILED $*"; FAILED=1; }
 # Count physical lines, including a final line without a newline.
-sources() { find . \( -name .git -o -path ./droidian -o -path './.upload-*' \) -prune -o "$@"; }
+sources() { find . \( -name .git -o -path ./.upload -o -path './.upload-*' \) -prune -o "$@"; }
 sources \( -path ./generated -o -path ./vendor \) -prune -o \
     -type f \( -name '*.sh' -o -name '*.ps1' -o -name '*.py' -o -name '*.js' -o -name '*.c' -o -name '*.h' \
     -o -name '*.patch' -o -name Makefile -o -name '*.mk' \) -exec awk -v limit=1000 '
@@ -13,7 +13,7 @@ sources \( -path ./generated -o -path ./vendor \) -prune -o \
 ' {} + || FAILED=1
 SH="$(sources -name '*.sh' -print)"; PY="$(sources -name '*.py' -print)"; PS="$(sources -name '*.ps1' -print)"
 for f in $SH; do bash -n "$f" || bad "$f"; done
-dash -n install-droidian-x23.sh || bad "install-droidian-x23.sh in dash"
+dash -n install-droidian.sh || bad "install-droidian.sh in dash"
 python3 - $PY <<'P' || bad "a Python file"
 import ast, sys
 for f in sys.argv[1:]: ast.parse(open(f, encoding='utf-8').read(), f)
@@ -21,7 +21,7 @@ P
 grep -lI $'\r' $SH $PY $PS && bad "files with Windows line ends"
 if command -v shellcheck > /dev/null; then
 	shellcheck -s bash -S warning -e SC2034,SC1090,SC1091,SC2154,SC2046 $(find tools -name '*.sh') drivers/build-all.sh || bad shellcheck
-	shellcheck -s dash -S error install-droidian-x23.sh || bad "shellcheck install-droidian-x23.sh"
+	shellcheck -s dash -S error install-droidian.sh || bad "shellcheck install-droidian.sh"
 else echo "     shellcheck is not installed, skipped"
 fi
 

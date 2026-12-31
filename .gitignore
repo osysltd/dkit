@@ -1,5 +1,5 @@
 *.img
 __pycache__
-/droidian/
+/.upload/
 /.upload-*/
 /.work/

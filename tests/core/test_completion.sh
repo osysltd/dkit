@@ -14,14 +14,14 @@ tab() { # the words of the line, the last one is not finished
 	_dkit
 	echo "$(printf '%s\n' "${COMPREPLY[@]}" | LC_ALL=C sort | paste -sd ' ')|$FILES"
 }
-is "all commands" "$(tab dkit "")" "cards keys lists mon wifite wordlists|no files"
+is "all commands" "$(tab dkit "")" "cards keys mon update wifite wordlists|no files"
 is "the start of a name" "$(tab dkit w)" "wifite wordlists|no files"
 is "the whole path" "$(tab /usr/local/bin/dkit ke)" "keys|no files"
 is "no such command, and no files instead" "$(tab dkit nothing)" "|no files"
-for name in keys wordlists lists; do is "after $name" "$(tab dkit $name "")" "update|no files"; done
+is "update targets" "$(tab dkit update "")" "keys lists wordlists|no files"
 is "after mon" "$(tab dkit mon "") $(tab mon "") $(tab mon of)" "off on|no files off on|no files off|no files"
 is "after another tool bash offers files" "$(tab dkit cards x)" "|files"
-is "nothing after update" "$(tab dkit keys update x)" "|files"
+is "nothing after an update target" "$(tab dkit update keys x)" "|files"
 is "a new tool is there at once" "$(touch "$D/apps/cards/new.sh"; tab dkit n)" "new|no files"
 is "the option of the user for the separator" "$(IFS=,; tab dkit wi)" "wifite|no files"
 is "for both commands" "$(complete -p dkit mon | grep -c -- '-o default -F _dkit')" 2

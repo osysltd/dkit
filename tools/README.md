@@ -9,8 +9,9 @@ Only test networks, devices and cards you own or are allowed to test.
 
 ## Install
 
-Copy the repository to the phone, without the images, and run this in Droidian with
-internet:
+If the X23 was installed with the prepared bundle, use the [SD card instructions](../README.md#install-dkit-from-the-sd-card).
+For other installations, copy the repository to the phone without the images.
+Run the installer in Droidian with internet access:
 
 ```sh
 sudo bash tools/install.sh              # all tools
@@ -93,6 +94,15 @@ shows the command that brings the former version back.
 
 All commands in short: [`docs/commands.md`](../docs/commands.md).
 
+After installation, `dkit` and every `dkit` subcommand must work through `PATH`
+from any working directory. The installer publishes `/usr/local/bin/dkit`.
+
+Run `dkit update` with internet access and Git to install the full current tool
+set from [the project's `main` branch](https://github.com/osysltd/volla-x23-droidian).
+The installer replaces the managed tree, removes obsolete managed files and
+icons, and preserves recordings and other user data. The list update targets
+are `dkit update lists`, `dkit update wordlists` and `dkit update keys`.
+
 Tap an icon, or type `dkit <name>` in a terminal. `dkit` alone lists the tools. Some also have
 a short name: `pm` for `proxmark`, `ch` for `chameleon`, `sc` for `smart-card`, `km` for `kismet`,
 `bt` for `bluetooth`, `bcap` for `bettercap`, `bcap-sw` for `bettercap-switch`.
@@ -122,14 +132,14 @@ uses the USB adapter if one is plugged in, otherwise the built-in Wi-Fi, on the 
 | OneShot | `oneshot` | WPS test without monitor mode, also with the built-in Wi-Fi |
 | Reaver | `reaver` | WPS test. Needs a USB adapter. |
 | Wifite | `wifite` | Automatic Wi-Fi test. Needs a USB adapter. Asks which of the [word lists](#word-lists) to use. |
-| Word lists | `wordlists` | Shows the [word lists](#word-lists) and their sizes. `dkit wordlists update` downloads or updates them. |
+| Word lists | `wordlists` | Shows the [word lists](#word-lists) and their sizes. `dkit update wordlists` downloads or updates them. |
 
 The built-in Wi-Fi only listens. The tools that need a USB adapter send their own
 frames; the adapters that work are listed in the [main README](../README.md#3-copy-to-the-phone).
 
 #### Word lists
 
-`dkit wordlists update` puts them where Kali has them, always in the current version:
+`dkit update wordlists` puts them where Kali has them, always in the current version:
 
 - [SecLists](https://github.com/danielmiessler/SecLists) in `/usr/share/seclists`: about 700 MB to
   download, 2.7 GB on the SD card with `rockyou.txt`, which is unpacked beside its archive.
@@ -157,7 +167,7 @@ else. The lists come over HTTPS from the current branch, without a fixed checksu
 Wifite shows the lists that suit it with their number of entries and their size, and asks which one to
 use. Without a choice it takes the first one, rockyou.
 
-`dkit lists update` runs `dkit keys update` and `dkit wordlists update`. If one fails, the other still runs.
+`dkit update lists` runs `dkit update keys` and `dkit update wordlists`. If one fails, the other still runs.
 
 #### CC2540 dongle
 
@@ -315,7 +325,7 @@ The files can hold personal data, so only your user can read them.
 | Cards | `cards` | Uses the NFC chip of the phone. Reads and writes [NFC tags, reads bank cards and passports](#more-about-cards), sends APDUs and checks a MIFARE DESFire card for known keys. Also offers passive capability inspection and explicit Type 4 emulation. |
 | Chameleon | `chameleon` | Card slots of a [ChameleonMini RevG](../firmware/chameleon-mini/README.md) or ChameleonTiny on USB: saves and loads cards, checks a MIFARE Classic card for known keys, [changes the UID of a magic card](#a-new-uid-for-a-magic-card), sends commands |
 | Proxmark3 | `proxmark` | Recognizes cards with a [Proxmark3](../firmware/proxmark3/README.md) on USB, finds the keys of a MIFARE Classic, saves the card, [reads bank cards](../firmware/proxmark3/README.md#bank-cards-emv), opens the console and writes the firmware |
-| Key lists | `keys` | Shows the lists of known keys. `dkit keys update` downloads the newest ones from the project Proxmark3, for Cards, Chameleon and Proxmark3. Keys that only MifareClassicTool, Flipper Zero, Unleashed, Momentum or the collection of UberGuidoZ have go to `mfc_more.dic`, `mfulc_more.dic`, `mfulaes_more.dic` and `mfp_more.dic`. It also gets the list of the public root keys of payment systems for the [check of bank cards](#rsa-keys-of-bank-cards) |
+| Key lists | `keys` | Shows the lists of known keys. `dkit update keys` downloads the newest ones from the project Proxmark3, for Cards, Chameleon and Proxmark3. Keys that only MifareClassicTool, Flipper Zero, Unleashed, Momentum or the collection of UberGuidoZ have go to `mfc_more.dic`, `mfulc_more.dic`, `mfulaes_more.dic` and `mfp_more.dic`. It also gets the list of the public root keys of payment systems for the [check of bank cards](#rsa-keys-of-bank-cards) |
 | Smart card | `smart-card` | Reads a chip card in a USB reader (CCID): the kind of card and the certificates of a card for signing in. For a bank card it lists the payment directory only; it sends no GPO and reads no records. An explicit read uses `dkit cards read --backend pcsc --profile emv --reader "exact PC/SC reader name" --allow-state-change`; GPO may change card counters. If a sign-in card has a PIN, you can type it to see what the card shows only then; the tries that are left are shown, and it is not saved. It also works over SSH: `dkit smart-card`. |
 | Card dumps | `mfdread` | Shows a saved card without a reader: UID, SAK, keys, the rights of each block, values and text. It lists what NFC, Chameleon and Proxmark3 saved in `~/dkit-data`; `dkit mfdread file.bin` shows any other file. |
 
@@ -525,7 +535,7 @@ of the card. With the root key of the payment system the keys are recovered and 
 not fit the card number and the records is still checked and marked as not confirmed.
 
 The root keys are in `~/dkit-data/keys/capk.txt`. The icon **Key lists** or
-`dkit keys update` downloads the current list together with the others, and only lines that fit their own checksum
+`dkit update keys` downloads the current list together with the others, and only lines that fit their own checksum
 are used. On 2026-12-30 it had keys of Visa and Mastercard and test keys. For another payment
 system the result is "no root key". Many cards, above all of Visa, give no certificates
 without contact; the chip in a USB reader may still show them.
@@ -849,7 +859,7 @@ before relying on a failed change.
 Doctor reports fine, warning, failure and incomplete counts separately. Its status is 0 for
 a complete check without faults, 1 for a confirmed fault, and 2 for an incomplete required
 check without a confirmed fault. Warnings alone do not fail the check. It changes no settings.
-Calibration status is obtained from the installed `x23-backup` verifier: `verified`, `missing`,
+Calibration status is obtained from the installed `dkit-backup` verifier: `verified`, `missing`,
 `wrong_device`, `corrupt`, `unsafe_permissions`, `unverified`, `unavailable` or `identity_unknown`.
 Older archives without a verified inventory remain unverified and are preserved.
 

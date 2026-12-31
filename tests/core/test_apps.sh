@@ -22,7 +22,7 @@ is "path" "$(st app_path "$R" two-2)" "0 $R/apps/cards/two-2.sh"; is "folder" "$
 is "there" "$(st app_exists "$R" one)" "0 "; is "not there" "$(st app_exists "$R" none)$(cat "$T/err")" "1 "
 is "no path of a tool that is not there" "$(st app_path "$R" none)$(st app_dir "$R" none)" "1 1 "
 is "the start of a name is not the name" "$(st app_exists "$R" two)" "1 "
-for n in "" mon lists ../wifi/one wifi/one 'o*' 'on?' '[o]ne' -one One 'one two' $'one\ntwo' one.sh; do is "refused name '$n'" "$(st app_path "$R" "$n")" "2 "; done
+for n in "" mon lists update ../wifi/one wifi/one 'o*' 'on?' '[o]ne' -one One 'one two' $'one\ntwo' one.sh; do is "refused name '$n'" "$(st app_path "$R" "$n")" "2 "; done
 is "a folder that is no absolute path" "$(st app_list tools)$(st app_path tools nmap)" "2 2 "
 is "no such folder" "$(st app_list "$T/none")$(st app_exists "$T/none" one)" "1 1 "
 rm -r "${R:?}/apps"; is "nothing installed yet" "$(st app_list "$R")$(st app_exists "$R" one)" "0 1 "
@@ -79,15 +79,45 @@ for pair in pm:proxmark ch:chameleon sc:smart-card km:kismet bt:bluetooth bcap:b
 	rm -f "$R/apps/cards/$full.sh"
 done
 
-# --- dkit lists update runs both updates, also if the first one fails, and only of the tools that are there
-is "lists without update" "$(st bash "$R/dkit.sh" lists < /dev/null | grep -c 'dkit lists update')" 1
+# --- dkit update lists runs both installed updates even when the first one fails
 for pair in keys:21 wordlists:22; do
 	name="${pair%:*}"
 	printf 'NAME=n COMMENT=c COLOR=c ICON=i ORDER=%s PACKAGES= ROOT=no\nrun() { echo "%s $*"; return "${CODE_%s:-0}"; }\n' "${pair#*:}" "$name" "$name" > "$R/apps/cards/$name.sh"
 done
-is "both updates" "$(st bash "$R/dkit.sh" lists update < /dev/null)" "0 keys update wordlists update"
-is "the second one after a failure" "$(CODE_keys=1 st bash "$R/dkit.sh" lists update < /dev/null)" "1 keys update wordlists update"
-is "a failure of the second one" "$(CODE_wordlists=1 st bash "$R/dkit.sh" lists update < /dev/null)" "1 keys update wordlists update"
+is "both updates" "$(st bash "$R/dkit.sh" update lists < /dev/null)" "0 keys update wordlists update"
+is "keys only" "$(st bash "$R/dkit.sh" update keys)" "0 keys update"
+is "word lists only" "$(st bash "$R/dkit.sh" update wordlists)" "0 wordlists update"
+is "an old spelling is refused" "$(st bash "$R/dkit.sh" keys update)" "1 "
+is "the second one after a failure" "$(CODE_keys=1 st bash "$R/dkit.sh" update lists < /dev/null)" "1 keys update wordlists update"
+is "a failure of the second one" "$(CODE_wordlists=1 st bash "$R/dkit.sh" update lists < /dev/null)" "1 keys update wordlists update"
 rm "$R/apps/cards/wordlists.sh"
-is "only the tool that is there" "$(st bash "$R/dkit.sh" lists update < /dev/null)" "0 keys update"
+is "only the tool that is there" "$(st bash "$R/dkit.sh" update lists < /dev/null)" "0 keys update"
+
+# Exercise the command with a local stand-in for the public checkout and sudo.
+mkdir "$T/update-bin"
+sed -i 's|^PATH=|PATH="$T/update-bin":|' "$R/dkit.sh"
+cat > "$T/update-bin/git" <<'EOF'
+#!/bin/bash
+[[ "$*" == *'clone --quiet --depth 1 --branch main --single-branch -- https://github.com/osysltd/volla-x23-droidian.git '* ]] || exit 99
+printf '%s\n' "${!#}" > "$T/checkout"
+[ "${FAIL_CLONE:-no}" = no ] || exit 128
+mkdir -p "${!#}/tools"
+cat > "${!#}/tools/install.sh" <<'END'
+printf '%s\n' "$*" > "$T/updated"
+exit "${INSTALL_RESULT:-0}"
+END
+EOF
+printf '#!/bin/sh\necho 1000\n' > "$T/update-bin/id"
+printf '#!/bin/sh\nexec "$@"\n' > "$T/update-bin/sudo"
+chmod +x "$T/update-bin/"*
+is "dkit update rejects arguments before fetching" "$(st bash "$R/dkit.sh" update extra | cut -d ' ' -f1)" 1
+is "an invalid update did not fetch" "$([ ! -e "$T/checkout" ] && echo yes)" yes
+is "dkit update fetches the configured source and runs the full installer" "$(st bash "$R/dkit.sh" update)" "0 "
+is "dkit update uses the installer's update mode" "$(cat "$T/updated")" --update
+is "dkit update removes its checkout" "$([ -s "$T/checkout" ] && [ ! -e "$(cat "$T/checkout")" ] && echo yes)" yes
+rm -f -- "$T/updated"
+is "a failed fetch stops before installation" "$(FAIL_CLONE=yes st bash "$R/dkit.sh" update | cut -d ' ' -f1)" 1
+is "a failed fetch keeps the installed tools and cleans the checkout" "$([ ! -e "$T/updated" ] && [ ! -e "$(cat "$T/checkout")" ] && echo yes)" yes
+is "dkit update propagates an installer failure" "$(INSTALL_RESULT=7 st bash "$R/dkit.sh" update)" "7 "
+is "dkit update cleans the checkout after an installer failure" "$([ ! -e "$(cat "$T/checkout")" ] && echo yes)" yes
 exit $FAILED

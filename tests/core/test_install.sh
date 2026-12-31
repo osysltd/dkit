@@ -109,6 +109,28 @@ installer nothing; has "unknown tool" "there is no tool nothing" "$T/out"; insta
 mv "$T/src/apps" "$T/apps"; mkdir "$T/src/apps"; unchanged "an empty repository" "is not complete"; rmdir "$T/src/apps"; mv "$T/apps" "$T/src/apps"
 mkdir -p "$T/sys/run/dkit"; printf 'boot\t%s\nowner\tmanual\n' "$(cat /proc/sys/kernel/random/boot_id)" > "$T/sys/run/dkit/wifi"
 before="$(state)"; installer --remove; is "not removed while Wi-Fi is changed" "$? $([ "$before" = "$(state)" ] && echo same)" "1 same"
+rm "$T/sys/run/dkit/wifi"
+
+# A Git update installs the current names and retires the old managed paths.
+mkdir -p "$T/src/apps/wifi"
+cat > "$T/src/apps/wifi/old-command.sh" <<'END'
+NAME=Example COMMENT=Example COLOR=blue ICON=example ORDER=900 PACKAGES= ROOT=no
+run() { printf 'ok from %s\n' "$TOOL"; }
+END
+installer old-command
+is "initial command is installed" "$?" 0
+mv "$T/src/apps/wifi/old-command.sh" "$T/src/apps/phone/current-command.sh"
+rmdir "$T/src/apps/wifi"
+cat > "$T/src/apps/cards/keys.sh" <<'END'
+NAME=Keys COMMENT=Keys COLOR=blue ICON=example ORDER=901 PACKAGES= ROOT=no
+run() { :; }
+setup() { touch "$T/list-refresh"; return 1; }
+END
+installer --update
+is "update installs the renamed and moved command" "$? $([ -f "$DEST/apps/phone/current-command.sh" ] && echo yes)" "0 yes"
+is "update removes the old command, category and icon" "$([ ! -e "$DEST/apps/wifi" ] && [ ! -e "$ICONS_AT/applications/dkit-old-command.desktop" ] && echo yes)" yes
+is "update leaves records and the list refresh separate" "$(cat "$T/home/dkit-data/card.bin") $([ ! -e "$T/list-refresh" ] && echo yes)" "secret yes"
+is "dkit resolves through PATH from another directory" "$(cd / && PATH="$BIN:$PATH" dkit current-command fixture)" "ok from current-command"
 
 # --- where the drivers and firmware are: next to the folder tools first, then in it
 folder_of() { (SRC="$T/src"; . <(sed -n '/^folder()/,/^}/p' tools/lib/installer/install.sh); cd / && readlink -f "$(folder "$1" || echo none)"); }

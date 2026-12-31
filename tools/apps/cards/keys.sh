@@ -22,7 +22,7 @@ run() { # the lists belong to the user, also with sudo
 	0:) owned env "OUT=$OUT" python3 "$APP_DIR/keys.py"
 	    [ "$(ask "Type u to download or update them, Enter ends: ")" = u ] || return 0;;
 	1:update) ;;
-	*) echo "use: dkit keys [update]" >&2; return 2;;
+	*) echo "use: dkit keys or dkit update keys" >&2; return 2;;
 	esac
 	owned env "OUT=$OUT" python3 "$APP_DIR/keys.py" update
 }

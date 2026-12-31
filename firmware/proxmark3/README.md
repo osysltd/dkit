@@ -33,7 +33,7 @@ Saved cards are in `~/dkit-data/proxmark3`. The console without the menu:
 
 ### Key lists
 
-The client uses the lists that `dkit keys update` downloads to `~/dkit-data/keys`. The installer puts
+The client uses the lists that `dkit update keys` downloads to `~/dkit-data/keys`. The installer puts
 links to them where the client looks for its own: `share/proxmark3/dictionaries` and
 `share/proxmark3/resources/capk.txt`. If they are missing, it downloads them first. Your own lists in
 that folder work, too, for example `hf mf autopwn -f my_mfc`. By itself `hf mf autopwn` takes only

@@ -2,89 +2,67 @@
 # Droidian as a second OS on the SD card of a Volla Phone X23 (vidofnir).
 # Volla OS stays in the internal storage and is not modified.
 #
-# This is the complete installation. No commands are needed in Droidian.
 # Do NOT run this file by hand: Volla Boot Manager runs it as "_install.sh_".
-#
-# WHAT YOU NEED: five files in the folder Download/droidian on the phone.
-# Have about 12 GB free on the phone before copying.
-#   userdata.img, boot.img, vendor_boot.img
-#       from the "data" folder of the Droidian nightly for vidofnir,
-#       2026-11-15 or later (kernel 5.10.168 or newer):
-#       https://github.com/droidian-images/droidian/releases/tag/nightly
-#   vendor.img
-#       the Android 12 drivers, taken from Volla's "Halium 12 Bootstrap"
-#   install-droidian-x23.sh
-#       this file
-# Optional: the folder "drivers" of this repository, copied to the same place, or
-# only some of the folders in it. What is there and matches the kernel gets
-# installed, what is missing is skipped:
-#   drivers/wlan_mt6789
-#       a monitor-mode build of the built-in Wi-Fi driver, it replaces the stock
-#       one at the first start
-#   drivers/wlan_rt2800usb, wlan_mt7601u, wlan_rtl8xxxu, wlan_8188eu
-#       drivers for USB Wi-Fi adapters, with the firmware they need
-#
-# INSTALLATION IN BOOT MANAGER
-#   1. If Droidian is already there, delete its entry, so that its place on the
-#      SD card becomes free. This erases everything inside the old Droidian.
-#   2. Tap Free space -> Create, keep the whole size (30 GB or more), then
-#      Install OS -> Continue -> Ubuntu Touch. It only serves as a template.
-#   3. Expand "Partition layout (advanced users)". If it is missing, turn off
-#      "Simplified mode" in the settings. For the partition "ut" set the size
-#      to 95 (NOT 98), switch it to percent and enable "Sparsed". Leave
-#      "ut_data" alone: it gets the rest, and the drivers go there.
-#   4. Tap Install. On the next screen use Choose to replace all four files:
-#        ut            ->  userdata.img
-#        boot          ->  boot.img
-#        vendor_boot   ->  vendor_boot.img
-#        _install.sh_  ->  install-droidian-x23.sh
-#      Leave "logo" as it is. vendor.img is found automatically.
-#   5. Tap Install and wait for "Done: Droidian was added to the boot menu".
-#   6. Reboot and choose Droidian. The first start takes a few minutes, because
-#      the file system grows to the whole SD card. The passcode is 1234.
-#
-# IF SOMETHING GOES WRONG
-#   Reboot and choose Volla OS in the menu. This script writes its report to
-#   Download/droidian-x23-log.txt on the phone.
-#
-# WHAT IT ADDS TO DROIDIAN, from the ramdisk on the SD card, at the first start
-#   - the Android 12 drivers instead of the newer ones of Volla OS, with which
-#     the display service of Droidian cannot start
-#   - x23-display: the display service gets the display before the
-#     picture-quality service "pq", otherwise the screen stays black
-#   - x23-setup: grows the file system and saves the partitions with IMEI and
-#     calibration, which both systems share, to
-#     /var/lib/dkit/backup/<serial number of the phone>/backup.tar.gz
-#   - x23-wait-sim: the modem service starts after the SIM card was read,
-#     otherwise the mobile network is missing after some starts
-#   - the reminder of GNOME to donate is off, it came up again and again
-#   - the monitor-mode Wi-Fi driver instead of the stock one, if wlan_mt6789
-#     was copied and matches the kernel. The stock driver stays next to it in
-#     Droidian as wlan_drv_gen4m_6789.ko.stock
-#   - the drivers for USB Wi-Fi adapters that were copied: the modules go to
-#     /usr/lib/modules/<kernel>/updates, their firmware to /usr/lib/firmware
-#   - FLASH_BOOTIMAGE=no: Droidian does not flash its kernel over Volla OS
-#   - the kernel packages are put on hold: apt updates everything else, but the
-#     kernel starts from the boot menu and must match its modules
+# Follow README.md sections 1-4 for the images and Boot Manager settings.
+# Back up the SD card first. Deleting a menu entry erases its installation.
+# Boot Manager prepares ut and ut_data. Leave ut_data for drivers.
+# A prepared installer verifies dkit.tar.gz from Download.
+# Check Download/install-droidian.log after an error.
 #
 # Boot Manager passes: ROM boot.img vendor_boot.img logo.bin N_ut N_ut_data
 # and the variable BOOTSET. Apart from the report, only the SD card is written.
 
 BLK="${DROIDIAN_TEST_BLK:-/dev/block}"
+USERDATA="$BLK/by-name/userdata"
 SYS="${DROIDIAN_TEST_SYS:-/sys}"
 DISK="$BLK/mmcblk0"
 
 LOG=""
+table=""
 for d in ${DROIDIAN_TEST_DL:-/sdcard/Download /data/media/0/Download}; do
-	if [ -d "$d" ] && { echo "Droidian X23 install report" > "$d/droidian-x23-log.txt"; } 2>/dev/null; then
-		DL="$d"; LOG="$d/droidian-x23-log.txt"; break
+	if [ -d "$d" ] && { echo "Droidian X23 install report" > "$d/install-droidian.log"; } 2>/dev/null; then
+		DL="$d"; LOG="$d/install-droidian.log"; break
 	fi
 done
 
 out() { echo "$*"; [ -z "$LOG" ] || echo "$*" >> "$LOG"; }
 say() { out "-- $*"; }
 warn() { out "!! WARNING: $*"; }
-die() { out "!! ERROR: $*"; exit 1; }
+die() { out "!! ERROR: $*"; partition_report; exit 1; }
+
+partition_report() (
+	say "Partition layout (512-byte sectors, ? = unavailable)"
+	if [ -e "$USERDATA" ]; then out "by-name/userdata: target visible"
+	elif [ -L "$USERDATA" ]; then out "by-name/userdata: link visible, target unavailable"
+	else out "by-name/userdata: unavailable"; fi
+	found=no
+	for file in "$SYS"/class/block/*/partition; do
+		[ -e "$file" ] || continue
+		found=yes
+		p="${file%/*}"
+		parent="$(readlink -f "$p/.." 2>/dev/null)"
+		removable=""; start=""; sectors=""; label=""
+		{
+			[ -n "$parent" ] && read -r removable < "$parent/removable"
+			read -r start < "$p/start"
+			read -r sectors < "$p/size"
+			while IFS= read -r field; do
+				case "$field" in PARTNAME=*) label="${field#*=}"; break;; esac
+			done < "$p/uevent"
+		} 2>/dev/null
+		case "$label" in *[!A-Za-z0-9._-]*) label="[redacted]";; esac
+		parent="${parent##*/}"
+		out "${p##*/} parent=${parent:-?} removable=${removable:-?} start=${start:-?} sectors=${sectors:-?} PARTNAME=${label:-?}"
+	done
+	if [ "$found" != yes ]; then
+		out "No visible sysfs partitions. GPT rows: partition start end type"
+		[ -z "$table" ] || out "${table#*'
+'}"
+	fi
+	for node in "$BLK"/mmcblk0p*; do
+		[ ! -e "$node" ] || out "SD node: $node"
+	done
+)
 
 ROM="$1"; BOOT="$2"; VBOOT="$3"; LOGO="$4"; ROOTN="$5"; DATAN="$6"
 # Approved image set. A different build requires reviewed identities, not a bypass.
@@ -92,12 +70,15 @@ BOOT_SHA256=70d0cadba1021b91bec0675658d736b188e0571a4cb874653e1c4209e5779dd7
 VBOOT_SHA256=5638b37956a1a4f16182ca08707941b1b6906746caac9a2d782bfa4ad9072fcf
 VENDOR_SHA256=2f5cb5edb12f7c7fddfd941136df73fd6b30312cc44b76f6be12a6c70b5b59c7
 VENDOR_BYTES=975175680
+# Prepare-Upload.ps1 pins the dkit bundle in the copy sent to the phone.
+DKIT_SHA256=""
+DKIT_SPACE=0
 ROOT="${DISK}p$ROOTN"
 DATA="${DISK}p$DATAN"
 CONF="$BOOTSET/db/entries/$ROM.conf"
 OUT="$BOOTSET/$ROM"
 
-uint() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "${#1}" -le 18 ] && [ "$1" -gt 0 ]; }
+uint() { case "$1" in ''|0*|*[!0-9]*) return 1;; esac; [ "${#1}" -le 18 ]; }
 u32() { value="$(od -An -tu4 -j "$2" -N 4 "$1")" || return 1; set -- $value; [ $# = 1 ] && uint "$1" && echo "$1"; }
 cut_bytes() {
 	[ $(($2 % 4096)) = 0 ] || return 1
@@ -106,40 +87,165 @@ cut_bytes() {
 align() { echo $((($1 + $2 - 1) / $2 * $2)); }
 size_of() { value="$(wc -c < "$1")" || return 1; set -- $value; [ $# = 1 ] && uint "$1" && echo "$1"; }
 file_hash() { value="$(sha256sum "$1")" || return 1; echo "${value%% *}"; }
-target_identity() {
-	[ -e "$BLK/by-name/userdata" ] || return 1
-	internal="$(readlink -f "$BLK/by-name/userdata")" && disk="$(readlink -f "$DISK")" || return 1
-	[ -n "$internal" ] && [ -n "$disk" ] || return 1
-	[ "$(cat "$SYS/class/block/${disk##*/}/removable")" = 1 ] || return 1
-	case "$internal" in "$disk"|"$disk"p[0-9]*) return 1;; esac
-	rootdev="$(readlink -f "$ROOT")" && datadev="$(readlink -f "$DATA")" || return 1
-	[ -n "$rootdev" ] && [ -n "$datadev" ] && [ "$rootdev" != "$datadev" ] || return 1
-	[ "$(cat "$SYS/class/block/${rootdev##*/}/partition")" = "$ROOTN" ] || return 1
-	[ "$(cat "$SYS/class/block/${datadev##*/}/partition")" = "$DATAN" ] || return 1
-	for dev in "$rootdev" "$datadev"; do
-		parent="$(readlink -f "$SYS/class/block/${dev##*/}/..")" || return 1
-		[ "${parent##*/}" = "${disk##*/}" ] || return 1
+require_boot_space() {
+	space="$(df -Pk "$BOOTSET")" || die "cannot measure boot volume space"
+	available="$(printf '%s\n' "$space" | awk 'NR==2 {print $4}')"
+	uint "$available" || die "boot volume space is unknown"
+	[ "$available" -ge $((($1 + 1023) / 1024)) ] || die "insufficient boot volume space for complete staged entry"
+}
+identity_error() {
+	die "Storage check failed $identity_stage: $1. No driver image was written."
+}
+
+resolve_target() {
+	resolved="$(readlink -f "$1")" && [ -n "$resolved" ] || identity_error "cannot resolve $2 ($1)"
+}
+
+read_attribute() {
+	attribute="$(cat "$SYS/class/block/$1" 2>/dev/null)" || identity_error "cannot read $1"
+	[ -n "$attribute" ] || identity_error "$1 is empty"
+}
+
+check_attribute() {
+	read_attribute "$1"
+	[ "$attribute" = "$2" ] || identity_error "$1 is $attribute, expected $2"
+}
+
+check_partition() {
+	check_attribute "$1/partition" "$2"
+	resolve_target "$SYS/class/block/$1/.." "$3 parent"
+	[ "${resolved##*/}" = "${disk##*/}" ] || identity_error "$3 parent is ${resolved##*/}, expected ${disk##*/}"
+}
+
+device_number() {
+	read_attribute "$1/dev"
+	printf '%s\n' "$attribute" | grep -qE '^[0-9]+:[0-9]+$' || identity_error "invalid $1/dev, expected major:minor"
+}
+
+find_userdata() {
+	internal=""
+	for part in "$SYS"/class/block/*/partition; do
+		metadata="${part%/*}/uevent"
+		if grep -qx 'PARTNAME=userdata' "$metadata" 2>/dev/null; then
+			[ -z "$internal" ] || identity_error "multiple PARTNAME=userdata partitions"
+			internal="${part%/*}"
+		elif [ "$?" != 1 ]; then
+			identity_error "cannot read partition metadata at $metadata"
+		fi
 	done
-	rid="$(cat "$SYS/class/block/${rootdev##*/}/dev")" && did="$(cat "$SYS/class/block/${datadev##*/}/dev")" && iid="$(cat "$SYS/class/block/${internal##*/}/dev")" || return 1
-	for identity in "$rid" "$did" "$iid"; do printf '%s\n' "$identity" | grep -qE '^[0-9]+:[0-9]+$' || return 1; done
-	[ -n "$rid" ] && [ -n "$did" ] && [ -n "$iid" ] && [ "$rid" != "$did" ] && [ "$rid" != "$iid" ] && [ "$did" != "$iid" ]
+	[ -n "$internal" ] || identity_error "internal userdata missing or inaccessible: no PARTNAME=userdata in sysfs"
+	resolve_target "$internal/.." "userdata parent"
+	[ "${resolved##*/}" != "${disk##*/}" ] || identity_error "internal userdata points to the selected SD disk"
+	[ "$(cat "$resolved/removable" 2>/dev/null)" = 0 ] || identity_error "userdata parent is not confirmed non-removable"
+	if [ -e "$USERDATA" ] || [ -L "$USERDATA" ]; then
+		resolve_target "$USERDATA" "internal userdata"
+		[ "$resolved" = "$BLK/${internal##*/}" ] || identity_error "userdata link disagrees with sysfs"
+	elif [ "$identity_stage" = "during initial checks" ]; then
+		say "Internal userdata verified through sysfs without by-name link"
+	fi
+}
+
+# Android Boot Manager reads GPT with sgdisk. Never log GUIDs or arbitrary names.
+read_table() {
+	raw="$(LC_ALL=C sgdisk "$DISK" --print --verify 2>&1)" || identity_error "sgdisk could not verify the SD card"
+	table="$(printf '%s\n' "$raw" | awk '
+		/^Disk .*: [0-9]+ sectors,/ {size=$3}
+		/^(Warning|Invalid|Found invalid|Error)|CRC mismatch/ {exit 1}
+		/^Logical sector size: 512 bytes|^Sector size .*: 512(\/| )/ {logical=1}
+		/^First usable sector is / {last=$NF; print 0,0,last,"end"}
+		/^No problems found\./ {ok=1}
+		/^[[:space:]]*[0-9]+[[:space:]]/ {
+			if ($1 !~ /^[1-9][0-9]*$/ || seen[$1]++ || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ ||
+			    $2+0<34 || $3+0<$2+0 || $3+0>last+0 || length($6)!=4 || $6 !~ /^[A-F0-9]+$/) exit 1
+			print $1,$2,$3,$6
+		}
+		END {if (!ok || !logical || last!=size-34 || size<=68 || size>2147483647) exit 1}
+	')" || identity_error "invalid GPT, sector size or verification result"
+}
+
+sd_node() {
+	[ "$(stat -c '%t:%T' "$1")" = "$(printf 'b3:%x' "$2")" ] || identity_error "unexpected device number for $1"
+}
+
+android_identity() {
+	[ "$disk" = "$DISK" ] || identity_error "SD disk redirected"
+	sd_node "$DISK" 0
+	read_table
+	[ "$(stat -c %d "$BOOTSET")" = "$((179 * 256 + 1))" ] || identity_error "boot menu is not on mmcblk0p1"
+	data_id="$(stat -c %d /data)" && uint "$data_id" && [ $(((data_id >> 8) & 4095)) != 179 ] ||
+		identity_error "cannot separate Android /data from MMC storage"
+	disks="$(sm list-disks)" && printf '%s\n' "$disks" | grep -qx 'disk:179,0' || identity_error "Android did not identify mmcblk0 as external"
+	# Android may expose the link but deny access to the internal UFS node.
+	if [ -e "$USERDATA" ]; then
+		resolve_target "$USERDATA" "internal userdata"
+		[ -b "$resolved" ] && major="$(stat -c %t "$resolved")" && [ "$major" != b3 ] ||
+			identity_error "userdata is not a separate non-MMC block device"
+	elif [ -L "$USERDATA" ]; then
+		link="$(readlink "$USERDATA" 2>/dev/null)"
+		case "${link##*/}" in mmcblk*) identity_error "userdata link points to MMC storage";; esac
+	fi
+	for n in 1 "$ROOTN" "$DATAN"; do
+		case "$n" in 1) type=8301;; "$ROOTN") type=8305;; *) type=8302;; esac
+		set -- $(printf '%s\n' "$table" | awk -v n="$n" '$1==n')
+		[ "$1" = "$n" ] && [ "$4" = "$type" ] || identity_error "unexpected GPT type for partition $n, expected $type"
+		sd_node "${DISK}p$n" "$n"
+		[ "$n" = 1 ] || [ "$(blockdev --getsz "${DISK}p$n")" = "$(($3 - $2 + 1))" ] ||
+			identity_error "GPT and device size disagree for partition $n"
+	done
+}
+
+target_identity() {
+	identity_stage="$1"
+	resolve_target "$DISK" "SD disk"
+	disk="$resolved"
+	if [ "$storage" = android ]; then android_identity; return; fi
+	check_attribute "${disk##*/}/removable" 1
+	find_userdata
+	resolve_target "$ROOT" ut
+	rootdev="$resolved"
+	resolve_target "$DATA" ut_data
+	datadev="$resolved"
+	[ "$rootdev" != "$datadev" ] || identity_error "ut and ut_data resolve to the same partition"
+	check_partition "${rootdev##*/}" "$ROOTN" ut
+	check_partition "${datadev##*/}" "$DATAN" ut_data
+	device_number "${rootdev##*/}"
+	rid="$attribute"
+	device_number "${datadev##*/}"
+	did="$attribute"
+	device_number "${internal##*/}"
+	[ "$rid" != "$did" ] || identity_error "ut and ut_data have the same device number"
+	[ "$rid" != "$attribute" ] || identity_error "ut has the same device number as internal userdata"
+	[ "$did" != "$attribute" ] || identity_error "ut_data has the same device number as internal userdata"
 }
 
 # ---------- checks: nothing is modified before they pass ----------
+if [ -f "$0" ] && digest="$(file_hash "$0")"; then say "Installer SHA-256: $digest"; fi
 [ $# -eq 6 ] || die "expected 6 parameters, got $#. Create an Ubuntu Touch entry, not another OS."
 [ -n "$BOOTSET" ] || die "BOOTSET is not set, the script was not started by Boot Manager"
 case "$ROM" in ''|.*|*..*|*[!A-Za-z0-9._-]*) die "invalid Boot Manager entry name";; esac
-[ ! -e "$CONF.droidian-incomplete" ] && [ ! -e "$OUT.droidian-before" ] || die "an earlier installation left this entry inactive; use Boot Manager recovery before retrying"
-[ -f "$CONF" ] || die "menu entry $CONF not found"
+TEMPLATE="$CONF"
+if [ -f "$CONF.droidian-incomplete" ]; then
+	TEMPLATE="$CONF.droidian-incomplete"
+	[ ! -e "$CONF" ] && [ ! -L "$CONF" ] || die "conflicting active and inactive entries"
+fi
+[ -f "$TEMPLATE" ] && [ ! -L "$TEMPLATE" ] || die "missing or linked menu template"
 [ -d "$OUT" ] || die "folder $OUT not found"
 menu_root="$(readlink -f "$BOOTSET")" || die "cannot resolve Boot Manager root"
-[ "$(readlink -f "$CONF")" = "$menu_root/db/entries/$ROM.conf" ] && [ "$(readlink -f "$OUT")" = "$menu_root/$ROM" ] || die "Boot Manager entry escapes its expected location"
+[ "$(readlink -f "$TEMPLATE")" = "$menu_root/db/entries/${TEMPLATE##*/}" ] && [ "$(readlink -f "$OUT")" = "$menu_root/$ROM" ] || die "Boot Manager entry escapes its expected location"
+[ "$TEMPLATE" = "$CONF" ] || [ "$(awk '$1=="xpart" {print $2}' "$TEMPLATE")" = "$ROOTN:$DATAN" ] || die "inactive entry partition mismatch"
 uint "$ROOTN" && uint "$DATAN" || die "invalid partition numbers"
+say "Boot Manager: ut=$ROOT ut_data=$DATA"
 [ "$ROOTN" != "$DATAN" ] || die "system and data partitions are the same"
 [ "$ROOTN" -gt 1 ] && [ "$DATAN" -gt 1 ] || die "partition 1 belongs to the boot menu"
 [ -e "$ROOT" ] || die "partition $ROOT not found"
 [ -e "$DATA" ] || die "partition $DATA not found"
-target_identity || die "cannot establish distinct SD partitions and internal storage; nothing was changed"
+storage=sysfs
+if ! cat "$SYS/class/block/mmcblk0/removable" >/dev/null 2>&1; then
+	storage=android
+	say "SD sysfs unavailable, verifying Android storage and Boot Manager GPT"
+fi
+target_identity "during initial checks"
+initial_table="$table"
 
 [ "$(head -c 8 "$BOOT")" = "ANDROID!" ] || die "the file chosen for boot is not boot.img"
 [ "$(head -c 8 "$VBOOT")" = "VNDRBOOT" ] || die "the file chosen for vendor_boot is not vendor_boot.img"
@@ -150,48 +256,48 @@ if ! dd if="$ROOT" bs=512 skip=1 count=1 2>/dev/null | grep -q LABELONE; then
 	die "no Droidian on partition $ROOTN. Check that userdata.img was chosen for 'ut' and Sparsed was enabled."
 fi
 
-VENDOR=""
-for f in "$DL/droidian/vendor.img" "$DL/vendor.img" "$DL"/*/vendor.img "$(dirname "$BOOT")/vendor.img"; do
-	[ -f "$f" ] || continue
-	f="$(readlink -f "$f")" || die "cannot resolve vendor image"
-	[ -z "$VENDOR" ] || [ "$VENDOR" = "$f" ] || die "more than one vendor image; selection is ambiguous"
-	VENDOR="$f"
-done
-[ -n "$VENDOR" ] || die "vendor.img not found. Copy it to Download/droidian on the phone."
+VENDOR="$DL/vendor.img"
+[ -n "$DL" ] && [ -f "$VENDOR" ] && [ ! -L "$VENDOR" ] || die "missing or linked Download/vendor.img"
 VSIZE="$(size_of "$VENDOR")" && uint "$VSIZE" || die "cannot measure vendor image"
 [ "$VSIZE" = "$VENDOR_BYTES" ] && [ "$(file_hash "$VENDOR")" = "$VENDOR_SHA256" ] || die "vendor image does not match the approved X23 image"
 [ "$(od -An -tx1 -j 1080 -N 2 "$VENDOR" | tr -d ' \n')" = 53ef ] || die "vendor image is not raw ext4"
 DSIZE="$(blockdev --getsize64 "$DATA" 2>/dev/null)" && uint "$DSIZE" || die "cannot establish destination capacity"
-if [ "$DSIZE" -lt "$VSIZE" ]; then
-	die "partition ut_data is too small for the drivers: $((DSIZE / 1000000)) MB, needed $((VSIZE / 1000000 + 1)) MB. Install again with 95 percent for 'ut'."
+if ! awk -v have="$DSIZE" -v need="$VSIZE" 'BEGIN {exit !(have+0 >= need+0)}'; then
+	die "partition ut_data is too small for the drivers: $DSIZE bytes, needed $VSIZE. Install again with 95 percent for 'ut'."
+fi
+
+ARCHIVE="$DL/dkit.tar.gz"
+if [ -n "$DKIT_SHA256" ] || [ -e "$ARCHIVE" ] || [ -L "$ARCHIVE" ]; then
+	case "$DKIT_SHA256" in ''|*[!0-9a-f]*) die "use the prepared installer that matches dkit.tar.gz";; esac
+	[ "${#DKIT_SHA256}" = 64 ] && uint "$DKIT_SPACE" || die "invalid dkit bundle metadata"
+	[ -n "$DL" ] && [ -f "$ARCHIVE" ] && [ ! -L "$ARCHIVE" ] || die "missing or linked Download/dkit.tar.gz"
 fi
 
 T="$(mktemp -d)" || die "cannot create a temporary folder"
-STAGE=""; OLDOUT=""; ENTRY_BACKUP=""; STAGED_CONF=""; LOCK=""; RAW_STARTED=no; COMMITTED=no
+STAGE=""; ENTRY_BACKUP=""; STAGED_CONF=""; LOCK=""; DKIT_INODE=""; COMMITTED=no
 cleanup() {
 	rc=$?
 	if [ "$COMMITTED" != yes ]; then
-		if [ "$RAW_STARTED" = yes ] && [ -n "$ENTRY_BACKUP" ] && [ -f "$ENTRY_BACKUP" ]; then
-			rm -f "$CONF" || warn "could not deactivate the incomplete menu entry"
-		fi
-		if [ -n "$OLDOUT" ] && [ -d "$OLDOUT" ]; then
-			[ ! -d "$OUT" ] || rm -rf "$OUT"
-			mv "$OLDOUT" "$OUT" || warn "could not restore the former boot assets"
-		fi
 		if [ -n "$ENTRY_BACKUP" ] && [ -f "$ENTRY_BACKUP" ]; then
-			if [ "$RAW_STARTED" = no ]; then mv "$ENTRY_BACKUP" "$CONF" || warn "could not restore the menu entry"
-			else warn "SD driver write started; the entry remains inactive. Retry this installation through Boot Manager."
+			if [ -e "$STAGED_CONF" ] || rm -f "$CONF"; then
+				warn "Entry remains inactive. Preserve the SD partitions and the Boot Manager template."
+			else
+				STAGE=""; DKIT_INODE=""; warn "could not deactivate the menu entry; retaining its boot assets"
 			fi
+		fi
+		if [ -n "$DKIT_INODE" ] && [ "$(stat -c '%d:%i' "$OUT/dkit" 2>/dev/null)" = "$DKIT_INODE" ]; then
+			rm -rf "$OUT/dkit" || warn "could not remove the unpublished dkit directory"
 		fi
 	fi
 	[ -z "$STAGE" ] || [ ! -d "$STAGE" ] || rm -rf "$STAGE"
 	[ -z "$STAGED_CONF" ] || rm -f "$STAGED_CONF"
 	[ -z "$LOCK" ] || rmdir "$LOCK" || warn "installer lock remains; inspect recovery state before another attempt"
-	rm -f "${T:?}/kernel" "${T:?}/rd" "${T:?}/vrd" "${T:?}/x23" "${T:?}/file" "${T:?}/mod.gz" "${T:?}/linux" "${T:?}/strings" "${T:?}/chunk" "${T:?}/hash.pipe" "${T:?}/hash" "${T:?}/lvm" "${T:?}/lvm-text"
+	rm -f "${T:?}/kernel" "${T:?}/rd" "${T:?}/vrd" "${T:?}/x23" "${T:?}/file" "${T:?}/mod.gz" "${T:?}/linux" "${T:?}/strings" "${T:?}/chunk" "${T:?}/read-ok" "${T:?}/lvm" "${T:?}/lvm-text" "${T:?}/dkit.tar.gz"
 	rmdir "${T:?}" 2>/dev/null
 	return "$rc"
 }
 trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 lockpath="$BOOTSET/.droidian-install.lock"
 mkdir "$lockpath" || die "another or interrupted OS installation owns the boot volume"
 LOCK="$lockpath"
@@ -232,14 +338,40 @@ for f in "$SYS"/fs/pstore/console-ramoops*; do
 	fi
 done
 
+# Prepare dkit before the Wi-Fi driver selection and before activating the menu entry.
+[ -z "$(find "$OUT" -type l -print)" ] || die "linked boot assets are not supported"
+[ ! -e "$OUT.droidian-before" ] && [ ! -L "$OUT.droidian-before" ] || die "earlier boot assets need recovery"
+if [ -n "$DKIT_SHA256" ]; then
+	[ ! -e "$OUT/dkit" ] && [ ! -L "$OUT/dkit" ] || die "dkit already exists in this Boot Manager entry; preserve it and inspect the entry"
+	require_boot_space $((KSIZE + VRSIZE + RSIZE + DKIT_SPACE + 2097152))
+fi
+STAGE="$(mktemp -d "$OUT/droidian.XXXXXX")" || die "cannot stage boot assets inside the Boot Manager entry"
+if [ -n "$DKIT_SHA256" ]; then
+	cp "$ARCHIVE" "$T/dkit.tar.gz" || die "cannot stage dkit.tar.gz for verification"
+	[ "$(file_hash "$T/dkit.tar.gz")" = "$DKIT_SHA256" ] || die "dkit.tar.gz does not match the prepared installer"
+	say "Extracting dkit files on the boot volume"
+	# Boot Manager permits creating the directory in place and may deny renaming it.
+	(umask 022; mkdir "$OUT/dkit") || die "cannot create the dkit directory without replacing existing files"
+	DKIT_INODE="$(stat -c '%d:%i' "$OUT/dkit")" && [ -n "$DKIT_INODE" ] || {
+		rmdir "$OUT/dkit" || warn "could not remove the empty dkit directory"
+		die "cannot identify the created dkit directory"
+	}
+	# Keep local timestamps to avoid Boot Manager restrictions on restoring archive times.
+	(umask 022; tar --no-same-owner --no-same-permissions -xmzf "$T/dkit.tar.gz" -C "$OUT/dkit") ||
+		die "cannot extract dkit.tar.gz"
+	[ -f "$OUT/dkit/tools/install.sh" ] || die "dkit bundle lacks tools/install.sh"
+fi
+
 # ---------- optional: Wi-Fi drivers ----------
 # A module is used only if its vermagic matches this kernel. Nothing breaks if it
 # is missing or does not match: Droidian then starts without it.
 optional() { # folder in "drivers", file: prints where it is on the phone
-	for d in "$DL/droidian/drivers/$1" "$DL/droidian/$1" "$DL/droidian" "$DL/drivers/$1" "$DL/$1" "$DL" "$(dirname "$BOOT")"; do
-		[ -f "$d/$2" ] && echo "$d/$2" && return 0
-	done
-	return 1
+	drivers="$DL/drivers"
+	if [ -n "$DKIT_SHA256" ]; then
+		drivers="$OUT/dkit/drivers"
+	fi
+	file="$drivers/$1/$2"
+	[ -f "$file" ] && printf '%s\n' "$file"
 }
 matches() { # module
 	MVM="$(strings -n 8 < "$1" | grep -m1 -oE '[0-9]+\.[0-9]+\.[0-9]+-volla-vidofnir')"
@@ -293,11 +425,11 @@ for d in scripts x23 x23/etc x23/etc/flash-bootimage x23/etc/systemd "$S" \
 	entry "$d" "$DIR" >> "$T/x23" || die "cannot prepare $d"
 done
 
-add scripts/halium-hooks "$TEXT" '# Added by install-droidian-x23.sh
-echo ". /scripts/x23-start" >> /scripts/local-bottom/ORDER'
+add scripts/halium-hooks "$TEXT" '# Added by install-droidian.sh
+echo ". /scripts/dkit-start" >> /scripts/local-bottom/ORDER'
 
-add scripts/x23-start "$TEXT" '# Added by install-droidian-x23.sh. Runs right before Droidian starts.
-x23_start() {
+add scripts/dkit-start "$TEXT" '# Added by install-droidian.sh. Runs right before Droidian starts.
+dkit_start() {
 	d="${rootmnt}"
 	[ -d "$d/usr/lib/lxc-android" ] || return 0
 
@@ -338,10 +470,10 @@ x23_start() {
 	[ "$ro" = no ] || mount -o remount,ro "$d"
 	return 0
 }
-x23_start'
+dkit_start'
 
 # Drivers for USB Wi-Fi adapters. The ramdisk copies them like the other files,
-# x23-setup then tells modprobe about them.
+# dkit-setup then tells modprobe about them.
 usb_driver() { # module, firmware (path below /usr/lib/firmware) or nothing
 	m="$(optional "wlan_$1" "$1.ko")" && matches "$m" || return 0
 	fw=""
@@ -370,13 +502,13 @@ donation-reminder-enabled=false'
 
 add x23/etc/flash-bootimage/99-volla-multiboot.conf "$TEXT" 'FLASH_BOOTIMAGE=no'
 
-add "$S/android-mount.service.d/10-x23-setup.conf" "$TEXT" '[Service]
-ExecStartPre=-/usr/local/sbin/x23-setup'
+add "$S/android-mount.service.d/10-dkit-setup.conf" "$TEXT" '[Service]
+ExecStartPre=-/usr/local/sbin/dkit-setup'
 
-add "$S/android-service@hwcomposer.service.d/20-x23-display.conf" "$TEXT" '[Service]
-ExecStartPost=-/usr/local/sbin/x23-display'
+add "$S/android-service@hwcomposer.service.d/20-dkit-display.conf" "$TEXT" '[Service]
+ExecStartPost=-/usr/local/sbin/dkit-display'
 
-add x23/usr/local/sbin/x23-backup "$PROG" '#!/usr/bin/python3
+add x23/usr/local/sbin/dkit-backup "$PROG" '#!/usr/bin/python3
 """Private calibration capture and verification; never restores a partition."""
 import gzip, hashlib, json, os, pathlib, pwd, re, stat, subprocess, sys, tarfile, tempfile
 ROLES = ("nvram", "nvdata", "nvcfg", "persist", "protect1", "protect2")
@@ -528,7 +660,7 @@ def capture(root, target, device):
         verify(target, device)
 def main():
     if len(sys.argv) not in (2, 3):
-        print("usage: x23-backup identity|capture|verify|status [root]", file=sys.stderr)
+        print("usage: dkit-backup identity|capture|verify|status [root]", file=sys.stderr)
         return 2
     action = sys.argv[1]
     root = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "/")
@@ -575,16 +707,12 @@ except (OSError, EOFError, ValueError, KeyError, TypeError, tarfile.TarError, su
     print("calibration backup could not be verified; existing data was preserved", file=sys.stderr)
     sys.exit(1)'
 
-add x23/usr/local/sbin/x23-setup "$PROG" '#!/bin/sh
+add x23/usr/local/sbin/dkit-setup "$PROG" '#!/bin/sh
 # First start of Droidian on the SD card, before the Android services:
 # grow the file system, save the partitions with IMEI and calibration, hold the
 # kernel packages.
-D=/var/lib/x23
+D=/var/lib/dkit/first-boot
 P=/dev/disk/by-partlabel
-
-save_partitions() {
-	/usr/local/sbin/x23-backup capture || return 1
-}
 
 # apt cannot update the kernel in the boot menu, so it must not update its
 # modules. At the first start Droidian runs apt itself, which locks the package
@@ -685,18 +813,18 @@ grow_root() {
 	return 1
 }
 hold_kernel || { rm -f "$D/held"; echo "kernel safeguards remain pending"; }
-save_partitions || echo "calibration backup remains pending"
+/usr/local/sbin/dkit-backup capture || echo "calibration backup remains pending"
 grow_root || { rm -f "$D/ready"; echo "root growth remains pending"; }
 exit 0'
 
-add "$S/ModemManager.service.d/x23-wait-sim.conf" "$TEXT" '[Unit]
+add "$S/ModemManager.service.d/dkit-wait-sim.conf" "$TEXT" '[Unit]
 After=ofono.service
 
 [Service]
-ExecStartPre=-/usr/local/sbin/x23-wait-sim
+ExecStartPre=-/usr/local/sbin/dkit-wait-sim
 TimeoutStartSec=180'
 
-add x23/usr/local/sbin/x23-wait-sim "$PROG" '#!/bin/sh
+add x23/usr/local/sbin/dkit-wait-sim "$PROG" '#!/bin/sh
 # Waits until oFono has read the SIM card, 20 seconds at most. ofono2mm, which is
 # the ModemManager of Droidian, reports the modem as failed if it starts earlier,
 # and NetworkManager then never switches the modem on.
@@ -721,7 +849,7 @@ done
 echo "$reason after bounded 20-second wait"
 exit 0'
 
-add x23/usr/local/sbin/x23-display "$PROG" '#!/bin/sh
+add x23/usr/local/sbin/dkit-display "$PROG" '#!/bin/sh
 # Runs each time the display service (hwcomposer) starts. The display belongs to
 # the first program that opens it: keep pq away until hwcomposer has it.
 ready() {
@@ -743,7 +871,8 @@ android_start pq-2-2
 exit 0'
 
 if [ -n "$MODULE" ]; then
-	if gzip -c "$MODULE" > "$T/mod.gz" 2>/dev/null && [ -s "$T/mod.gz" ]; then
+	# Omit the gzip filename and timestamp so extraction time does not affect initrd.
+	if gzip -nc "$MODULE" > "$T/mod.gz" 2>/dev/null && [ -s "$T/mod.gz" ]; then
 		entry x23-wlan.ko.gz "$TEXT" "$T/mod.gz" >> "$T/x23" || die "cannot embed wlan_mt6789_monitor.ko"
 	else
 		entry x23-wlan.ko "$TEXT" "$MODULE" >> "$T/x23" || die "cannot embed wlan_mt6789_monitor.ko"
@@ -756,54 +885,51 @@ XSIZE="$(size_of "$T/x23")"
 [ $((XSIZE % 4)) -eq 0 ] && [ "$XSIZE" -gt 4000 ] || die "the additions for Droidian were not prepared correctly"
 
 # ---------- stage the complete entry before touching its data ----------
-[ "$(awk '{for(i=1;i<=NF;i++) if($i=="replaceme") n++} END {print n+0}' "$CONF")" = 1 ] || die "expected exactly one Boot Manager partition placeholder"
-[ "$(grep -c '^[[:space:]]*title[[:space:]]' "$CONF")" = 1 ] || die "ambiguous menu title"
-[ -z "$(find "$OUT" -type l -print)" ] || die "linked boot assets are not supported"
-space="$(df -Pk "$BOOTSET")" || die "cannot measure boot volume space"
-available="$(printf '%s\n' "$space" | awk 'NR==2 {print $4}')"
-uint "$available" || die "boot volume space is unknown"
-oldsize="$(du -sk "$OUT")" || die "cannot measure existing boot assets"
-oldsize="${oldsize%%[[:space:]]*}"; [ "$oldsize" = 0 ] || uint "$oldsize" || die "boot assets size is unknown"
-needed=$((KSIZE + XSIZE + VRSIZE + RSIZE + oldsize * 1024 + 2097152))
+[ "$(awk '{for(i=1;i<=NF;i++) if($i=="replaceme") n++} END {print n+0}' "$TEMPLATE")" = 1 ] || die "expected exactly one Boot Manager partition placeholder"
+[ "$(grep -c '^[[:space:]]*title[[:space:]]' "$TEMPLATE")" = 1 ] || die "ambiguous menu title"
+[ "$(awk '$1=="linux" {k++} $1=="initrd" {r++} END {print k+0, r+0}' "$TEMPLATE")" = "1 1" ] || die "expected one kernel and one ramdisk in the Boot Manager template"
+needed=$((KSIZE + XSIZE + VRSIZE + RSIZE + 2097152))
 [ ! -s "$LOGO" ] || needed=$((needed + $(size_of "$LOGO")))
-[ $((available * 1024)) -ge "$needed" ] || die "insufficient boot volume space for complete staged entry"
-[ ! -e "$CONF.droidian-incomplete" ] && [ ! -e "$OUT.droidian-before" ] || die "an earlier incomplete installation needs Boot Manager recovery"
-STAGE="$(mktemp -d "$BOOTSET/.droidian-$ROM.XXXXXX")" || die "cannot stage boot assets"
-STAGED_CONF="$BOOTSET/db/entries/.$ROM.droidian-new"
-[ ! -e "$STAGED_CONF" ] || die "another menu transaction exists"
-cp -a "$OUT/." "$STAGE/" && cp "$T/kernel" "$STAGE/zImage" || die "cannot stage kernel"
+require_boot_space "$needed"
+pending="$BOOTSET/db/entries/.$ROM.droidian-new"
+[ ! -e "$pending" ] && [ ! -L "$pending" ] || die "another menu transaction exists"
+STAGED_CONF="$pending"
+cp "$T/kernel" "$STAGE/zImage" && [ "$(size_of "$STAGE/zImage")" = "$KSIZE" ] || die "cannot stage complete kernel"
 cat "$T/x23" "$T/vrd" "$T/rd" > "$STAGE/initrd.cpio.gz" || die "cannot stage ramdisk"
 [ "$(size_of "$STAGE/initrd.cpio.gz")" = $((XSIZE + VRSIZE + RSIZE)) ] || die "incomplete staged ramdisk"
-sed -e "s#replaceme#datapart=/dev/mmcblk0p$DATAN#" -e '/^[[:space:]]*xupdate[[:space:]]/d' \
-	-e 's#^\([[:space:]]*title[[:space:]][[:space:]]*\).*#\1Droidian#' "$CONF" > "$STAGED_CONF" || die "cannot stage menu entry"
-if [ -s "$LOGO" ]; then cp "$LOGO" "$STAGE/logo.bin" && echo "logo $ROM/logo.bin" >> "$STAGED_CONF" || die "cannot stage logo"; fi
+assets="$ROM/${STAGE##*/}"; logo=""
+if [ -s "$LOGO" ]; then cp "$LOGO" "$STAGE/logo.bin" || die "cannot stage logo"; logo="logo $assets/logo.bin"; fi
+awk -v assets="$assets" -v logo="$logo" -v part="datapart=/dev/mmcblk0p$DATAN" '
+	$1=="title" { $0="title Droidian" } $1=="linux" { $0="linux " assets "/zImage" }
+	$1=="initrd" { $0="initrd " assets "/initrd.cpio.gz" } $1=="xupdate" || ($1=="logo" && logo!="") { next }
+	{ sub(/replaceme/, part); print } END { if (logo!="") print logo }
+' "$TEMPLATE" > "$STAGED_CONF" || die "cannot stage menu entry"
 sync || die "cannot sync staged boot entry"
-target_identity || die "partition identity changed before publication"
 [ "$(file_hash "$VENDOR")" = "$VENDOR_SHA256" ] || die "vendor image changed before writing"
+target_identity "before driver write"
+[ "$initial_table" = "$table" ] || identity_error "GPT changed during staging"
 
-# Keep the entry inactive if a raw write fails: boot assets cannot undo that write.
+if [ "$TEMPLATE" = "$CONF" ]; then
+	[ ! -e "$CONF.droidian-incomplete" ] && [ ! -L "$CONF.droidian-incomplete" ] || die "another inactive entry exists"
+	mv "$CONF" "$CONF.droidian-incomplete" || die "cannot deactivate entry before raw write"
+fi
 ENTRY_BACKUP="$CONF.droidian-incomplete"
-mv "$CONF" "$ENTRY_BACKUP" || die "cannot deactivate entry before raw write"
-RAW_STARTED=yes
-say "Writing the drivers to partition $DATAN on the SD card, this takes a minute or two"
-dd if="$VENDOR" of="$DATA" bs=1048576 conv=notrunc 2>/dev/null && sync || die "SD driver write failed; entry remains inactive"
-mkfifo "$T/hash.pipe" || die "cannot prepare independent readback"
-sha256sum < "$T/hash.pipe" > "$T/hash" & HASH_PID=$!
-head -c "$VSIZE" "$DATA" > "$T/hash.pipe"; READ_STATUS=$?
-wait "$HASH_PID"; HASH_STATUS=$?
-[ "$READ_STATUS" = 0 ] && [ "$HASH_STATUS" = 0 ] || die "driver readback failed"
-read -r digest rest < "$T/hash"
-[ "$digest" = "$VENDOR_SHA256" ] || die "driver readback differs; entry remains inactive"
+if [ "$TEMPLATE" = "$CONF" ]; then
+	say "Writing the drivers to partition $DATAN on the SD card, this takes a minute or two"
+	dd if="$VENDOR" of="$DATA" bs=1048576 conv=notrunc 2>/dev/null && sync || die "SD driver write failed"
+fi
+say "Verifying $VSIZE bytes on partition $DATAN"
+digest="$( { head -c "$VSIZE" "$DATA" && : > "$T/read-ok"; } | sha256sum)" || die "driver checksum failed"
+[ -f "$T/read-ok" ] || die "driver readback failed"
+[ "${digest%% *}" = "$VENDOR_SHA256" ] || die "driver readback differs; entry remains inactive"
 
 say "Publishing the complete menu entry"
-OLDOUT="$OUT.droidian-before"
-mv "$OUT" "$OLDOUT" && mv "$STAGE" "$OUT" || die "cannot publish boot assets"
-STAGE=""
+[ ! -e "$CONF" ] && [ ! -L "$CONF" ] || die "another menu entry appeared during verification"
 sync && mv "$STAGED_CONF" "$CONF" && sync || die "cannot activate the verified entry"
-STAGED_CONF=""; COMMITTED=yes
-rm -rf "$OLDOUT"; OLDOUT=""
-rm -f "$ENTRY_BACKUP"; ENTRY_BACKUP=""
+COMMITTED=yes; STAGED_CONF=""; STAGE=""
+rm -f "$ENTRY_BACKUP" || warn "verified entry is active but the inactive template remains"
 
 say "Done: Droidian was added to the boot menu"
+[ -z "$DKIT_SHA256" ] || say "dkit installer on the boot volume: $ROM/dkit/tools/install.sh"
 say "Reboot and choose Droidian. The first start takes a few minutes."
 exit 0

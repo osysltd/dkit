@@ -1,7 +1,7 @@
-# install-droidian-x23.sh: the archive it adds to the ramdisk, the search for the drivers and
+# install-droidian.sh: the archive it adds to the ramdisk, the search for the drivers and
 # the script that waits for the SIM card. Nothing is installed.
 cd "$(dirname "$0")/../.." || exit 1
-F=install-droidian-x23.sh; T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT
+F=install-droidian.sh; T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT
 FAILED=0
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAILED $1: '$2' instead of '$3'"; FAILED=1; fi; }
 command -v cpio > /dev/null || { echo "cpio is missing"; exit 1; }
@@ -9,29 +9,42 @@ command -v cpio > /dev/null || { echo "cpio is missing"; exit 1; }
 # --- only the part that builds the archive
 { echo 'die() { echo "DIE $*"; exit 1; }; say() { :; }; warn() { echo "!! $*"; }; optional() { return 1; }; DATAN=9; MODULE=""'
   sed -n '/^uint() /p;/^size_of() /p;/^# ---------- additions for Droidian/,/^XSIZE=/p' $F; } > "$T/part.sh"
+mkdir -p "$T/download"
+printf 'project files' > "$T/download/project.txt"
 for sh in dash bash; do
 	rm -f "$T/x23"; mkdir -p "$T/$sh"
-	is "$sh builds the archive" "$(T="$T" $sh "$T/part.sh" 2>&1)" ""
+	is "$sh builds the archive" "$(DL="$T/download" T="$T" $sh "$T/part.sh" 2>&1)" ""
 	(cd "$T/$sh" && cpio -idm --quiet < ../x23) || FAILED=1
 done
 is "dash and bash build the same" "$(diff -r "$T/dash" "$T/bash")" ""
+is "upload files are excluded from the ramdisk" "$([ ! -e "$T/dash/install.tgz" ] && echo yes)" yes
 W="$T/dash/x23/usr/local/sbin"
-for f in x23-setup x23-display x23-wait-sim; do
+for f in dkit-setup dkit-display dkit-wait-sim; do
 	is "$f can be started" "$([ -x "$W/$f" ] && sh -n "$W/$f" 2>&1 && echo yes)" yes
 done
-for f in etc/flash-bootimage/99-volla-multiboot.conf etc/systemd/system/ModemManager.service.d/x23-wait-sim.conf \
-	etc/systemd/system/android-mount.service.d/10-x23-setup.conf; do
-	is "${f##*/} is in it" "$([ -s "$T/dash/x23/$f" ] && echo yes)" yes
+is "dkit-backup is executable" "$([ -x "$W/dkit-backup" ] && echo yes)" yes
+is "first-boot hook is in the archive" "$([ -s "$T/dash/scripts/dkit-start" ] && echo yes)" yes
+is "ramdisk runs the dkit hook" "$(grep -Fc '/scripts/dkit-start' "$T/dash/scripts/halium-hooks")" 1
+is "boot image flashing is disabled" "$(cat "$T/dash/x23/etc/flash-bootimage/99-volla-multiboot.conf")" 'FLASH_BOOTIMAGE=no'
+S="$T/dash/x23/etc/systemd/system"
+for spec in android-mount.service.d/10-dkit-setup.conf:ExecStartPre:dkit-setup \
+	ModemManager.service.d/dkit-wait-sim.conf:ExecStartPre:dkit-wait-sim \
+	android-service@hwcomposer.service.d/20-dkit-display.conf:ExecStartPost:dkit-display; do
+	file="${spec%%:*}"; directive="${spec#*:}"
+	is "${file##*/} starts ${spec##*:}" "$(grep -F "${directive%%:*}=" "$S/$file")" "${directive%%:*}=-/usr/local/sbin/${spec##*:}"
 done
+is "only the dkit helper names are installed" "$(find "$W" -name 'x23-*' -print)" ""
 
 # --- the search for a driver, for each place where it may be
 sed -n '/^optional() {/,/^}/p' $F > "$T/optional.sh"
-for sh in dash bash; do for place in droidian/drivers/wlan_mt7601u droidian/wlan_mt7601u droidian drivers/wlan_mt7601u wlan_mt7601u none; do
-	D="$(mktemp -d -p "$T")"; mkdir -p "$D/droidian"
-	want=""
-	[ $place = none ] || { mkdir -p "$D/$place"; touch "$D/$place/mt7601u.ko"; want="$D/$place/mt7601u.ko"; }
-	is "$sh finds a driver in: $place" "$($sh -c 'DL=$1; BOOT=$1/droidian/boot.img; . "$2"; optional wlan_mt7601u mt7601u.ko' x "$D" "$T/optional.sh")" "$want"
-done; done
+for sh in dash bash; do
+	D="$(mktemp -d -p "$T")"
+	driver="$D/drivers/wlan_mt7601u/mt7601u.ko"
+	mkdir -p "${driver%/*}"; touch "$driver"
+	is "$sh finds a driver in Download/drivers" "$($sh -c 'DL=$1; . "$2"; optional wlan_mt7601u mt7601u.ko' x "$D" "$T/optional.sh")" "$driver"
+	rm "$driver"
+	is "$sh skips a missing optional driver" "$($sh -c 'DL=$1; . "$2"; optional wlan_mt7601u mt7601u.ko' x "$D" "$T/optional.sh")" ""
+done
 
 # Runtime backup, growth, safeguards and SIM regressions are in test_boot_helpers.py.
 exit $FAILED

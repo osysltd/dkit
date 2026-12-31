@@ -8,9 +8,9 @@ _dkit() {
 	local IFS=$' \t\n' words file
 	case "${COMP_WORDS[0]##*/}:$COMP_CWORD:${COMP_WORDS[1]}" in
 	mon:1:*|dkit:2:mon) words="on off";;
-	dkit:2:keys|dkit:2:wordlists|dkit:2:lists) words="update";;
+	dkit:2:update) words="keys lists wordlists";;
 	dkit:1:*) # only the names, because reading every tool would take too long for a key
-		words="lists mon"
+		words="mon update"
 		for file in "$_dkit_dir"/apps/*/*.sh; do
 			file="${file##*/}"
 			words="$words ${file%.sh}"

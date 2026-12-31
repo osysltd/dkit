@@ -142,7 +142,7 @@ run() {
 	cd "$OUT/proxmark3" || stop "Cannot write to $OUT/proxmark3."
 	echo "Proxmark3 on $port"
 	[ -s "$PM3/share/proxmark3/dictionaries/mfc_default_keys.dic" ] ||
-		echo "The key lists are missing, so it tries only a few common keys. To download them: dkit keys update"
+		echo "The key lists are missing, so it tries only a few common keys. To download them: dkit update keys"
 	echo "  1  what card is this, 13.56 MHz"
 	echo "  2  what card is this, 125 kHz"
 	echo "  3  MIFARE Classic, also Plus in SL1: find all keys and save the card"

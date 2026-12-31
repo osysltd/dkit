@@ -18,12 +18,12 @@ SYSTEM_DISK=mmcblk0                    # the SD card
 CRASH_PARTITION=expdb                  # has a copy of the kernel log
 ALWAYS_FAILED="lxc-net.service systemd-modules-load.service" # at every start, nothing depends on them
 
-device_doctor() { # what install-droidian-x23.sh adds
-	local T="$1" helper="$1/usr/local/sbin/x23-backup" state status f line policy=missing
-	if [ -x "$T/usr/local/sbin/x23-wait-sim" ]; then good "The modem service waits for the SIM card"
+device_doctor() { # what install-droidian.sh adds
+	local T="$1" helper="$1/usr/local/sbin/dkit-backup" state status f line policy=missing
+	if [ -x "$T/usr/local/sbin/dkit-wait-sim" ]; then good "The modem service waits for the SIM card"
 	else
-		warn "The fix x23-wait-sim is missing: no mobile network after some starts"
-		fix "Install again with the current install-droidian-x23.sh"
+		warn "The fix dkit-wait-sim is missing: no mobile network after some starts"
+		fix "Install again with the current install-droidian.sh"
 	fi
 	if [ ! -x "$helper" ]; then
 		incomplete "Calibration backup verifier is missing; the backup is unverified"
@@ -31,7 +31,7 @@ device_doctor() { # what install-droidian-x23.sh adds
 		state="$("$helper" status "${T:-/}" 2>/dev/null)"; status=$?
 		case "$status:$state" in
 		0:verified) good "IMEI and calibration backup is verified for this phone";;
-		1:missing) bad "There is no copy of the partitions with IMEI and calibration of this phone"; fix "Restart the phone, x23-setup makes it at the start";;
+		1:missing) bad "There is no copy of the partitions with IMEI and calibration of this phone"; fix "Restart the phone, dkit-setup makes it at the start";;
 		1:wrong_device) bad "Calibration backup belongs to another device";;
 		1:corrupt) bad "Calibration backup is corrupt or incomplete";;
 		1:unsafe_permissions) bad "Calibration backup permissions or file type are unsafe";;

@@ -19,14 +19,14 @@ tar -czf "$T/var/lib/dkit/backup/SERIAL123/backup.tar.gz" -C "$T/legacy" .
 expect "old archive remains unverified" 'no supported verified inventory' '0 warnings, 0 failures' 2 1
 phone; chmod 644 "$T/var/lib/dkit/backup/SERIAL123/backup.tar.gz"
 expect "unsafe backup permissions" 'backup permissions.*unsafe' '0 warnings, 1 failures'
-phone; rm "$T/usr/local/sbin/x23-backup"
+phone; rm "$T/usr/local/sbin/dkit-backup"
 expect "missing backup verifier" 'verifier is missing' '0 warnings, 0 failures' 2 1
 phone; echo '' > "$T/proc/bootconfig"
 expect "missing device identity" 'identity is unavailable' '0 warnings, 0 failures' 2 1
 phone; echo 'androidboot.serialno=OTHER' > "$T/proc/cmdline"
 expect "conflicting identity" 'identity is unavailable or contradictory' '0 warnings, 0 failures' 2 1
 phone; echo 'androidboot.serialno="OTHER"' > "$T/proc/bootconfig"
-"$T/usr/local/sbin/x23-backup" capture "$T" > /dev/null || exit 1
+"$T/usr/local/sbin/dkit-backup" capture "$T" > /dev/null || exit 1
 cp "$T/var/lib/dkit/backup/SERIAL123/backup.tar.gz" "$T/var/lib/dkit/backup/OTHER/backup.tar.gz"
 expect "wrong-device archive" 'backup belongs to another device' '0 warnings, 1 failures'
 phone; echo FLASH_BOOTIMAGE=yes > "$T/etc/flash-bootimage/zz-override.conf"

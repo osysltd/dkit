@@ -177,7 +177,7 @@ has "and the size of the torrent" "$out" "$PROBABLE: not there. Downloads about 
 is "it changes nothing" "$(ls -A "$R")$(cat "$T/apt")" ""
 out="$(lists <<< u)"; is "u downloads" "$? $(rockyou)" "0 password3"
 has "it shows the size and the date" "$out" "seclists: 1 MB, of $(git -C "$UP" log -1 --format=%cs)"
-out="$(lists upgrade < /dev/null)"; is "another word is refused" "$? $out" "2 use: dkit wordlists [update]"
+out="$(lists upgrade < /dev/null)"; is "another word is refused" "$? $out" "2 use: dkit wordlists or dkit update wordlists"
 
 # --- Wifite
 printf '#!/bin/bash\necho "$*" > "$T/wifite"\n' > "$T/bin/wifite"; chmod 755 "$T/bin/wifite"

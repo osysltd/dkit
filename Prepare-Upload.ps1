@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Prepare the contents of Download/droidian on the PC. Never run the installer here.
+# Prepare the files for the phone's Download folder on the PC.
 [CmdletBinding()]
 param()
 
@@ -28,8 +28,8 @@ function Copy-WorkingTree([string]$Root, [string]$Destination, [switch]$MeasureO
     foreach ($name in $listing.Split([char]0)) {
         if (!$name -or $name -match '(^|/)\.git(ignore|attributes|modules)?(/|$)' -or
             $name -match '(^|/)(x23-)?backup\.tar\.gz(/|$)|\.img$') { continue }
-        if ($Root -eq $PSScriptRoot -and ($name -eq [IO.Path]::GetFileName($PSCommandPath) -or
-            $name -match '^(droidian|\.upload-[^/]*)(/|$)')) { continue }
+        if ($Root -eq $PSScriptRoot -and $name -ne 'install-droidian.sh' -and
+            $name -notmatch '^(tools|drivers|firmware|system)(/|$)') { continue }
         $name = $name.TrimEnd('/')
         if ($name -match '(^|/)\.\.?(/|$)|[:\\]|^/') { throw "Invalid Git path: $name" }
         $source = $Root
@@ -57,6 +57,38 @@ function Copy-WorkingTree([string]$Root, [string]$Destination, [switch]$MeasureO
     return [long]$bytes
 }
 
+function Write-DkitBundle([string]$Payload, [string]$Destination) {
+    $installer = 'install-droidian.sh'
+    $source = Join-Path $Payload $installer
+    if (![IO.File]::Exists($source)) { throw 'Missing installer in the Git working tree.' }
+    if (![IO.File]::Exists((Join-Path $Payload 'tools/install.sh'))) { throw 'Missing tools/install.sh in the Git working tree.' }
+
+    $directories = @(Get-ChildItem -LiteralPath $Payload -Directory | Select-Object -ExpandProperty Name)
+    $archive = Join-Path $Destination 'dkit.tar.gz'
+    $format = @('--format=ustar')
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        $format += @('--options', 'hdrcharset=UTF-8') # Windows tar uses the current code page by default.
+    }
+    & tar @format -czf $archive -C $Payload -- @directories
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot create dkit.tar.gz.' }
+
+    [long]$space = 0
+    foreach ($item in Get-ChildItem -LiteralPath $Payload -Recurse -Force) {
+        if ($item.FullName -eq $source) { continue }
+        $space += 8KB # Allow for ext4 block rounding and directory overhead on the phone.
+        if (!$item.PSIsContainer) { $space += $item.Length }
+    }
+    $hash = Get-Sha256 $archive
+    $scriptText = [IO.File]::ReadAllText($source)
+    if ([regex]::Matches($scriptText, '(?m)^DKIT_SHA256=""$').Count -ne 1 -or
+        [regex]::Matches($scriptText, '(?m)^DKIT_SPACE=0$').Count -ne 1) {
+        throw 'Missing dkit bundle placeholders in the installer.'
+    }
+    $scriptText = $scriptText -replace '(?m)^DKIT_SHA256=""$', ('DKIT_SHA256="' + $hash + '"')
+    $scriptText = $scriptText -replace '(?m)^DKIT_SPACE=0$', "DKIT_SPACE=$space"
+    [IO.File]::WriteAllText((Join-Path $Destination $installer), $scriptText, [Text.UTF8Encoding]::new($false))
+}
+
 function Get-AvailableBytes([string]$Path) {
     $volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path)))
     if (!$volume.IsReady) { throw 'The destination volume is not ready.' }
@@ -69,7 +101,7 @@ function Get-UploadRequirement($Records, [long]$TreeBytes, [switch]$ImagesOnly) 
         $required += $Records[$name].bytes
     }
     if (!$ImagesOnly) {
-        $required += $TreeBytes + [decimal]$Records['Droidian ZIP'].bytes + $Records['Volla ZIP'].bytes
+        $required += 2 * [decimal]$TreeBytes + [decimal]$Records['Droidian ZIP'].bytes + $Records['Volla ZIP'].bytes
     }
     if ($required -gt [long]::MaxValue) { throw 'Required space exceeds the supported range.' }
     return [long]$required
@@ -127,15 +159,18 @@ function Read-Downloads([string]$Guide) {
     return $files
 }
 
-function Assert-File([string]$Path, $Record) {
-    if ((Get-Item -LiteralPath $Path).Length -ne $Record.bytes) { throw "Wrong size: $Path" }
+function Get-Sha256([string]$Path) {
     $stream = [IO.File]::OpenRead($Path)
     try {
         $sha = [Security.Cryptography.SHA256]::Create()
-        try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
         finally { $sha.Dispose() }
     } finally { $stream.Dispose() }
-    if ($hash -ne $Record.sha256) { throw "SHA-256 mismatch: $Path" }
+}
+
+function Assert-File([string]$Path, $Record) {
+    if ((Get-Item -LiteralPath $Path).Length -ne $Record.bytes) { throw "Wrong size: $Path" }
+    if ((Get-Sha256 $Path) -ne $Record.sha256) { throw "SHA-256 mismatch: $Path" }
 }
 
 function Save-Archive([string]$Path, $Record) {
@@ -238,31 +273,29 @@ function Expand-Images([string]$Work, [string]$Destination, $Images) {
     } finally { $archive.Dispose() }
 }
 
-$outputPath = Join-Path $PSScriptRoot 'droidian'
+$outputPath = Join-Path $PSScriptRoot '.upload'
 $id = [guid]::NewGuid().ToString('N')
 $work = Join-Path $PSScriptRoot ".upload-work-$id"
 $stage = Join-Path $work 'new'
+$payload = Join-Path $work 'payload'
 $previous = Join-Path $PSScriptRoot ".upload-previous-$id"
 if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot '.git'))) { throw 'Run from a Git checkout.' }
 if (Test-Path -LiteralPath $outputPath) {
     $item = Get-Item -LiteralPath $outputPath -Force
     if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'droidian must be a regular directory.'
+        throw '.upload must be a regular directory.'
     }
 }
 $prior = Get-PreviousOutputs $PSScriptRoot
 Write-Host "Previous outputs: $($prior.Count) directories, $($prior.Bytes) logical bytes; $($prior.Incomplete) unreadable directories, $($prior.LinksSkipped) links skipped. They will be retained."
 $records = Read-Downloads (Join-Path $PSScriptRoot 'README.md')
-$treeBytes = Copy-WorkingTree $PSScriptRoot $stage -MeasureOnly
+$treeBytes = Copy-WorkingTree $PSScriptRoot $payload -MeasureOnly
 Assert-UploadSpace $PSScriptRoot (Get-UploadRequirement $records $treeBytes)
 [void](New-Item -ItemType Directory -Path $work)
 try {
     [void][IO.Directory]::CreateDirectory($stage)
-    [void](Copy-WorkingTree $PSScriptRoot $stage)
-    if (![IO.File]::Exists((Join-Path $stage 'install-droidian-x23.sh'))) {
-        throw 'Missing installer in the Git working tree.'
-    }
-    $records = Read-Downloads (Join-Path $stage 'README.md')
+    [void](Copy-WorkingTree $PSScriptRoot $payload)
+    Write-DkitBundle $payload $stage
     Save-Archive (Join-Path $work 'droidian.zip') $records['Droidian ZIP']
     Save-Archive (Join-Path $work 'volla.zip') $records['Volla ZIP']
     Assert-UploadSpace $work (Get-UploadRequirement $records 0 -ImagesOnly)
@@ -270,14 +303,14 @@ try {
 
     if ([IO.Directory]::Exists($outputPath)) {
         [IO.Directory]::Move($outputPath, $previous)
-        Write-Host "Previous droidian folder preserved at $previous"
+        Write-Host "Previous upload folder preserved at $previous"
     }
     try { [IO.Directory]::Move($stage, $outputPath) }
     catch {
         if ([IO.Directory]::Exists($previous)) { [IO.Directory]::Move($previous, $outputPath) }
         throw
     }
-    Write-Host "Ready. Copy the entire folder $outputPath into Download on the phone."
+    Write-Host "Ready. Copy the files inside $outputPath directly into Download on the phone."
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force
 }
