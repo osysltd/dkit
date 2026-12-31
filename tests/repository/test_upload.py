@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='.upload-test-', dir=ROOT) as folder:
     installer = repo / 'install-droidian.sh'
     installer.write_bytes(b'old')
     subprocess.run([git, 'add', installer.name, '.gitignore', '.gitattributes'], cwd=repo, check=True)
-    script_source = b'changed\nDKIT_SHA256=""\nDKIT_SPACE=0\n'
+    script_source = b'changed\n'
     installer.write_bytes(script_source)
     new = Path('tools/new folder/another/[test] ü.txt')
     (repo / new).parent.mkdir(parents=True)
@@ -131,12 +131,14 @@ with tempfile.TemporaryDirectory(prefix='.upload-test-', dir=ROOT) as folder:
         members = {member.name: archive.extractfile(member).read() for member in archive if member.isfile()}
     assert members == {new.as_posix(): b'new', 'tools/install.sh': b'tools installer',
                        'tools/embedded/file': b'nested'}, members.keys()
-    emitted_script = (output / installer.name).read_text()
+    manifest = output / 'dkit.tar.gz.manifest'
     digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
-    assert f'DKIT_SHA256="{digest}"' in emitted_script
-    assert int(re.search(r'^DKIT_SPACE=(\d+)$', emitted_script, re.M)[1]) >= sum(map(len, members.values()))
+    fields = re.fullmatch(rb'sha256 ([a-f0-9]{64})\nspace ([1-9][0-9]*)\n', manifest.read_bytes())
+    assert fields and fields[1].decode() == digest
+    assert int(fields[2]) >= sum(map(len, members.values()))
+    assert (output / installer.name).read_bytes() == script_source
     assert installer.read_bytes() == script_source
-    assert {p.name for p in output.iterdir()} == {*images, installer.name, archive_path.name}
+    assert {p.name for p in output.iterdir()} == {*images, installer.name, archive_path.name, manifest.name}
     for name, data in images.items():
         assert (output / name).read_bytes() == data
     assert (repo / 'boot.img').read_bytes() == b'local'

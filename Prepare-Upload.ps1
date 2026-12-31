@@ -79,14 +79,8 @@ function Write-DkitBundle([string]$Payload, [string]$Destination) {
         if (!$item.PSIsContainer) { $space += $item.Length }
     }
     $hash = Get-Sha256 $archive
-    $scriptText = [IO.File]::ReadAllText($source)
-    if ([regex]::Matches($scriptText, '(?m)^DKIT_SHA256=""$').Count -ne 1 -or
-        [regex]::Matches($scriptText, '(?m)^DKIT_SPACE=0$').Count -ne 1) {
-        throw 'Missing dkit bundle placeholders in the installer.'
-    }
-    $scriptText = $scriptText -replace '(?m)^DKIT_SHA256=""$', ('DKIT_SHA256="' + $hash + '"')
-    $scriptText = $scriptText -replace '(?m)^DKIT_SPACE=0$', "DKIT_SPACE=$space"
-    [IO.File]::WriteAllText((Join-Path $Destination $installer), $scriptText, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText("$archive.manifest", "sha256 $hash`nspace $space`n", [Text.Encoding]::ASCII)
+    [IO.File]::Copy($source, (Join-Path $Destination $installer))
 }
 
 function Get-AvailableBytes([string]$Path) {

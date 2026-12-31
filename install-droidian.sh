@@ -6,7 +6,7 @@
 # Follow README.md sections 1-4 for the images and Boot Manager settings.
 # Back up the SD card first. Deleting a menu entry erases its installation.
 # Boot Manager prepares ut and ut_data. Leave ut_data for drivers.
-# A prepared installer verifies dkit.tar.gz from Download.
+# A prepared bundle includes dkit.tar.gz and its manifest in Download.
 # Check Download/install-droidian.log after an error.
 #
 # Boot Manager passes: ROM boot.img vendor_boot.img logo.bin N_ut N_ut_data
@@ -70,9 +70,6 @@ BOOT_SHA256=70d0cadba1021b91bec0675658d736b188e0571a4cb874653e1c4209e5779dd7
 VBOOT_SHA256=5638b37956a1a4f16182ca08707941b1b6906746caac9a2d782bfa4ad9072fcf
 VENDOR_SHA256=2f5cb5edb12f7c7fddfd941136df73fd6b30312cc44b76f6be12a6c70b5b59c7
 VENDOR_BYTES=975175680
-# Prepare-Upload.ps1 pins the dkit bundle in the copy sent to the phone.
-DKIT_SHA256=""
-DKIT_SPACE=0
 ROOT="${DISK}p$ROOTN"
 DATA="${DISK}p$DATAN"
 CONF="$BOOTSET/db/entries/$ROM.conf"
@@ -267,10 +264,19 @@ if ! awk -v have="$DSIZE" -v need="$VSIZE" 'BEGIN {exit !(have+0 >= need+0)}'; t
 fi
 
 ARCHIVE="$DL/dkit.tar.gz"
-if [ -n "$DKIT_SHA256" ] || [ -e "$ARCHIVE" ] || [ -L "$ARCHIVE" ]; then
-	case "$DKIT_SHA256" in ''|*[!0-9a-f]*) die "use the prepared installer that matches dkit.tar.gz";; esac
-	[ "${#DKIT_SHA256}" = 64 ] && uint "$DKIT_SPACE" || die "invalid dkit bundle metadata"
-	[ -n "$DL" ] && [ -f "$ARCHIVE" ] && [ ! -L "$ARCHIVE" ] || die "missing or linked Download/dkit.tar.gz"
+MANIFEST="$ARCHIVE.manifest"
+bundle_hash=""
+if [ -e "$ARCHIVE" ] || [ -L "$ARCHIVE" ] || [ -e "$MANIFEST" ] || [ -L "$MANIFEST" ]; then
+	[ -f "$ARCHIVE" ] && [ ! -L "$ARCHIVE" ] || die "missing or linked Download/dkit.tar.gz"
+	[ -f "$MANIFEST" ] && [ ! -L "$MANIFEST" ] || die "missing or linked Download/dkit.tar.gz.manifest"
+	metadata="$(LC_ALL=C awk '
+		NR == 1 && /^sha256 [0-9a-f]+$/ && length($2) == 64 { hash = $2; next }
+		NR == 2 && /^space [1-9][0-9]*$/ && length($2) <= 18 { space = $2; next }
+		{ exit 1 }
+		END { if (NR != 2 || hash == "" || space == "") exit 1; print hash, space }
+	' "$MANIFEST")" || die "invalid dkit bundle manifest"
+	bundle_hash="${metadata% *}"
+	bundle_space="${metadata#* }"
 fi
 
 T="$(mktemp -d)" || die "cannot create a temporary folder"
@@ -341,14 +347,14 @@ done
 # Prepare dkit before the Wi-Fi driver selection and before activating the menu entry.
 [ -z "$(find "$OUT" -type l -print)" ] || die "linked boot assets are not supported"
 [ ! -e "$OUT.droidian-before" ] && [ ! -L "$OUT.droidian-before" ] || die "earlier boot assets need recovery"
-if [ -n "$DKIT_SHA256" ]; then
+if [ -n "$bundle_hash" ]; then
 	[ ! -e "$OUT/dkit" ] && [ ! -L "$OUT/dkit" ] || die "dkit already exists in this Boot Manager entry; preserve it and inspect the entry"
-	require_boot_space $((KSIZE + VRSIZE + RSIZE + DKIT_SPACE + 2097152))
+	require_boot_space $((KSIZE + VRSIZE + RSIZE + bundle_space + 2097152))
 fi
 STAGE="$(mktemp -d "$OUT/droidian.XXXXXX")" || die "cannot stage boot assets inside the Boot Manager entry"
-if [ -n "$DKIT_SHA256" ]; then
+if [ -n "$bundle_hash" ]; then
 	cp "$ARCHIVE" "$T/dkit.tar.gz" || die "cannot stage dkit.tar.gz for verification"
-	[ "$(file_hash "$T/dkit.tar.gz")" = "$DKIT_SHA256" ] || die "dkit.tar.gz does not match the prepared installer"
+	[ "$(file_hash "$T/dkit.tar.gz")" = "$bundle_hash" ] || die "dkit.tar.gz does not match Download/dkit.tar.gz.manifest"
 	say "Extracting dkit files on the boot volume"
 	# Boot Manager permits creating the directory in place and may deny renaming it.
 	(umask 022; mkdir "$OUT/dkit") || die "cannot create the dkit directory without replacing existing files"
@@ -367,7 +373,7 @@ fi
 # is missing or does not match: Droidian then starts without it.
 optional() { # folder in "drivers", file: prints where it is on the phone
 	drivers="$DL/drivers"
-	if [ -n "$DKIT_SHA256" ]; then
+	if [ -n "$bundle_hash" ]; then
 		drivers="$OUT/dkit/drivers"
 	fi
 	file="$drivers/$1/$2"
@@ -768,8 +774,11 @@ grow_root() {
 	pvreal="$(readlink -f "$PV")" || return 1
 	[ "${pvreal##*/}" = "mmcblk0p$number" ] || return 1
 	parent="$(readlink -f "/sys/class/block/${pvreal##*/}/..")" || return 1
-	[ "${parent##*/}" = mmcblk0 ] && [ "$(cat /sys/class/block/mmcblk0/removable)" = 1 ] &&
+	[ "${parent##*/}" = mmcblk0 ] &&
 		[ "$(cat "/sys/class/block/${pvreal##*/}/partition")" = "$number" ] || return 1
+	# The running kernel can report removable=0 for the SD slot.
+	[ "$(cat "$parent/device/type" 2>/dev/null)" = SD ] ||
+		{ echo "root growth refused: mmcblk0 is not identified as an SD card"; return 1; }
 	LV=/dev/droidian/droidian-rootfs
 	ROOT="$(findmnt -n -o SOURCE /)" || return 1
 	rr="$(readlink -f "$ROOT")" && lr="$(readlink -f "$LV")" || return 1
@@ -930,6 +939,6 @@ COMMITTED=yes; STAGED_CONF=""; STAGE=""
 rm -f "$ENTRY_BACKUP" || warn "verified entry is active but the inactive template remains"
 
 say "Done: Droidian was added to the boot menu"
-[ -z "$DKIT_SHA256" ] || say "dkit installer on the boot volume: $ROM/dkit/tools/install.sh"
+[ -z "$bundle_hash" ] || say "dkit installer on the boot volume: $ROM/dkit/tools/install.sh"
 say "Reboot and choose Droidian. The first start takes a few minutes."
 exit 0

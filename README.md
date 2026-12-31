@@ -41,8 +41,8 @@ If a download expires or a check fails, the script stops before replacing
 The script packs the current Git-visible files under `tools`, `drivers`,
 `firmware` and `system` into `dkit.tar.gz`. Review `git status --short` for
 private files first. Git metadata, local images and calibration backups are
-excluded. The prepared `install-droidian.sh` contains the SHA-256 and the
-space requirement of its matching archive. Copy the **six files inside `.upload`**
+excluded. The `dkit.tar.gz.manifest` file records the archive SHA-256 and the
+space required for extraction. Copy the **seven files inside `.upload`**
 directly into `Download` in internal storage, then [continue with step 4](#4-install-in-volla-boot-manager).
 
 ## 1. Download
@@ -108,9 +108,9 @@ install-droidian.sh
 drivers                    optional, the whole folder
 ```
 
-If you used `Prepare-Upload.ps1`, copy its `dkit.tar.gz` and matching
-`install-droidian.sh` together. The prepared archive includes `drivers`,
-so for that workflow you only need the archive, installer and four images.
+If you used `Prepare-Upload.ps1`, copy `dkit.tar.gz` with its matching
+`dkit.tar.gz.manifest`, the installer and the four images. The prepared
+archive includes `drivers`.
 With manual preparation you can copy the desired folders under `drivers`:
 
 | Folder | Driver for |
@@ -176,8 +176,9 @@ incomplete identification stops the operation. The GPT checks support up to
 2,147,483,647 sectors. Both installation and recovery use the layout Boot
 Manager prepared. Free space and other partitions are preserved.
 
-With a prepared dkit bundle, the installer verifies and extracts `dkit.tar.gz`
-directly into the Droidian entry's `dkit` folder, for example `rom0/dkit`, before
+With a prepared dkit bundle, the installer checks the archive against its
+manifest and extracts it into the Droidian entry's `dkit` folder, for
+example `rom0/dkit`, before
 activating the menu entry. The install report gives the exact path under the boot volume.
 Extraction uses local timestamps on the boot volume. The dkit files stay
 outside the boot ramdisk. Optional Wi-Fi boot drivers are selected from the
@@ -189,6 +190,8 @@ unpacked `drivers` folder.
    move, power key to confirm.
 2. Wait. The first start takes a few minutes with a black screen, because the
    file system grows within the `ut` partition.
+   First-boot setup requires the kernel to identify the card as `SD`.
+   It also verifies that the mounted root volume belongs to Droidian on that card.
    Setup keeps its first-boot state in `/var/lib/dkit/first-boot`.
 3. The passcode is `1234`. **Change it before you connect to a network**: it is
    also the password of the user `droidian` for `sudo` and SSH. Use digits only,
@@ -293,6 +296,7 @@ does not come up, take the card out.
 |---|---|
 | Boot Manager does not accept the card, or `failed to get meta` | Give the card an MBR partition table instead of GPT on a PC. This erases it. Boot Manager converts it by itself. |
 | `Storage check failed` | Read the reason in `Download/install-droidian.log`. For example, `mmcblk0/removable is 0, expected 1` means the kernel does not mark the selected disk as removable. Save the report before another attempt. Do not bypass the check or reformat the card based on this message. |
+| The Droidian root filesystem stays small after the first start | Check `df -h /` and `sudo journalctl -b -u android-mount.service` in Droidian. The first-boot helper logs a refusal if the kernel does not identify the card as `SD`. |
 | `partition ut_data is too small for the drivers` | Install again with `95` percent for `ut`. |
 | `Check that userdata.img was chosen for 'ut' and Sparsed was enabled` | Install again with **Sparsed** on. |
 | `missing or linked Download/vendor.img` | Copy the approved `vendor.img` directly into `Download`. |

@@ -101,11 +101,8 @@ def bundle(base, files, space=4194304):
             put(path, data)
             os.utime(path, (1700000000, 1700000000))
             tar.add(path, name)
-    script = base / 'installer.sh'
-    source = script.read_text()
-    source = re.sub(r'^DKIT_SHA256=.*$', f'DKIT_SHA256="{hashlib.sha256(archive.read_bytes()).hexdigest()}"', source, flags=re.M)
-    source = re.sub(r'^DKIT_SPACE=.*$', f'DKIT_SPACE={space}', source, flags=re.M)
-    put(script, source)
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    put(inputs / 'dkit.tar.gz.manifest', f'sha256 {digest}\nspace {space}\n')
     return archive
 
 
@@ -169,8 +166,14 @@ print('dkit is extracted to its ROM directory and the initrd matches the same se
 
 
 for fault, message in (
-    ('missing', 'missing or linked Download/dkit.tar.gz'),
-    ('wrong_hash', 'does not match the prepared installer'),
+    ('missing_archive', 'missing or linked Download/dkit.tar.gz'),
+    ('linked_archive', 'missing or linked Download/dkit.tar.gz'),
+    ('missing_manifest', 'missing or linked Download/dkit.tar.gz.manifest'),
+    ('linked_manifest', 'missing or linked Download/dkit.tar.gz.manifest'),
+    ('bad_digest', 'invalid dkit bundle manifest'),
+    ('bad_space', 'invalid dkit bundle manifest'),
+    ('extra_field', 'invalid dkit bundle manifest'),
+    ('wrong_hash', 'does not match Download/dkit.tar.gz.manifest'),
     ('space', 'insufficient boot volume space'),
     ('extract', 'cannot extract dkit.tar.gz'),
     ('existing', 'dkit already exists'),
@@ -180,9 +183,24 @@ for fault, message in (
         base = pathlib.Path(folder)
         blk, env, args = fixture(base)
         archive = bundle(base, files, space=10**10 if fault == 'space' else 4194304)
+        manifest = archive.with_name('dkit.tar.gz.manifest')
         payload = base / 'menu/test/dkit'
-        if fault == 'missing':
+        if fault == 'missing_archive':
             archive.unlink()
+        elif fault == 'missing_manifest':
+            manifest.unlink()
+        elif fault in ('linked_archive', 'linked_manifest'):
+            path = archive if fault == 'linked_archive' else manifest
+            target = base / 'linked-input'
+            path.rename(target)
+            path.symlink_to(target)
+        elif fault == 'bad_digest':
+            put(manifest, 'sha256 not-a-checksum\nspace 4194304\n')
+        elif fault == 'bad_space':
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            put(manifest, f'sha256 {digest}\nspace 0\n')
+        elif fault == 'extra_field':
+            put(manifest, manifest.read_text() + 'space 1\n')
         elif fault == 'wrong_hash':
             put(archive, archive.read_bytes() + b'mismatched archive')
         elif fault == 'extract':
@@ -203,6 +221,7 @@ for fault, message in (
             assert not (base / 'menu/db/entries/test.conf').exists()
         else:
             assert (blk / 'mmcblk0p10').read_bytes() == before, fault
+            assert (base / 'menu/db/entries/test.conf').is_file(), fault
 print('Bundle checks reject unsafe publication, preserve existing data and clean partial extraction and activation')
 
 

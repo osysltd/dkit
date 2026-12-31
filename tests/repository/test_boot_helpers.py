@@ -133,7 +133,8 @@ def setup_fixture(base, failure=''):
         put(root / 'dev/disk/by-partlabel' / role, role)
     put(root / 'dev/mmcblk0p9', 'pv')
     actual = root / 'sys/devices/block/mmcblk0'
-    put(actual / 'removable', '1')
+    put(actual / 'removable', '0')
+    put(actual / 'device/type', 'SD\n')
     put(actual / 'mmcblk0p9/partition', '9')
     (root / 'sys/class/block').mkdir(parents=True)
     (root / 'sys/class/block/mmcblk0').symlink_to(actual)
@@ -150,6 +151,7 @@ def setup_fixture(base, failure=''):
     put(base / 'pvsize', '536870912' if failure == 'pvresize' else '1072693248')
     put(base / 'blocks', '1000')
     put(base / 'holds', '')
+    put(root / 'var/lib/halium/requires-lvm-resize', '')
     common = '#!/bin/sh\necho "${0##*/} $*" >> "$CALLS"\n[ "$FAIL" != "${0##*/}" ] || exit 1\n'
     commands = {
         'uname': 'echo 5.10.168-volla-vidofnir\n',
@@ -181,6 +183,7 @@ for failure in ('', 'pvs', 'lvs', 'findmnt', 'vgs', 'lvextend', 'systemd-growfs'
         assert r.returncode == 0, (failure, r.stderr)
         ready = root / 'var/lib/dkit/first-boot/ready'
         assert ready.exists() == (not failure), (failure, r.stdout, r.stderr, (base / 'calls').read_text())
+        assert (root / 'var/lib/halium/requires-lvm-resize').exists() == bool(failure)
         assert (root / 'var/lib/dkit/backup/AB12/backup.tar.gz').exists(), (failure, r.stdout, r.stderr)
         assert (ready.parent / 'held').exists(), (failure, r.stdout, r.stderr)
         if not failure:
@@ -189,4 +192,23 @@ for failure in ('', 'pvs', 'lvs', 'findmnt', 'vgs', 'lvextend', 'systemd-growfs'
             later = (base / 'calls').read_text()[len(calls):]
             assert r.returncode == 0 and ready.exists()
             assert 'lvextend' not in later and 'systemd-growfs' not in later and 'apt-mark hold ' not in later, later
-print('First boot verifies growth and continues independent backup/holds after failures; repeat avoids completed writes')
+
+for card_type in ('MMC', None):
+    with tempfile.TemporaryDirectory() as temporary:
+        base = pathlib.Path(temporary)
+        root, env, command = setup_fixture(base)
+        disk = root / 'sys/devices/block/mmcblk0'
+        put(disk / 'removable', '1')
+        if card_type is None:
+            (disk / 'device/type').unlink()
+        else:
+            put(disk / 'device/type', card_type + '\n')
+        put(base / 'pvsize', '536870912')
+        r = subprocess.run(command, env=env, capture_output=True, text=True)
+        assert r.returncode == 0, (card_type, r.stderr)
+        assert 'root growth refused: mmcblk0 is not identified as an SD card' in r.stdout
+        assert not (root / 'var/lib/dkit/first-boot/ready').exists(), card_type
+        assert (root / 'var/lib/halium/requires-lvm-resize').exists(), card_type
+        calls = (base / 'calls').read_text().splitlines()
+        assert not any(line.startswith(('pvresize ', 'lvextend ', 'systemd-growfs ')) for line in calls), calls
+print('First boot grows verified SD roots, rejects other cards, and preserves independent backup and holds')
