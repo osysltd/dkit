@@ -1,0 +1,212 @@
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -5,10 +5,13 @@
+ #include "Application.h"
+ #include "ISO14443-3A.h"
+ #include "../Codec/Reader14443-2A.h"
+ #include "Crypto1.h"
+ #include "StandaloneClone.h"
++#ifdef CONFIG_NTAG215_SUPPORT
++#include "NTAG215.h"
++#endif
+ #include "../System.h"
+ #include "../Random.h"
+ 
+ #include "../Terminal/Terminal.h"
+ 
+@@ -27,10 +30,15 @@
+ uint8_t ReaderSendBuffer[CODEC_BUFFER_SIZE];
+ uint16_t ReaderSendBitCount;
+ uint8_t ReaderKeyCount;
+ 
+ static uint8_t MFUReadAddress;
++#ifdef CONFIG_NTAG215_SUPPORT
++enum {TYPE2_PROBE_VERSION = 0xff, TYPE2_PROBE_BOUNDARY = 0xfe};
++static ConfigurationEnum MFUCloneConfig;
++static uint8_t MFUProbeUid[7];
++#endif
+ static bool Selected = false;
+ static bool CascadeTag = false;
+ Reader14443Command Reader14443CurrentCommand = Reader14443_Do_Nothing;
+ 
+ static enum {
+@@ -215,15 +223,21 @@
+     ReaderState = STATE_IDLE;
+ }
+ 
+ void Reader14443AAppInit(void) {
+     MFUReadAddress = 0;
++#ifdef CONFIG_NTAG215_SUPPORT
++    MFUCloneConfig = CONFIG_NONE;
++#endif
+     ReaderState = STATE_IDLE;
+ }
+ 
+ void Reader14443AAppReset(void) {
+     MFUReadAddress = 0;
++#ifdef CONFIG_NTAG215_SUPPORT
++    MFUCloneConfig = CONFIG_NONE;
++#endif
+     if (Reader14443CurrentCommand == Reader14443_Write_Mf) {
+         memset(ReaderSendBuffer, 0, 24);
+         Reader_FWT = ISO14443A_RX_PENDING_TIMEOUT;
+     }
+     ReaderState = STATE_IDLE;
+@@ -988,23 +1002,77 @@
+         case Reader14443_Read_MF_Ultralight: {
+             static uint8_t MFUContents[64];
+ 
+             uint16_t rVal = Reader14443A_Select(Buffer, BitCount);
+             if (Selected) {
++#ifdef CONFIG_NTAG215_SUPPORT
++                if (Reader14443CurrentCommand == Reader14443_Clone_MF_Ultralight) {
++                    if (MFUReadAddress == TYPE2_PROBE_VERSION) {
++                        if (BitCount == 90 && checkParityBits(Buffer, BitCount)) {
++                            removeParityBits(Buffer, BitCount);
++                            if (ISO14443_CRCA(Buffer, 10) ||
++                                    memcmp_P(Buffer, PSTR("\x00\x04\x04\x02\x01\x00\x11\x03"), 8))
++                                goto UnsupportedType2;
++                            MFUCloneConfig = CONFIG_NTAG215;
++                            MFUReadAddress = 0;
++                            MemoryFill(CLONE_SCRATCH, 0xff);
++                        } else {
++                            if (BitCount != 0 && BitCount != 4) goto UnsupportedType2;
++                            MFUReadAddress = TYPE2_PROBE_BOUNDARY;
++                            Buffer[0] = 0x30;
++                            Buffer[1] = 16;
++                            ISO14443AAppendCRCA(Buffer, 2);
++                            return addParityBits(Buffer, 32);
++                        }
++                    } else if (MFUReadAddress == TYPE2_PROBE_BOUNDARY) {
++                        if (BitCount != 0 && BitCount != 4) goto UnsupportedType2;
++                        MFUCloneConfig = CONFIG_MF_ULTRALIGHT;
++                        MFUReadAddress = 0;
++                        Selected = false;
++                        ReaderState = STATE_IDLE;
++                        Reader14443ACodecStart();
++                        return 0;
++                    } else if (!MFUReadAddress) {
++                        if (CardCharacteristics.UIDSize != sizeof(MFUProbeUid)) goto UnsupportedType2;
++                        if (MFUCloneConfig == CONFIG_NONE) {
++                            memcpy(MFUProbeUid, CardCharacteristics.UID, sizeof(MFUProbeUid));
++                            MFUReadAddress = TYPE2_PROBE_VERSION;
++                            Buffer[0] = 0x60;
++                            ISO14443AAppendCRCA(Buffer, 1);
++                            return addParityBits(Buffer, 24);
++                        }
++                        if (memcmp(MFUProbeUid, CardCharacteristics.UID, sizeof(MFUProbeUid)))
++                            goto UnsupportedType2;
++                    }
++                }
++#endif
+                 if (MFUReadAddress != 0) {
+                     if (BitCount == 0) { // relaunch select protocol
+                         MFUReadAddress = 0; // reset read address
+                         Selected = false;
++#ifdef CONFIG_NTAG215_SUPPORT
++                        MFUCloneConfig = CONFIG_NONE;
++#endif
+                         ReaderState = STATE_IDLE;
+                         Reader14443ACodecStart();
+                         return 0;
+                     }
+                     bool readPageAgain = (BitCount != 162) || !checkParityBits(Buffer, BitCount);
+                     BitCount = removeParityBits(Buffer, BitCount);
+-                    if (readPageAgain || ISO14443_CRCA(Buffer, 18)) { // the CRC function should return 0 if everything is ok
++                    if (readPageAgain || ISO14443_CRCA(Buffer, 18)) {
++#ifdef CONFIG_NTAG215_SUPPORT
++                        if (MFUCloneConfig == CONFIG_NTAG215 && MFUReadAddress == NTAG215_PAGES)
++                            MFUReadAddress = NTAG215_PAGES + 1;
++#endif
+                         MFUReadAddress -= 4;
+-                    } else { // everything is ok for this page
++#ifdef CONFIG_NTAG215_SUPPORT
++                    } else if (MFUCloneConfig == CONFIG_NTAG215) {
++                        if (MFUReadAddress == NTAG215_PAGES && Buffer[3] != 0xff)
++                            goto UnsupportedType2; /* AUTH0 in the final READ must be disabled. */
++                        MemoryWriteBlock(Buffer, CLONE_SCRATCH + (MFUReadAddress - 4) * 4, 16);
++#endif
++                    } else {
+                         memcpy(MFUContents + (MFUReadAddress - 4) * 4, Buffer, 16);
+                     }
+                 } else {
+                     uint16_t RefATQA;
+                     memcpy_P(&RefATQA, &CardIdentificationList[CardType_NXP_MIFARE_Ultralight].ATQA, 2);
+@@ -1013,11 +1081,15 @@
+                         ReaderState = STATE_IDLE;
+                         Reader14443ACodecStart();
+                         return 0;
+                     }
+                 }
+-                if (MFUReadAddress == 16) {
++                uint8_t End = 16;
++#ifdef CONFIG_NTAG215_SUPPORT
++                if (MFUCloneConfig == CONFIG_NTAG215) End = NTAG215_PAGES;
++#endif
++                if (MFUReadAddress == End) {
+                     Selected = false;
+                     MFUReadAddress = 0;
+ 
+                     if (Reader14443CurrentCommand == Reader14443_Read_MF_Ultralight) { // dump
+                         Reader14443CurrentCommand = Reader14443_Do_Nothing;
+@@ -1028,26 +1100,43 @@
+                         }
+                     } else { // clone
+                         Reader14443CurrentCommand = Reader14443_Do_Nothing;
+                         CodecReaderFieldStop();
+                         uint8_t slot;
+-                        bool stored = StandaloneCloneSave(CONFIG_MF_ULTRALIGHT, NULL, 0, MFUContents, 64, &slot);
++                        bool stored;
++#ifdef CONFIG_NTAG215_SUPPORT
++                        if (MFUCloneConfig == CONFIG_NTAG215)
++                            stored = StandaloneCloneSave(CONFIG_NTAG215, NULL, 0, NULL, 0, &slot);
++                        else
++#endif
++                            stored = StandaloneCloneSave(CONFIG_MF_ULTRALIGHT, NULL, 0, MFUContents, 64, &slot);
+                         char answer[48];
+                         StandaloneCloneText(answer, sizeof(answer), stored, slot);
+                         CommandLinePendingTaskFinished(stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID, answer);
+                     }
+                     return 0;
+                 }
++#ifdef CONFIG_NTAG215_SUPPORT
++                if (MFUCloneConfig == CONFIG_NTAG215 && MFUReadAddress == NTAG215_PAGES - 3)
++                    MFUReadAddress = NTAG215_PAGES - 4;
++#endif
+                 Buffer[0] = 0x30; // MiFare Ultralight read command
+                 Buffer[1] = MFUReadAddress;
+                 ISO14443AAppendCRCA(Buffer, 2);
+ 
+                 MFUReadAddress += 4;
+ 
+                 return addParityBits(Buffer, 4 * BITS_PER_BYTE);
+             }
+             return rVal;
++#ifdef CONFIG_NTAG215_SUPPORT
++        UnsupportedType2:
++            Reader14443AAppReset();
++            CodecReaderFieldStop();
++            CommandLinePendingTaskFinished(COMMAND_ERR_INVALID_USAGE_ID, NULL);
++            return 0;
++#endif
+         }
+ 
+         /************************************
+          * This function identifies a PICC. *
+          ************************************/
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -203,10 +203,13 @@
+         return false;
+ #endif
+     }
+     if (image_length != 0) return false;
+     if (uid == NULL) {
++#ifdef CONFIG_NTAG215_SUPPORT
++        if (config == CONFIG_NTAG215) return true;
++#endif
+ #if defined(CONFIG_ISO15693_SUPPORT) && defined(CONFIG_ICLASS_SUPPORT)
+         return config == CONFIG_ISO15693 || config == CONFIG_ICLASS;
+ #else
+         return false;
+ #endif

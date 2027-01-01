@@ -1,0 +1,17 @@
+Filetype: Flipper NFC device
+Version: 4
+# DKIT synthetic RF fixture
+Device type: SLIX
+UID: E0 04 03 00 44 4B 49 54
+DSFID: 00
+AFI: 00
+IC Reference: 01
+Lock DSFID: false
+Lock AFI: false
+Block Count: 8
+Block Size: 04
+Data Content: 44 4B 03 00 44 4B 03 01 44 4B 03 02 44 4B 03 03 44 4B 03 04 44 4B 03 05 44 4B 03 06 44 4B 03 07
+Security Status: 00 00 00 00 00 00 00 00
+Capabilities: Default
+Privacy Mode: false
+Lock EAS: false

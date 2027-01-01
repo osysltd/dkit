@@ -1,0 +1,118 @@
+--- a/Firmware/Chameleon-Mini/AntennaLevel.c
++++ b/Firmware/Chameleon-Mini/AntennaLevel.c
+@@ -1,25 +1,27 @@
+ #include "AntennaLevel.h"
+ #include "LEDHook.h"
+ #include "Log.h"
+ #include "Application/Application.h"
+ 
+-uint8_t AntennaLevelLogReaderDetectCount = 0;
++static uint8_t AntennaLevelLogReaderDetectCount;
+ 
+-void AntennaLevelTick(void) {
++bool AntennaLevelTick(void) {
+     uint16_t rssi = AntennaLevelGet();
++    bool FieldPresent = rssi >= FIELD_MIN_RSSI;
+ 
+-    if (rssi < FIELD_MIN_RSSI) {
++    if (!FieldPresent) {
+         LEDHook(LED_FIELD_DETECTED, LED_OFF);
+         if (ActiveConfiguration.UidSize != 0) // this implies that we are emulating right now
+             ApplicationReset();               // reset the application just like a real card gets reset when there is no field
+     } else {
+         LEDHook(LED_FIELD_DETECTED, LED_ON);
+-        AntennaLevelLogReaderDetectCount = (AntennaLevelLogReaderDetectCount + 1) % ANTENNA_LEVEL_LOG_RDRDETECT_INTERVAL;
+-        if (AntennaLevelLogReaderDetectCount == 0) {
++        if (++AntennaLevelLogReaderDetectCount == ANTENNA_LEVEL_LOG_RDRDETECT_INTERVAL) {
++            AntennaLevelLogReaderDetectCount = 0;
+             uint8_t antLevel[2];
+             antLevel[0] = (uint8_t)((rssi >> 8) & 0x00ff);
+             antLevel[1] = (uint8_t)(rssi & 0x00ff);
+             LogEntry(LOG_INFO_CODEC_READER_FIELD_DETECTED, antLevel, 2);
+         }
+     }
++    return FieldPresent;
+ }
+--- a/Firmware/Chameleon-Mini/AntennaLevel.h
++++ b/Firmware/Chameleon-Mini/AntennaLevel.h
+@@ -21,11 +21,10 @@
+ #define ANTENNA_LEVEL_SCALE		((uint32_t) 1<<16)
+ #define ANTENNA_LEVEL_NUMERATOR	((uint32_t) (ANTENNA_LEVEL_MILLIVOLT * ANTENNA_LEVEL_FACTOR * ANTENNA_LEVEL_SCALE + .5))
+ #define ANTENNA_LEVEL_DENOMINATOR (ANTENNA_LEVEL_SCALE)
+ 
+ #define ANTENNA_LEVEL_LOG_RDRDETECT_INTERVAL     (15)
+-extern uint8_t AntennaLevelLogReaderDetectCount;
+ 
+ #define FIELD_MIN_RSSI 500
+ 
+ static inline
+ void AntennaLevelInit(void) {
+@@ -50,9 +49,9 @@
+     if (Result < 0) Result = 0;
+ 
+     return (uint16_t)(((uint32_t) Result * ANTENNA_LEVEL_NUMERATOR) / ANTENNA_LEVEL_DENOMINATOR);
+ }
+ 
+-void AntennaLevelTick(void);
++bool AntennaLevelTick(void);
+ void AntennaLevelResetMaxRssi(void);
+ 
+ #endif /* ANTENNALEVEL_H_ */
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.h
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.h
+@@ -1,11 +1,11 @@
+ #ifndef STANDALONE_CLONE_H_
+ #define STANDALONE_CLONE_H_
+ #include "../Configuration.h"
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+ void StandaloneCloneTask(void);
+-void StandaloneCloneTick(void);
++void StandaloneCloneTick(bool FieldPresent);
+ void StandaloneCloneYieldToHost(void);
+ bool StandaloneCloneBegin(void);
+ void StandaloneCloneObserve(bool Present);
+ bool StandaloneCloneSave(ConfigurationEnum config, const uint8_t *uid,
+                          uint8_t uid_length, const uint8_t *image,
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -73,19 +73,19 @@
+         CommandLinePendingTaskCancel();
+         CloneRunning = Automatic = false;
+     }
+ }
+ 
+-void StandaloneCloneTick(void) {
++void StandaloneCloneTick(bool FieldPresent) {
+     if (CloneRunning) {
+         /* Bound standalone work even when the terminal timeout is disabled. */
+         if (++ReadTicks == 50) CommandLinePendingTaskBreak();
+         return;
+     }
+     if (++AutoTicks < 10) return;
+     AutoTicks = 0;
+-    if (GlobalSettings.ActiveSettingIdx ||
++    if (FieldPresent || GlobalSettings.ActiveSettingIdx ||
+             GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER ||
+             CommandLineIsBusy() || ButtonIsPressed() || LEDFeedbackTicks)
+         return;
+     Automatic = true;
+     CommandExecute("CLONE");
+--- a/Firmware/Chameleon-Mini/Chameleon-Mini.c
++++ b/Firmware/Chameleon-Mini/Chameleon-Mini.c
+@@ -28,13 +28,14 @@
+             ButtonTick();
+             ApplicationTick();
+             LogTick();
+             CommandLineTick();
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+-            StandaloneCloneTick();
++            StandaloneCloneTick(AntennaLevelTick());
++#else
++            AntennaLevelTick();
+ #endif
+-            AntennaLevelTick();
+             LEDHook(LED_POWERED, LED_ON);
+         }
+         ApplicationTask();
+         CodecTask();
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT

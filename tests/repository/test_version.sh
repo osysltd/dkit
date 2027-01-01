@@ -29,7 +29,7 @@ expected='fw-'+hashlib.sha256(manifest.read_bytes()).hexdigest()[:12]
 assert identity(root)==expected
 sys.path.insert(0,str(root/'tests/repository'))
 from test_chameleon_image import hex_bytes
-image=hex_bytes(root/'firmware/chameleon-mini/Chameleon-Mini-MifareDESFire.hex')
+image=hex_bytes(root/'firmware/chameleon-mini/Chameleon-Mini-DKIT.hex')
 assert expected.encode() in bytes(image.values())
 with tempfile.TemporaryDirectory() as name:
     folder=pathlib.Path(name);target=folder/manifest

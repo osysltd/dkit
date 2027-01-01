@@ -6,7 +6,7 @@ import tempfile
 from test_chameleon_pending import function
 from test_write_mifare import images
 
-files=images(('Memory.c','Button.c','LED.c','LEDHook.h','LED.h','Settings.c',
+files=images(('Memory.c','Button.c','LED.c','LEDHook.h','LED.h','Settings.c','Makefile',
               'BuildScripts/custom_build_targets.mk'))
 buttons=files['Button.c']
 begin=buttons.index('        case BUTTON_ACTION_READER:')
@@ -17,7 +17,7 @@ dispatch='''static void ExecuteButtonAction(ButtonActionEnum action) {
 '''+buttons[begin:end]+'''default:break;}}
 '''
 actual='\n'.join(function(files['LED.c'],name) for name in (
-    'void LEDFeedbackSequence(','void LEDFeedback(','void LEDTick('))
+    'void LEDFeedbackSequence(','void LEDFeedback(','INLINE void Tick(','void LEDTick('))
 actual+='\n'+function(files['LEDHook.h'],'INLINE void LEDHook(')
 actual+='\n'+function(files['Memory.c'],'bool MemoryDeleteSlot(')
 actual+='\n'+dispatch+'\nstatic bool ButtonSuppressed;\n'
@@ -39,6 +39,13 @@ HEADER=r'''
 #define LED_RED 8
 #define LED_MASK (LED_GREEN|LED_RED)
 #define LED_NO_ACTION 0
+#define LED_OFF 1
+#define LED_ON 2
+#define LED_TOGGLE 3
+#define LED_PULSE 4
+#define LED_POWERED 1
+#define LED_TERMINAL_CONN 2
+#define BLINK_PRESCALER 1
 #define LED_BLINK_1X 0x20
 #define LED_BLINK_8X 0x27
 #define LED_FEEDBACK_GREEN_FIRST 1
@@ -60,7 +67,7 @@ static struct {uint8_t IN;} button_port;
 typedef struct {ConfigurationEnum Configuration;unsigned ButtonActions[4];int LEDGreenFunction,LEDRedFunction;} Entry;
 static struct {unsigned ActiveSettingIdx;Entry *ActiveSettingPtr;Entry Settings[5];} GlobalSettings;
 static uint8_t slots[5][32];
-static unsigned clears,checks,updates,configs,normal_ticks,actions,last_action,cycles,recalls,resets,clones;
+static unsigned clears,checks,updates,configs,actions,last_action,cycles,recalls,resets,sniffs;
 static bool broken,busy;
 static ConfigurationEnum saved_config;
 static void ConfigurationSetById(ConfigurationEnum config,bool once) {
@@ -87,7 +94,8 @@ static bool SettingsSetActiveById(unsigned slot){assert(slot==1);SettingsReturnT
 static void SettingsCycleDirection(bool previous){assert(previous);++cycles;}
 static void MemoryRecall(void){++recalls;}
 static void ApplicationReset(void){++resets;}
-static void CommandExecute(const char *command){assert(!strcmp(command,"CLONE"));++clones;}
+#define ENABLE_STANDALONE_AUTO_SNIFF
+static void StandaloneSniffSelect(void){++sniffs;}
 static bool CommandLineIsBusy(void){return busy;}
 #define SETTING_UPDATE(x) update(&(x))
 static struct {uint8_t OUT,OUTCLR,OUTSET,OUTTGL;} leds;
@@ -95,7 +103,6 @@ static struct {uint8_t OUT,OUTCLR,OUTSET,OUTTGL;} leds;
 LEDActionEnum LEDGreenAction,LEDRedAction;
 uint8_t LEDFeedbackTicks;
 static uint8_t FeedbackMask,FeedbackPrevious,FeedbackNext[2],FeedbackGap;
-static void Tick(unsigned mask,LEDActionEnum *action){(void)mask;(void)action;++normal_ticks;}
 static void apply(void){
     leds.OUT&=~leds.OUTCLR;leds.OUT|=leds.OUTSET;leds.OUT^=leds.OUTTGL;
     leds.OUTCLR=leds.OUTSET=leds.OUTTGL=0;
@@ -112,7 +119,7 @@ static void reset(unsigned slot){
         GlobalSettings.Settings[i].ButtonActions[BUTTON_L_PRESS_LONG]=BUTTON_ACTION_LEFT_LONG;
     }
     GlobalSettings.ActiveSettingPtr=&GlobalSettings.Settings[slot<5?slot:0];
-    clears=checks=updates=configs=actions=cycles=recalls=resets=clones=0;
+    clears=checks=updates=configs=actions=cycles=recalls=resets=sniffs=0;
     broken=busy=false;saved_config=99;
 }
 static void deletion(void){
@@ -150,7 +157,7 @@ static void buttons_test(void){
     button_port.IN=0xff;
     reset(2);press(BUTTON_R,2);assert(actions==1&&cycles==1&&!clears);
     press(BUTTON_R,40);assert(actions==2&&last_action==BUTTON_ACTION_READER&&GlobalSettings.ActiveSettingIdx==0);
-    press(BUTTON_L,2);assert(clones==1);
+    press(BUTTON_L,2);assert(sniffs==1);
     press(BUTTON_L,15);assert(cycles==2&&!clears);
     reset(3);press(BUTTON_L,2);assert(recalls==1&&resets==1);
     press(BUTTON_L,14);assert(recalls==2&&!clears);
@@ -161,6 +168,40 @@ static void buttons_test(void){
     state(BUTTON_R,1);state(BUTTON_L,20);state(0,1);assert(!actions);
     ButtonSuppressUntilRelease();press(BUTTON_L,2);assert(!actions);press(BUTTON_L,2);assert(actions==1);
 }
+static void power_and_usb_leds(void){
+    reset(0);
+    GlobalSettings.ActiveSettingPtr->LEDGreenFunction=LED_POWERED;
+    GlobalSettings.ActiveSettingPtr->LEDRedFunction=LED_TERMINAL_CONN;
+    leds.OUT=0;
+    LEDFeedbackTicks=0;
+    LEDGreenAction=LEDRedAction=LED_NO_ACTION;
+    LEDHook(LED_POWERED,LED_ON);
+    LEDTick();apply();assert(leds.OUT==LED_GREEN);
+
+    LEDFeedback(true,1);apply();assert(!leds.OUT);
+    LEDHook(LED_TERMINAL_CONN,LED_PULSE);
+    LEDTick();apply();assert(leds.OUT==LED_GREEN);
+    LEDTick();apply();assert(!leds.OUT);
+    LEDTick();apply();assert(leds.OUT==LED_GREEN);
+    LEDTick();apply();assert(leds.OUT==(LED_GREEN|LED_RED));
+    LEDTick();apply();assert(leds.OUT==LED_GREEN);
+    LEDTick();apply();assert(leds.OUT==LED_GREEN);
+
+    LEDHook(LED_TERMINAL_CONN,LED_PULSE);
+    LEDTick();apply();assert(leds.OUT==(LED_GREEN|LED_RED));
+    LEDFeedback(true,1);apply();
+    while(LEDFeedbackTicks){LEDTick();apply();}
+    assert(leds.OUT==LED_GREEN);
+
+    LEDHook(LED_TERMINAL_CONN,LED_PULSE);
+    LEDFeedback(false,1);apply();
+    LEDTick();apply();assert(leds.OUT==LED_RED);
+    LEDFeedback(true,1);apply();
+    while(LEDFeedbackTicks){LEDTick();apply();}
+    assert(leds.OUT==LED_GREEN);
+    LEDTick();apply();assert(leds.OUT==(LED_GREEN|LED_RED));
+    LEDTick();apply();assert(leds.OUT==LED_GREEN);
+}
 int main(void){
     deletion();sequence(0,5,0,"GGGGG");sequence(3,1,0,"RRRG");
     sequence(3,1,LED_FEEDBACK_DELETE_ERROR,"RRRRG");
@@ -168,7 +209,7 @@ int main(void){
     LEDFeedback(false,5);apply();LEDTick();apply();assert(leds.OUT==LED_RED);
     LEDFeedback(true,2);apply();assert(!leds.OUT);
     unsigned edges=0;while(LEDFeedbackTicks){LEDTick();apply();edges+=leds.OUT==LED_GREEN;}assert(edges==2);
-    buttons_test();return 0;
+    buttons_test();power_and_usb_leds();return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as name:
@@ -179,4 +220,6 @@ with tempfile.TemporaryDirectory() as name:
 defaults=files['BuildScripts/custom_build_targets.mk']
 for setting,action in (('RBUTTON','CYCLE_SETTINGS'),('RBUTTON_LONG','READER'),('LBUTTON','LEFT_SHORT'),('LBUTTON_LONG','LEFT_LONG')):
     assert f'mifare-desfire: DEFAULT_{setting}_ACTION:=BUTTON_ACTION_{action}' in defaults
+assert '-DDEFAULT_GREEN_LED_ACTION=LED_POWERED' in files['Makefile']
+assert '-DDEFAULT_RED_LED_ACTION=LED_TERMINAL_CONN' in files['Makefile']
 print('verified numbered erase feedback, return on failure, both buttons, busy/chord suppression and interruptible sequences')

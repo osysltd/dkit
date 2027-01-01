@@ -24,9 +24,8 @@ baud restarts the dongle into its bootloader. So it can be updated without a res
 button, which the original does not offer. With the bootloader from Nordic this
 works on boards that connect P0.19 to the reset pin, the E104-BT5040U does.
 
-This was tested on the phone with an E104-BT5040U with the bootloader from Nordic:
-written over the firmware of SweynTooth and several times over ButteRFly, always
-without the RST button. The Adafruit bootloader was only tested in a simulation.
+See the [Bluetooth qualification records](../../docs/qualification.md#bluetooth)
+for the tested bootloaders and firmware versions.
 
 ## Write the firmware
 
@@ -63,50 +62,27 @@ On a dongle with the Adafruit bootloader the firmware overwrites Nordic's
 SoftDevice. Arduino sketches that use Bluetooth need it back first: write a
 bootloader package that includes the SoftDevice.
 
-## Use
+## Use with dkit
 
-The icon **nRF52840** on the phone: a table of the devices around with name, address and
-signal, the recording of a new connection, every packet as it comes in, who connects to
-whom, or only trackers. [More about the tables](../../tools/README.md#more-about-the-bluetooth-tables).
-By hand:
+See the [nRF52840 guide](../../tools/apps/bluetooth/README.md#nrf52840-dongle)
+for scanning, connection reports, using WHAD directly and X23 serial-port precautions.
 
-```sh
-/opt/whad/bin/whadup                                    # is the dongle there?
-/opt/whad/bin/wsniff -i uart0 ble -a                    # devices that announce themselves
-/opt/whad/bin/wsniff -i uart0 -o file.pcap ble -f       # follow a new connection
-```
-
-After Ctrl+C the rows of the table have numbers. Type one, and the dongle connects to
-the device, lists its services and reads every value the device gives away without
-pairing. Name, maker, model, versions and battery are repeated at the end. The report is
-saved as `~/dkit-data/ble-<time>.txt`, with the long values in full. At the end it
-says what a stranger could learn from the device. The dongle does not pair, so values
-that need pairing stay closed. It writes only if you ask for notifications, like a pulse:
-that is a subscription, which is taken back at the end. Many devices do not
-answer: beacons take no connections, others are asleep or connected to their phone.
-Tested with the X23 itself and with a Xiaomi phone that announced itself with the app
-nRF Connect. The dongle does not see extended advertising and classic Bluetooth.
-
-After a recording, or later from the menu, the tool says how safe the connection was: did
-encryption start, how were the devices paired, how many messages could anybody read. It
-does not look for keys and does not show the messages. By hand, on any computer:
-`python3 tools/lib/bluetooth/ble_record.py file.pcap`.
-
-Only connect to your own devices, and only record their connections.
-
-## Files
+## Build
 
 The [source manifest](source-manifest.json) records the exact commit, the
 `whad-lib` reference and the six patches in order. The [offline verifier](../../build/README.md)
 checks each intermediate file hash against local Git objects with `--git`.
-The external SDK and compiler are identified by version only.
+
+The delivered firmware was built like the upstream release with nRF5 SDK 17.1.0
+and the Arm compiler 14.3.rel1. See `.github/workflows` at the pinned upstream
+commit for its build process. Without the patches, that build of 1.1.6 matched
+the official file. The SDK and compiler are recorded by version only and this
+directory has no standalone rebuild recipe.
+
+## Files
 
 - `flash.py` – writes the firmware
 - `butterfly-1.1.6-dkit.bin`, `butterfly-1.1.6-dkit.dat` – the firmware and its
   description
 - `patches` – the changes, for the commit `693e17e` of ButteRFly
 - `LICENSE.butterfly.txt` – licence of the firmware (MIT)
-
-It was built like the official release, with the nRF5 SDK 17.1.0 and the Arm
-compiler 14.3.rel1 (see `.github/workflows` in the source). Without the
-patches, the same build of 1.1.6 was identical to the official file.

@@ -1,17 +1,20 @@
 # The part of the Cards tool (cards.sh) that talks to the NFC service nfcd: waits for a card, says
 # what it is, reads tags, bank cards and passports, sends APDUs
 import argparse, contextlib, json, os, pathlib, re, signal, sys, time
+from types import SimpleNamespace
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folder above apps and lib
 from lib import store
 from lib.cards import apdu, capture, chameleon_import, chameleon_transport, desfire, document_auth, document_chip, emv, emv_image, emv_keys, emv_replay, key_lists, ndef, capabilities as card_capabilities, acquisition, nfc_host, nfcd_transport, nfc_lifecycle, menu as card_menu, type4_profiles, reader as card_reader, apdu_commands, commands as card_commands, passport, plus, profile as profiles, type4, read as card_read, type4_reader, type4_relay, type4_relay_runtime
 from lib.cards.apdu import parse
+from lib.cards import phone_tags
 from lib.cards.nfcd_transport import Gio, GLib, DBusError
 from lib.session import Session, closed
 
 OUT = os.environ.get('OUT') or os.path.expanduser('~/dkit-data')
 KINDS = {1: 'Type 1', 2: 'Type 2, for example NTAG or MIFARE Ultralight', 4: 'Type 3, FeliCa',
-         8: 'ISO 14443-4, type A', 16: 'ISO 14443-4, type B', 32: 'another NFC device'}
-CODES = {1: 'type_1', 2: 'type_2', 4: 'type_3_felica', 8: 'iso14443_4_a', 16: 'iso14443_4_b', 32: 'nfc_device'}
+         8: 'ISO 14443-4, type A', 16: 'ISO 14443-4, type B', 32: 'another NFC device',
+         64: 'Type 5, ISO 15693'}
+CODES = phone_tags.CODES
 APPS = (('payment card', b'2PAY.SYS.DDF01'), ('passport or ID card', bytes.fromhex('A0000002471001')),
         ('NDEF tag', bytes.fromhex('D2760000850101')), ('MIFARE DESFire', bytes.fromhex('D2760000850100')),
         ('FIDO security key', bytes.fromhex('A0000006472F0001')))
@@ -38,6 +41,24 @@ def yes(question):
 def here():
     state = nfcd_transport.call('/nfc0', 'Adapter', 'GetAll')
     return state[5], state[6]
+
+
+def iso_dep_here():
+    present, tags = here()
+    if len(tags) != 1:
+        return present, tags
+    try:
+        protocol = nfcd_transport.call(tags[0], 'Tag', 'GetProtocol')[0]
+        if protocol not in (8, 16):
+            return present, []
+        interfaces = nfcd_transport.call(tags[0], 'Tag', 'GetInterfaces')[0]
+    except DBusError as error:
+        if Gio.DBusError.get_remote_error(error) not in (
+                'org.freedesktop.DBus.Error.UnknownMethod', 'org.freedesktop.DBus.Error.UnknownObject'):
+            raise
+        return present, []
+    return present, tags if 'org.sailfishos.nfc.IsoDep' in interfaces else []
+
 
 # --- NTAG and MIFARE Ultralight
 
@@ -315,22 +336,39 @@ def read_passport(send, s=None, trust_store=None):
 # --- cards with APDUs
 
 def describe(tag, s=None): # None if it is no card with APDUs, otherwise the names of what was found
-    interfaces = nfcd_transport.call(tag, 'Tag', 'GetInterfaces')[0]
     kind = nfcd_transport.call(tag, 'Tag', 'GetProtocol')[0]
     print('\nCard: ' + KINDS.get(kind, 'unknown protocol %d' % kind))
     if s:
         s.observe('card.type', CODES.get(kind), scope='card', source='nfcd', **({} if kind in CODES else
                   {'coverage': 'unsupported', 'reason': 'unknown_protocol'}))
+    if kind in (4, 64) and s is not None:
+        options = SimpleNamespace(profile='felica' if kind == 4 else 'type5', operation='read', max_exchanges=512)
+        budget = apdu.Budget(apdu.Limits(exchanges=512), parent=apdu.CURRENT_BUDGET.get())
+        token = apdu.CURRENT_BUDGET.set(budget)
+        try:
+            def show_message(data, reason):
+                problem = ndef.Problem(reason, len(data), 'NDEF read was incomplete') if reason else None
+                show_ndef(data, problem, s)
+
+            summary = phone_tags.exchange(options, OUT, s, tag, show_ndef=show_message)
+        finally:
+            apdu.CURRENT_BUDGET.reset(token)
+        print('Public read: %s (%d bytes).' % (summary['status'], summary.get('bytes', 0)))
+        if summary.get('reason'):
+            print('Reason: ' + summary['reason'])
+        print('Capture: ' + summary['capture'])
+        return None
+    if kind in (1, 4, 64):
+        print('It is recognized, but this tool cannot read this type. "dkit reports capabilities" lists what it can do.')
+        return None
+    interfaces = nfcd_transport.call(tag, 'Tag', 'GetInterfaces')[0]
     if 'org.sailfishos.nfc.TagType2' in interfaces:
         tag = Type2(tag)
         print('Serial number: ' + tag.serial.hex(' ').upper())
         tag_menu(tag, s)
         return None
     if 'org.sailfishos.nfc.IsoDep' not in interfaces:
-        if kind in (1, 4):
-            print('It is recognized, but this tool cannot read this type. "dkit reports capabilities" lists what it can do.')
-        else:
-            print('This card does not understand APDUs. Try another one.')
+        print('This card does not understand APDUs. Try another one.')
         return None
     names = []
     for name, aid in APPS:
@@ -634,6 +672,8 @@ def execute(arguments):
               'dkit cards capabilities [--backend nfcd|pcsc|chameleon] [--json]\n'
               'dkit cards read | captures\n'
               'dkit cards read|inspect --backend nfcd|pcsc|chameleon --profile type4|emv|desfire|document [--reader NAME|--port PORT] [--seconds N] [--max-exchanges N] [--full]\n'
+              'dkit cards read|inspect --backend nfcd --profile felica|type5 [--seconds N] [--max-exchanges N] [--json]\n'
+              'dkit cards inspect --backend nfcd --profile auto [--seconds N] [--json]\n'
               'EMV inspect reads only the directory; EMV read requires --allow-state-change and saves private data. [--directory ppse|pse]\n'
               'Document inspect is public; read requires --allow-sensitive-read --access-file FILE [--groups 1,2,11,12] [--trust-store FILE]. Full logs include sensitive wire APDUs.\n'
               'Read/inspect save private captures; --full separately enables raw APDU diagnostics.\n'
@@ -786,7 +826,9 @@ def execute(arguments):
                     summary = apdu_commands.nfcd(apdu_options, batch, OUT, record, here, nfcd_transport.sender, (DBusError,))
                     invocation.execution = 'completed' if summary['status'] == 'completed' else 'failed'
                 elif read_options:
-                    summary = card_read.nfcd(read_options, OUT, record, here, nfcd_transport.sender, (DBusError,))
+                    phone_tags.request_technology(read_options.profile, lease)
+                    discover = here if read_options.profile in phone_tags.PROFILES else iso_dep_here
+                    summary = card_read.nfcd(read_options, OUT, record, discover, nfcd_transport.sender, (DBusError,))
                     invocation.execution = 'completed' if summary['status'] == 'completed' else 'failed'
                 else:
                     main(trust_store, full)

@@ -1,0 +1,95 @@
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -9,11 +9,10 @@
+ #include "../Codec/Codec.h"
+ #include "Application.h"
+ #include "../Button.h"
+ #include "../LED.h"
+ #include "../Terminal/CommandLine.h"
+-#include "../Terminal/XModem.h"
+ #include <stdio.h>
+ #include <string.h>
+ 
+ enum { CLONE_WAITING, CLONE_SAVED, CLONE_DUPLICATE, CLONE_WRITE_FAILED };
+ static uint8_t CloneOutcome, CloneSlot, LastDuplicate, AutoTicks, ReadTicks;
+@@ -65,13 +64,14 @@
+         LEDFeedbackSequence(1, 1, 0);
+     }
+     Automatic = false;
+ }
+ 
+-void StandaloneCloneUSBTask(void) {
+-    /* USB enumeration reserves the reader for the host, even before DTR opens. */
+-    if (USB_DeviceState == DEVICE_STATE_Configured && Automatic) {
++void StandaloneCloneYieldToHost(void) {
++    /* Bytes without DTR get a polling interval to assemble the command line. */
++    AutoTicks = 0;
++    if (Automatic) {
+         CommandLinePendingTaskCancel();
+         CloneRunning = Automatic = false;
+     }
+ }
+ 
+@@ -83,12 +83,11 @@
+     }
+     if (++AutoTicks < 10) return;
+     AutoTicks = 0;
+     if (GlobalSettings.ActiveSettingIdx ||
+             GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER ||
+-            CommandLineIsBusy() || XModemIsActive() || ButtonIsPressed() || LEDFeedbackTicks ||
+-            USB_DeviceState == DEVICE_STATE_Configured)
++            CommandLineIsBusy() || ButtonIsPressed() || LEDFeedbackTicks)
+         return;
+     Automatic = true;
+     CommandExecute("CLONE");
+     if (!CloneRunning) Automatic = false;
+ }
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.h
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.h
+@@ -2,11 +2,11 @@
+ #define STANDALONE_CLONE_H_
+ #include "../Configuration.h"
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+ void StandaloneCloneTask(void);
+ void StandaloneCloneTick(void);
+-void StandaloneCloneUSBTask(void);
++void StandaloneCloneYieldToHost(void);
+ bool StandaloneCloneBegin(void);
+ void StandaloneCloneObserve(bool Present);
+ bool StandaloneCloneSave(ConfigurationEnum config, const uint8_t *uid,
+                          uint8_t uid_length, const uint8_t *image,
+                          uint16_t image_length, uint8_t *stored_slot);
+--- a/Firmware/Chameleon-Mini/Terminal/Terminal.c
++++ b/Firmware/Chameleon-Mini/Terminal/Terminal.c
+@@ -64,10 +64,16 @@
+ 
+ 
+ static void ProcessByte(void) {
+     int16_t Byte = CDC_Device_ReceiveByte(&TerminalHandle);
+ 
++#ifdef CONFIG_ISO14443A_READER_SUPPORT
++    /* USB_USBTask has already applied CDC control requests for this pass. */
++    if (Byte >= 0 || (USB_Device_ConfigurationNumber &&
++            (TerminalHandle.State.ControlLineStates.HostToDevice & CDC_CONTROL_LINE_OUT_DTR)))
++        StandaloneCloneYieldToHost();
++#endif
+     if (Byte >= 0) {
+         /* Byte received */
+         LEDHook(LED_TERMINAL_RXTX, LED_PULSE);
+ 
+         if (XModemProcessByte(Byte)) {
+@@ -151,14 +157,10 @@
+         USBConfigured = false;
+     } else if (CDC_Device_ConfigureEndpoints(&TerminalHandle) && !USBConfigured) {
+         USBConfigured = true;
+         LEDHook(LED_TERMINAL_CONN, LED_PULSE);
+     }
+-#ifdef CONFIG_ISO14443A_READER_SUPPORT
+-    /* USB_USBTask invokes this in the main loop, before ProcessByte/CodecTask. */
+-    StandaloneCloneUSBTask();
+-#endif
+ }
+ 
+ /** Event handler for the library USB Control Request reception event. */
+ void EVENT_USB_Device_ControlRequest(void) {
+     CDC_Device_ProcessControlRequest(&TerminalHandle);

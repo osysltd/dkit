@@ -1,7 +1,7 @@
 """Per-application counts with generated aliases and no card payloads or identifiers."""
 import re
 
-KINDS = {'payment', 'emv_read_phase', 'type4', 'type2', 'ntag215', 'mifare_classic',
+KINDS = {'payment', 'emv_read_phase', 'type4', 'type2', 'type5', 'felica', 'ntag215', 'mifare_classic',
          'desfire', 'document', 'document_inspection', 'card_inventory', 'mifare_plus_sl3',
          'mifare_plus_inventory', 'unknown'}
 

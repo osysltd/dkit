@@ -32,13 +32,21 @@ def reader(operation):
     if operation == 'read':
         prompt += ', 5 automatic on the phone'
         choices['5'] = 'auto'
+    else:
+        prompt += ', 5 radio identification on the phone'
+        choices['5'] = 'auto'
+    prompt += ', 6 FeliCa, 7 ISO 15693'
+    choices.update({'6': 'felica', '7': 'type5'})
     profile = choose(prompt + ', Enter = back: ', choices)
     if profile is None:
         return BACK
-    if profile == 'auto':
+    if profile == 'auto' and operation == 'read':
         return ['read']  # the phone loop detects the card and reaches the Type 2 write menu
-    backend = choose('Reader: 1 phone NFC, 2 PC/SC, 3 Chameleon [1]: ',
-                     {'1': 'nfcd', '2': 'pcsc', '3': 'chameleon'}, '1')
+    if profile in ('auto', 'felica', 'type5'):
+        backend = 'nfcd'
+    else:
+        backend = choose('Reader: 1 phone NFC, 2 PC/SC, 3 Chameleon [1]: ',
+                         {'1': 'nfcd', '2': 'pcsc', '3': 'chameleon'}, '1')
     arguments = [operation, '--backend', backend, '--profile', profile]
     selector(arguments, backend)
     if profile == 'emv':

@@ -48,9 +48,20 @@ doctor() (
 	for c in ip iw rfkill kill rm mv cp chmod chown mkdir touch tee dd modprobe insmod rmmod; do eval "$c() { echo \"$c \$*\" >> \"$W\"; }"; done
 	systemctl() { case "$*" in *is-active*bluetooth*) return $BLUE;; *is-active*) return $SOCKET;; *is-*|*--failed*) ;; *) echo "systemctl $*" >> "$W";; esac
 		case "$*" in *is-enabled*) return $CRASHUNIT;; *--failed*) [ "$DIAGFAIL" != systemctl ] || return 1; echo 'lxc-net.service loaded failed'; [ -z "$UNITS" ] || echo "$UNITS loaded failed";; esac; }
-	python3() { echo "$CRASHES"; [ "$DIAGFAIL" != crash ]; }
+	python3() {
+		if [[ "$1" == */bluetooth/self_test.py ]]; then
+			printf 'self-test packages: %s\n' "$2"
+			return 1
+		fi
+		if [[ "$1:$2:$3" == -I:-B:*/cards/nfc_doctor.py ]]; then
+			shift 3
+			printf 'NFC doctor: %s\n' "$*"
+			return 2
+		fi
+		echo "$CRASHES"; [ "$DIAGFAIL" != crash ];
+	}
 	. tools/lib/device.sh; load_device tools/devices
-	app_load "$PWD/tools" doctor; run
+	app_load "$PWD/tools" doctor; run "$@"
 )
 touch "$W" # what would change something
 expect() { # name, line that must be there, line with the numbers of warnings and failures
@@ -62,6 +73,21 @@ expect() { # name, line that must be there, line with the numbers of warnings an
 	else echo "FAILED $1: no '$2' or '$3' in"; echo "$out"; FAILED=1; fi
 }
 [ "${DKIT_DOCTOR_FIXTURE_ONLY:-no}" != yes ] || return 0
+phone
+for subcommand in bluetooth bt; do
+	out="$(doctor "$subcommand" 2>&1)"; rc=$?
+	if [ "$out" = 'self-test packages: bluez bluez-obexd python3-gi' ] && [ "$rc" = 1 ]; then
+		echo "ok   Doctor $subcommand forwards the package list and returns the self-test result"
+	else
+		echo "FAILED Doctor $subcommand: status $rc, $out"; FAILED=1
+	fi
+done
+out="$(doctor nfc --plan --topology hub 2>&1)"; rc=$?
+if [ "$out" = 'NFC doctor: --plan --topology hub' ] && [ "$rc" = 2 ]; then
+	echo "ok   Doctor NFC forwards options and returns the diagnostic status"
+else
+	echo "FAILED Doctor NFC: status $rc, $out"; FAILED=1
+fi
 phone; expect "all in order" '^OK    Built-in Wi-Fi: the driver with monitor mode' '^[0-9]+ fine, 0 warnings, 0 failures'
 phone; HOLD="linux-image-$K"; expect "package not on hold" "apt-mark hold linux-headers-$K\$" '0 warnings, 1 failures'
 phone; rm -r "$M"; expect "no modules" '^FAIL  Kernel .* has no modules' '0 warnings, 2 failures'

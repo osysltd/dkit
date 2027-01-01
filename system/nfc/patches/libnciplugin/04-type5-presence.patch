@@ -1,0 +1,110 @@
+--- a/src/nci_target.c
++++ b/src/nci_target.c
+@@ -45,7 +45,13 @@
+ 
+ #include <nfc_target_impl.h>
+ 
++#include <string.h>
++
+ #define T2T_CMD_READ (0x30)
++#define T5T_CMD_READ_SINGLE_BLOCK (0x20)
++#define T5T_FLAG_ADDRESSED_HIGH_RATE (0x22)
++#define T5T_RESPONSE_ERROR (0x01)
++#define T5T_MAX_BLOCK_SIZE (32)
+ 
+ /*
+  * With some ISO-DEP cards, CORE_INTERFACE_ERROR_NTF with RF_TIMEOUT_ERROR
+@@ -90,6 +96,7 @@
+     guint send_in_progress;
+     gboolean transmit_in_progress;
+     GBytes* pending_reply; /* Reply arrived before send has completed */
++    guint8 poll_v_uid[8]; /* ISO 15693 wire order */
+     NciTargetPresenceCheckFunc presence_check_fn;
+     NciTargetTransmitFinishFunc transmit_finish_fn;
+ };
+@@ -283,6 +290,45 @@
+ 
+     return nfc_target_transmit(target, NULL, 0,
+         target->sequence, nci_target_presence_check_complete,
++        nci_target_presence_check_free1, check);
++}
++
++static
++void
++nci_target_presence_check_t5_complete(
++    NfcTarget* target,
++    NFC_TRANSMIT_STATUS status,
++    const void* data,
++    guint len,
++    void* user_data)
++{
++    NciTargetPresenceCheck* check = user_data;
++    const guint8* bytes = data;
++
++    /* A tag's protocol refusal also proves it answered. Require a flags
++     * byte and either a complete error code or one block of data. */
++    const gboolean ok = status == NFC_TRANSMIT_STATUS_OK && len >= 2 &&
++        ((bytes[0] & T5T_RESPONSE_ERROR) ? len == 2 :
++            len <= 1 + T5T_MAX_BLOCK_SIZE);
++
++    check->done(target, ok, check->user_data);
++}
++
++static
++guint
++nci_target_presence_check_t5(
++    NciTarget* self,
++    NciTargetPresenceCheck* check)
++{
++    NfcTarget* target = &self->target;
++    /* Flags, command, addressed UID and block number zero. */
++    guint8 cmd_data[2 + sizeof(self->poll_v_uid) + 1] = {
++        T5T_FLAG_ADDRESSED_HIGH_RATE, T5T_CMD_READ_SINGLE_BLOCK
++    };
++
++    memcpy(cmd_data + 2, self->poll_v_uid, sizeof(self->poll_v_uid));
++    return nfc_target_transmit(target, cmd_data, sizeof(cmd_data),
++        target->sequence, nci_target_presence_check_t5_complete,
+         nci_target_presence_check_free1, check);
+ }
+ 
+@@ -311,7 +357,9 @@
+          * SHALL set the Status field of the Data Message to a value of
+          * STATUS_RF_FRAME_CORRUPTED.
+          */
+-        if (status != NCI_STATUS_RF_FRAME_CORRUPTED) {
++        if (status != NCI_STATUS_RF_FRAME_CORRUPTED &&
++            (target->protocol != NFC_PROTOCOL_T5_TAG ||
++             status == NCI_STATUS_OK)) {
+             /*
+              * If the RF frame was received correctly, the NFCC SHALL set
+              * the Status field of Data Message to a value of STATUS_OK,
+@@ -398,7 +446,8 @@
+         break;
+     case NCI_MODE_PASSIVE_POLL_V:
+         if (ntf->protocol == NCI_PROTOCOL_T5T &&
+-            ntf->rf_intf == NCI_RF_INTERFACE_FRAME) {
++            ntf->rf_intf == NCI_RF_INTERFACE_FRAME &&
++            ntf->mode_param) {
+             tech = NFC_TECHNOLOGY_V;
+         }
+         break;
+@@ -429,6 +478,7 @@
+         case NCI_PROTOCOL_T5T:
+             if (tech == NFC_TECHNOLOGY_V) {
+                 protocol = NFC_PROTOCOL_T5_TAG;
++                presence_check = nci_target_presence_check_t5;
+             }
+             break;
+         case NCI_PROTOCOL_ISO_DEP:
+@@ -489,6 +539,10 @@
+                 NfcTarget* target = &self->target;
+ 
+                 target->protocol = protocol;
++                if (protocol == NFC_PROTOCOL_T5_TAG) {
++                    memcpy(self->poll_v_uid, ntf->mode_param->poll_v.uid,
++                        sizeof(self->poll_v_uid));
++                }
+                 self->adapter = adapter;
+                 self->presence_check_fn = presence_check;
+                 self->transmit_finish_fn = transmit_finish;

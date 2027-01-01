@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.." || exit 1
 FAILED=0
 bad() { echo "FAILED $*"; FAILED=1; }
 # Count physical lines, including a final line without a newline.
-sources() { find . \( -name .git -o -path ./.upload -o -path './.upload-*' \) -prune -o "$@"; }
+sources() { find . \( -name .git -o -path ./.work -o -path ./.upload -o -path './.upload-*' \) -prune -o "$@"; }
 sources \( -path ./generated -o -path ./vendor \) -prune -o \
     -type f \( -name '*.sh' -o -name '*.ps1' -o -name '*.py' -o -name '*.js' -o -name '*.c' -o -name '*.h' \
     -o -name '*.patch' -o -name Makefile -o -name '*.mk' \) -exec awk -v limit=1000 '
@@ -33,7 +33,7 @@ layout() { # folder with tools and tests: prints what is in the wrong place
 		apps='tools/apps/(wifi|network|bluetooth|cards|phone)' libs='tools/lib/(bluetooth|cards|reports)' groups='tests/(wifi|network|bluetooth|cards|phone|core|repository)'
 		find tools tests \( -name __pycache__ -o -name '.?*' \) -prune -o -printf '%y %p\n' | LC_ALL=C sort | while IFS=' ' read -r kind path; do
 			if [ "$kind" = d ]; then
-				[[ "$path" =~ ^(tools|tests|tools/(apps|lib|devices)|$apps|$libs|tools/lib/installer|$groups)$ ]] || echo "$path is no folder of this layout"
+				[[ "$path" =~ ^(tools|tests|tests/fixtures|tools/(apps|lib|devices)|$apps|$libs|tools/lib/installer|$groups)$ ]] || echo "$path is no folder of this layout"
 				[ -n "$(find "$path" -name __pycache__ -prune -o -type f -print -quit)" ] || echo "$path is empty"
 			elif [ "$kind" != f ]; then echo "$path is a link or no normal file"
 			elif [[ "$path" =~ ^$apps/([a-z0-9][a-z0-9-]*)\.(sh|py|c|so)$ ]]; then
@@ -41,8 +41,9 @@ layout() { # folder with tools and tests: prints what is in the wrong place
 				[ -f "${path%.*}.sh" ] || echo "$path belongs to no tool"
 			elif [[ "$path" =~ ^tools/lib/(apps|common|completion|device|wifi)\.sh$|^tools/lib/(__init__|session|store)\.py$ ]]; then :
 			elif [[ "$path" =~ ^$libs/[a-z_][a-z0-9_]*\.py$|^tools/lib/cards/[a-z_][a-z0-9_]*\.(c|so|source-manifest\.json)$|^tools/lib/installer/[a-z_]+\.(sh|py)$|^tools/devices/[a-z0-9_]+\.sh$ ]]; then :
-			elif [[ "$path" =~ ^tools/(install\.sh|dkit\.sh|README\.md)$|^tests/run\.sh$ ]]; then :
+			elif [[ "$path" =~ ^tools/(install\.sh|dkit\.sh|README\.md)$|^($apps|$libs)/README\.md$|^tests/run\.sh$ ]]; then :
 			elif [[ "$path" =~ ^$groups/[a-z0-9_]+\.(sh|py)$ ]]; then :
+			elif [[ "$path" =~ ^tests/fixtures/[a-z0-9]+(_[a-z0-9]+)*\.nfc$ ]]; then :
 			else echo "$path has no place in this layout"
 			fi
 		done
@@ -68,6 +69,10 @@ layout() { # folder with tools and tests: prints what is in the wrong place
 }
 while IFS= read -r line; do [ -z "$line" ] || bad "$line"; done <<< "$(layout .)"
 T="$(mktemp -d)" || exit 1; trap 'rm -rf "${T:?}"' EXIT
+mkdir -p "$T/sources/.work/task"
+touch "$T/sources/owned.c" "$T/sources/.work/task/input.c"
+[ "$(cd "$T/sources" && sources -name '*.c' -print)" = "./owned.c" ] ||
+	bad "source scan must include project files and exclude local task files"
 wrong() { # what the check says, commands that make the mistake in a small correct tree
 	rm -rf "${T:?}/r"; mkdir -p "$T"/r/tools/{apps/{wifi,cards},lib/{bluetooth,cards,reports,installer},devices} "$T"/r/tests/{cards,core}
 	(cd "$T/r" && touch tools/{install.sh,dkit.sh,README.md} tools/apps/wifi/one.sh tools/apps/cards/two-2.{sh,py,c,so} tools/lib/{apps,common,device,wifi}.sh tools/lib/{__init__,session,store}.py \
@@ -76,6 +81,10 @@ wrong() { # what the check says, commands that make the mistake in a small corre
 }
 wrong "" ":"; wrong "" "touch tools/apps/wifi/{new,new-er}.sh tools/lib/cards/new.py tests/cards/test_new.sh; mkdir tools/apps/wifi/__pycache__ tools/apps/phone; touch tools/apps/phone/three.sh"
 wrong "" "touch tools/lib/cards/type4.py"
+wrong "" "touch tools/apps/{wifi,cards}/README.md tools/lib/cards/README.md"
+wrong "tools/apps/cards/guide.md has no place in this layout" "touch tools/apps/cards/guide.md"
+wrong "" "mkdir tests/fixtures; touch tests/fixtures/ntag_213.nfc"
+wrong "tests/fixtures/NTAG-213.nfc has no place in this layout" "mkdir tests/fixtures; touch tests/fixtures/NTAG-213.nfc"
 wrong "" "touch tools/lib/cards/pcsc_provider.c tools/lib/cards/pcsc_provider.so tools/lib/cards/pcsc_provider.source-manifest.json"
 wrong "tools/lib/bluetooth/pcsc_provider.c has no place in this layout" "touch tools/lib/bluetooth/pcsc_provider.c"
 wrong "tools/apps/four.sh has no place in this layout" "touch tools/apps/four.sh"; wrong "tools/four.sh has no place in this layout" "touch tools/four.sh"
@@ -101,6 +110,7 @@ wrong "system/nfc/spare is no system component folder
 system/nfc/spare is empty" "mkdir -p system/nfc/spare; touch system/nfc/{README.md,source-manifest.json}"
 
 . tools/lib/apps.sh
+[ ! -e docs/README.md ] && [ ! -L docs/README.md ] || bad "the root README owns docs navigation"
 APPS="$(app_list "$PWD/tools")" || bad "application layout or metadata"
 [ -n "$APPS" ] || bad "no applications found"
 for n in $APPS; do

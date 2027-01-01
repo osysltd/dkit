@@ -107,6 +107,14 @@ class Interface(unittest.TestCase):
         self.assertEqual(arguments, ['inspect', '--backend', 'pcsc', '--profile', 'emv',
                                      '--reader', 'Exact reader name', '--directory', 'ppse'])
 
+    def test_phone_specific_profiles_use_the_built_in_reader(self):
+        for choices, operation, profile in ((['2', '5'], 'inspect', 'auto'),
+                                             (['1', '6'], 'read', 'felica'),
+                                             (['1', '7'], 'read', 'type5')):
+            with self.subTest(profile=profile), patch('builtins.input', side_effect=choices), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(nfc.menu(), [operation, '--backend', 'nfcd', '--profile', profile])
+
     def test_reader_menu_matrix_uses_the_published_parser(self):
         for operation, op in (('inspect', '2'), ('read', '1')):
             for profile, item in (('type4', '1'), ('emv', '2'), ('desfire', '3'), ('document', '4')):
@@ -330,6 +338,18 @@ class Interface(unittest.TestCase):
         data, problem = nfc.type4_reader.read(send, select_application=False, interrupted=(nfc.DBusError,))
         self.assertEqual(len(data), 240)
         self.assertEqual(problem.code, 'read_interrupted')
+
+    def test_interactive_felica_uses_the_direct_tag_api(self):
+        def call(path, interface, method):
+            self.assertEqual((path, interface, method), ('/tag', 'Tag', 'GetProtocol'))
+            return (4,)
+
+        result = Mock()
+        with patch.object(nfc.nfcd_transport, 'call', side_effect=call), \
+             patch.object(nfc.phone_tags, 'exchange', return_value={'status': 'completed', 'capture': 'fixture'}) as read_tag, \
+             contextlib.redirect_stdout(io.StringIO()):
+            nfc.describe('/tag', result)
+        self.assertEqual(read_tag.call_args.args[0].profile, 'felica')
 
     def test_explicit_read_and_inspect_publish_typed_results(self):
         value = nfc.type4.message([nfc.ndef.text('bounded reader')])

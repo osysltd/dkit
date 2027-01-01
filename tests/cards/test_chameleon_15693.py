@@ -342,6 +342,26 @@ class Clone(Firmware):
         self.assertEqual(world.clone(), (True, False, 2)) # identical acquired image, no new slot
         self.assertEqual(reader.lib.slot_type(3), 0)
 
+    def test_autoclone_reads_vicinity_and_skips_picopass(self):
+        world, _ = self.pass_card()
+        reader = self.reader(world)
+        self.assertEqual(world.clone(automatic=True), (False, False, 0))
+        self.assertEqual(reader.lib.slot_type(2), 0)
+
+        world, _ = self.card()
+        reader = self.reader(world)
+        self.assertEqual(world.clone(automatic=True), (True, True, 2))
+        self.assertEqual(reader.lib.slot_type(2), card_type('ISO15693'))
+
+    def test_incomplete_vicinity_capture_requires_manual_clone(self):
+        world, card = self.card()
+        reader = self.reader(world)
+        card.lib.reply(0x20, 2, b'\x01\x0f', 2)
+        self.assertEqual(world.clone(automatic=True), (True, False, 0xFF))
+        self.assertEqual(reader.lib.slot_type(2), 0)
+        self.assertEqual(world.clone(), (True, True, 2))
+        self.assertEqual(reader.slot(2, 0x12, 1), b'\x80')
+
     def test_nothing_is_stored_without_a_card_or_a_free_slot(self):
         self.assertEqual(self.world().clone(), (False, False, 0))
         world, _ = self.card()

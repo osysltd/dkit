@@ -28,9 +28,9 @@ GIVEN = {'read', 'observed', 'advertised'} # states that say what the card or de
 NFC_TYPES = (
     ('Type 1', 'yes, by nfcd', 'no', 'no'),
     ('Type 2: NTAG, MIFARE Ultralight', 'yes', 'pages, NFC data, writing', 'simulated tags on the X23'),
-    ('Type 3: FeliCa', 'yes, by nfcd', 'no', 'no'),
+    ('Type 3: FeliCa', 'yes, by nfcd', 'public NDEF and FeliCa Lite blocks', 'see versioned qualification'),
     ('Type 4: cards with APDUs', 'yes', 'NFC data reading and bounded emulation, bank cards, documents, DESFire keys', 'see versioned qualification'),
-    ('Type 5: ISO 15693', 'no', 'no', 'no'))
+    ('Type 5: ISO 15693', 'yes, by nfcd', 'public blocks and NDEF', 'see versioned qualification'))
 
 class Result:
     def __init__(self, path, form, domain, title, source=None, inferred=None):

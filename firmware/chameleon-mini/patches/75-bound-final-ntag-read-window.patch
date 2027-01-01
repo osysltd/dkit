@@ -1,0 +1,30 @@
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -1063,14 +1063,10 @@
+                         return 0;
+                     }
+                     bool readPageAgain = (BitCount != 162) || !checkParityBits(Buffer, BitCount);
+                     BitCount = removeParityBits(Buffer, BitCount);
+                     if (readPageAgain || ISO14443_CRCA(Buffer, 18)) {
+-#ifdef CONFIG_NTAG215_SUPPORT
+-                        if (MFUClonePages && MFUReadAddress == MFUClonePages)
+-                            MFUReadAddress = MFUClonePages + 1;
+-#endif
+                         MFUReadAddress -= 4;
+ #ifdef CONFIG_NTAG215_SUPPORT
+                     } else if (MFUClonePages) {
+                         if (MFUReadAddress == MFUClonePages && Buffer[3] != 0xff)
+                             goto UnsupportedType2; /* AUTH0 in the final READ must be disabled. */
+@@ -1120,11 +1116,11 @@
+                         CommandLinePendingTaskFinished(stored ? COMMAND_INFO_OK_WITH_TEXT_ID : COMMAND_ERR_INVALID_USAGE_ID, answer);
+                     }
+                     return 0;
+                 }
+ #ifdef CONFIG_NTAG215_SUPPORT
+-                if (MFUClonePages && MFUReadAddress == MFUClonePages - 3)
++                if (MFUClonePages && MFUReadAddress > MFUClonePages - 4)
+                     MFUReadAddress = MFUClonePages - 4;
+ #endif
+                 Buffer[0] = 0x30; // MiFare Ultralight read command
+                 Buffer[1] = MFUReadAddress;
+                 ISO14443AAppendCRCA(Buffer, 2);

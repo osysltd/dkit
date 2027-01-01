@@ -178,7 +178,7 @@ recover_deployment() {
 }
 
 prepare_deploy() { # capture original state before the package manager can start services
-	local t stale=""
+	local t stale="" icons
 	REQUESTED="$1"; GONE_TOOLS="$3"
 	DEPLOYED="$1 $2"
 	mkdir -p "${DEST%/*}" "$BIN" && WORK="$(mktemp -d "$DEST.XXXXXX")" || die "cannot write to ${DEST%/*}"
@@ -190,13 +190,21 @@ prepare_deploy() { # capture original state before the package manager can start
 	effects tree "$DEST" > "$WORK/tree-before" && effects tree "$WORK/new" > "$WORK/tree-new" || die "cannot identify installation trees"
 	effects begin "$WORK/effects" "$DEST" || die "cannot read the installation ownership"
 	capture_desktop
-	for t in $(icon_names); do among "$t" "$DEPLOYED" || stale="$stale $t"; done
+	icons="$DEPLOYED"
+	if among doctor "$DEPLOYED"; then icons="$icons doctor-usb"; fi
+	for t in $(icon_names); do among "$t" "$icons" || stale="$stale $t"; done
 	save "$BIN/dkit" "$BIN/mon" "$COMPLETIONS/dkit" "$COMPLETIONS/mon"
-	for t in $DEPLOYED $stale; do SAVED_OWNER="$t" save "$APPS/dkit-$t.desktop" "$ICONS/$t.svg"; done
+	for t in $icons; do save_icon "$t"; done
 	for t in $DEPLOYED; do capture_effects "$t"; done
 	CHANGED=yes
 	printf '%s\n' "$DEPLOYED" > "$WORK/deployed" && touch "$WORK/pending" || die "cannot record the pending installation"
 	STALE="$stale"
+}
+
+save_icon() {
+	local SAVED_OWNER="$1"
+	[ "$1" != doctor-usb ] || SAVED_OWNER=doctor
+	save "$APPS/dkit-$1.desktop" "$ICONS/$1.svg"
 }
 
 activate_deploy() {
@@ -205,13 +213,13 @@ activate_deploy() {
 	mv -T "$WORK/new" "$DEST" || die "cannot write to $DEST"
 	touch "$WORK/activated" || die "cannot record activated installation"
 	ln -sfn "$DEST/dkit.sh" "$BIN/dkit" && ln -sfn "$DEST/dkit.sh" "$BIN/mon" || die "cannot write to $BIN"
-	mkdir -p "$COMPLETIONS" && ln -sfn "$DEST/lib/completion.sh" "$COMPLETIONS/dkit" && ln -sfn "$DEST/lib/completion.sh" "$COMPLETIONS/mon" ||
+	(umask 022; mkdir -p "$COMPLETIONS") && ln -sfn "$DEST/lib/completion.sh" "$COMPLETIONS/dkit" && ln -sfn "$DEST/lib/completion.sh" "$COMPLETIONS/mon" ||
 		die "cannot write to $COMPLETIONS"
 	for t in $DEPLOYED; do hook "$t" integrate || die "the system does not use the new files of $t"; done
 	for t in $REQUESTED; do
 		(app_load "$SRC" "$t" && icon "$t" "$NAME" "$COMMENT" "$COLOR" "$ICON" "$BIN/dkit $t") || die "cannot write the icon of $t"
 	done
-	for t in $STALE; do remove_icon "$t"; done
+	if among doctor "$DEPLOYED"; then doctor_usb_icon || die "cannot write the USB ports icon"; fi
 	[ -z "$GONE_TOOLS" ] || effects retire "$WORK/effects" $GONE_TOOLS || die "the retired tools could not be restored"
 }
 
@@ -239,7 +247,8 @@ remove_deployment() { # the same recovery record covers removal, including icons
 	effects tree "$DEST" > "$WORK/tree-before" && echo absent > "$WORK/tree-new" || die "cannot identify the installed tree"
 	effects begin "$WORK/effects" "$DEST" || die "cannot read the installation ownership"
 	save "$BIN/dkit" "$BIN/mon" "$COMPLETIONS/dkit" "$COMPLETIONS/mon"
-	for t in $DEPLOYED; do SAVED_OWNER="$t" save "$APPS/dkit-$t.desktop" "$ICONS/$t.svg"; done
+	for t in $DEPLOYED; do save_icon "$t"; done
+	if among doctor "$DEPLOYED"; then save_icon doctor-usb; fi
 	for t in $DEPLOYED; do SRC="$DEST" capture_effects "$t"; done
 	printf '%s\n' "$DEPLOYED" > "$WORK/deployed" && touch "$WORK/pending" || die "cannot record the pending removal"
 	CHANGED=yes

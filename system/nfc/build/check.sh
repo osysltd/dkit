@@ -50,6 +50,9 @@ printf 'Package: *\nPin: origin ""\nPin-Priority: 1002\n' > /etc/apt/preferences
 apt-get -q update > /tmp/log 2>&1 && apt-get install -y libgbinder nfcd-tools nfcd-binder-plugin libglibutil > /tmp/log 2>&1 || { tail -n 20 /tmp/log; stop "the packages of the phone"; }
 is "nothing of ours yet" "$(packages | grep -c 'x23\.\|libglibutil1')" 0
 BEFORE="$(packages)"; echo "$BEFORE" | sed 's/^/       /'
+CONFIG=/etc/libncicore.conf
+cp "$CONFIG" /tmp/ncicore-original.conf || stop "save the original NFC config"
+is "original polling profile" "$(grep '^Technologies = ' "$CONFIG")" "Technologies = A,B"
 
 # --- stand-ins
 mkdir -p /stub /run/dbus
@@ -78,6 +81,7 @@ useradd -m droidian 2>/dev/null
 shown() { grep '^\(--\|ERROR\|E:\)' /tmp/out | sed 's/^/       /'; }
 installer on; is "on" "$?" 0; shown
 is "ours are installed" "$(packages | grep -c '+x23\.')" 6; is "the library is the other package" "$(packages | grep -o '^libglibutil1* ')" "libglibutil1 "
+is "X23 default adds passive NFC-F and NFC-V" "$(grep '^Technologies = ' "$CONFIG")" "Technologies = A,B,Poll-F-Passive,Poll-V"
 is "no broken packages" "$(broken)" ""
 is "on hold" "$(apt-mark showhold | LC_ALL=C sort | paste -sd ' ')" "$(printf '%s\n' $OURS | LC_ALL=C sort | paste -sd ' ')"
 is "an update keeps them" "$(apt-get -s full-upgrade | grep -cE '^(Inst|Remv)')" 0
@@ -97,8 +101,18 @@ mv /archive /away
 installer off; is "off" "$?" 0; shown; is "off has no complaints" "$(grep -c 'still\ on hold\|^E:' /tmp/out)" 0
 is "the service is the former one" "$(/stub/gdbus)" "(uint32 7,)"
 is "the packages are as before" "$(packages)" "$BEFORE"; is "nothing is broken" "$(broken)" ""; is "nothing is on hold" "$(apt-mark showhold)" ""
+is "off restores the original NFC config" "$(cmp -s "$CONFIG" /tmp/ncicore-original.conf && echo same)" same
 is "nothing is left" "$(ls -d /var/lib/dkit/nfc-packages* 2>/dev/null)" "/var/lib/dkit/nfc-packages.log"
 mv /away /archive; is "an update changes nothing" "$(apt-get -s full-upgrade | grep -cE '^(Inst|Remv)')" 0
+
+# A locally modified conffile must survive both package transitions.
+printf '\n# Local NFC configuration\n' >> "$CONFIG"
+cp "$CONFIG" /tmp/ncicore-local.conf || stop "save the local NFC config"
+installer on || stop "install with a local NFC config"
+is "on preserves the local NFC config" "$(cmp -s "$CONFIG" /tmp/ncicore-local.conf && echo same)" same
+installer off || stop "restore with a local NFC config"
+is "off preserves the local NFC config" "$(cmp -s "$CONFIG" /tmp/ncicore-local.conf && echo same)" same
+cp /tmp/ncicore-original.conf "$CONFIG" || stop "reset the NFC config fixture"
 
 recovery_checks /var/lib/dkit/nfc-packages /repo/system/nfc/packages /repo/tools/lib/installer/nfc_backup.py /tmp/out
 kill "$(cat /tmp/nfcd.pid)" "$(cat /run/dbus/pid 2>/dev/null)" 2>/dev/null

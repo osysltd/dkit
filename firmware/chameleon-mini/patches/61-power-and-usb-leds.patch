@@ -1,0 +1,127 @@
+--- a/Firmware/Chameleon-Mini/Makefile
++++ b/Firmware/Chameleon-Mini/Makefile
+@@ -64,12 +64,12 @@
+ 
+ ## : Define if button action setting should be independent of active setting
+ SETTINGS	+= -DBUTTON_SETTING_GLOBAL
+ 
+ ## : Default LED functions
+-SETTINGS	+= -DDEFAULT_RED_LED_ACTION=LED_NO_FUNC
+-SETTINGS	+= -DDEFAULT_GREEN_LED_ACTION=LED_NO_FUNC
++SETTINGS	+= -DDEFAULT_RED_LED_ACTION=LED_TERMINAL_CONN
++SETTINGS	+= -DDEFAULT_GREEN_LED_ACTION=LED_POWERED
+ 
+ ## : Define if LED function setting should be independent of active setting
+ SETTINGS	+= -DLED_SETTING_GLOBAL
+ 
+ ## : Default logging mode
+--- a/Firmware/Chameleon-Mini/LED.h
++++ b/Firmware/Chameleon-Mini/LED.h
+@@ -18,11 +18,11 @@
+ 
+ typedef enum LEDFunctionEnum {
+     LED_NO_FUNC = 0,		/* Don't light up the LED */
+     LED_POWERED,			/* Light up the LED whenever the Chameleon is powered */
+ 
+-    LED_TERMINAL_CONN,		/* A Terminal/USB connection has been established */
++    LED_TERMINAL_CONN,		/* Pulse after the USB host configures the terminal */
+     LED_TERMINAL_RXTX,		/* There is traffic on the terminal */
+ 
+     LED_SETTING_CHANGE,		/* Outputs a blink code that shows the current setting */
+ 
+     LED_MEMORY_STORED, 		/* Blink once when memory has been stored to flash */
+--- a/Firmware/Chameleon-Mini/LEDHook.h
++++ b/Firmware/Chameleon-Mini/LEDHook.h
+@@ -10,11 +10,12 @@
+ 
+ #include "Settings.h"
+ 
+ INLINE void LEDHook(LEDHookEnum Func, LEDActionEnum Action) {
+     extern uint8_t LEDFeedbackTicks;
+-    if (LEDFeedbackTicks) return;
++    /* LEDTick consumes a USB pulse after any active numbered feedback. */
++    if (LEDFeedbackTicks && Func != LED_TERMINAL_CONN) return;
+     extern LEDActionEnum LEDGreenAction;
+     extern LEDActionEnum LEDRedAction;
+ 
+     if (GlobalSettings.ActiveSettingPtr->LEDGreenFunction == Func) {
+         LEDGreenAction = Action;
+--- a/Firmware/Chameleon-Mini/Terminal/Terminal.c
++++ b/Firmware/Chameleon-Mini/Terminal/Terminal.c
+@@ -29,10 +29,11 @@
+ };
+ 
+ uint8_t TerminalBuffer[TERMINAL_BUFFER_SIZE] = { 0x00 };
+ TerminalStateEnum TerminalState = TERMINAL_UNINITIALIZED;
+ static uint8_t TerminalInitDelay = INIT_DELAY;
++static volatile bool USBConfigured;
+ 
+ void TerminalSendString(const char *s) {
+     CDC_Device_SendString(&TerminalHandle, s);
+ }
+ 
+@@ -136,24 +137,24 @@
+         XModemTick();
+         CommandLineTick();
+     }
+ }
+ 
+-/** Event handler for the library USB Connection event. */
+-void EVENT_USB_Device_Connect(void) {
+-    LEDHook(LED_TERMINAL_CONN, LED_ON);
+-}
+-
+-/** Event handler for the library USB Disconnection event. */
+-void EVENT_USB_Device_Disconnect(void) {
+-    LEDHook(LED_TERMINAL_CONN, LED_OFF);
++/** A bus reset starts a new USB configuration, including after replug. */
++void EVENT_USB_Device_Reset(void) {
++    USBConfigured = false;
+ }
+ 
+ 
+ /** Event handler for the library USB Configuration Changed event. */
+ void EVENT_USB_Device_ConfigurationChanged(void) {
+-    CDC_Device_ConfigureEndpoints(&TerminalHandle);
++    if (!USB_Device_ConfigurationNumber) {
++        USBConfigured = false;
++    } else if (CDC_Device_ConfigureEndpoints(&TerminalHandle) && !USBConfigured) {
++        USBConfigured = true;
++        LEDHook(LED_TERMINAL_CONN, LED_PULSE);
++    }
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+     /* USB_USBTask invokes this in the main loop, before ProcessByte/CodecTask. */
+     StandaloneCloneUSBTask();
+ #endif
+ }
+--- a/Firmware/Chameleon-Mini/LED.c
++++ b/Firmware/Chameleon-Mini/LED.c
+@@ -12,16 +12,23 @@
+ uint8_t LEDFeedbackTicks;
+ static uint8_t FeedbackMask, FeedbackPrevious, FeedbackNext[2], FeedbackGap;
+ 
+ /* Numbered feedback replaces any previous sequence, without blocking input. */
+ void LEDFeedbackSequence(uint8_t Red, uint8_t Green, uint8_t Flags) {
+-    FeedbackPrevious = LED_PORT.OUT & LED_MASK;
+-    if (LEDGreenAction >= LED_BLINK_1X && LEDGreenAction <= LED_BLINK_8X)
++    if (!LEDFeedbackTicks)
++        FeedbackPrevious = LED_PORT.OUT & LED_MASK;
++    if (LEDGreenAction == LED_PULSE ||
++            (LEDGreenAction >= LED_BLINK_1X && LEDGreenAction <= LED_BLINK_8X))
+         FeedbackPrevious &= ~LED_GREEN;
+-    if (LEDRedAction >= LED_BLINK_1X && LEDRedAction <= LED_BLINK_8X)
+-        FeedbackPrevious &= ~LED_RED;
+-    LEDGreenAction = LEDRedAction = LED_NO_ACTION;
++    LEDGreenAction = LED_NO_ACTION;
++    /* A pending red pulse can wait. An already visible pulse ends here. */
++    if (LEDRedAction != LED_PULSE || (FeedbackPrevious & LED_RED)) {
++        if (LEDRedAction == LED_PULSE ||
++                (LEDRedAction >= LED_BLINK_1X && LEDRedAction <= LED_BLINK_8X))
++            FeedbackPrevious &= ~LED_RED;
++        LEDRedAction = LED_NO_ACTION;
++    }
+     FeedbackNext[0] = FeedbackNext[1] = FeedbackGap = 0;
+     uint8_t First = Red;
+     FeedbackMask = LED_RED;
+     if (Flags & LED_FEEDBACK_GREEN_FIRST) {
+         First = Green;

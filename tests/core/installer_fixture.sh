@@ -37,6 +37,7 @@ case "$me $*" in
 "systemctl is-enabled "*|"systemctl --user is-enabled "*) echo disabled; exit 1;;
 "systemctl show -p ExecStart "*) sed -n 's/^ExecStart=\([^ ]*\) \(.*\)/ExecStart={ path=\1 ; argv[]=\1 \2 ; }/p' "$D/dkit-crash.service";;
 "systemctl show -p Environment "*) grep '^Environment=' "$D/pcscd.service.d/dkit.conf";;
+"apt-get "*install*) [ -z "$APT_PLAN" ] || printf '%s\n' "$APT_PLAN";;
 esac
 exit 0
 END

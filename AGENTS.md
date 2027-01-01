@@ -17,8 +17,8 @@ SD card of a Volla Phone X23 (`vidofnir`). Preserve the installed Volla OS.
 
 ## Repository navigation
 
-- Start with the relevant sections of the [root guide](README.md), including
-  prerequisites, warnings and troubleshooting for the affected operation.
+- Start with the [repository task index](README.md#documentation-entry-point).
+  Follow the applicable guides for prerequisites, warnings and troubleshooting.
 - For tools, read the [tools guide](tools/README.md) and the installer header.
   For a driver or peripheral, read its own README and build instructions.
 - Trace the affected entry point, callers, shared code and tests before proposing
@@ -297,9 +297,27 @@ one is feasible.
   screen session on the phone over one SSH connection from WSL. The user types
   the SSH password once and sees every command. Do not set up SSH keys, drive a
   plain `ssh` tab or send the user to the phone to type commands.
-- Open it in a visible terminal tab and show that tab to the user:
-  `wsl -d Debian -e bash <WSL path>/x23-term/x23.sh open`. This attaches to the
-  existing shell and connection if there is one.
+- Start the helper in a visible terminal tab titled `X23 SSH` and bring it to
+  the foreground as soon as phone work starts.
+  From Windows PowerShell, open the tab with this command for the D: checkout:
+
+  ```powershell
+  wt.exe -w 0 new-tab --title "X23 SSH" --suppressApplicationTitle C:\Windows\System32\wsl.exe -d Debian -e bash /mnt/d/Projects/x23-term/x23.sh open
+  ```
+
+  If the checkout has moved, use the matching WSL path to the helper. Pass
+  `-d Debian` to `wsl.exe`. When reopening manually, use a PowerShell tab and
+  start the command with `wsl.exe`. An SSH profile starts `ssh` directly and
+  fails with `unknown option -- d` if given the WSL arguments.
+  It attaches to the existing shell and connection if there is one.
+  If SSH or GNU screen exits, show its output and exit status in the same tab
+  and keep the tab open for the user to close, even when the exit status is zero.
+- Keep the connection usable when Droidian has zero free space on `/`.
+  Store the helper’s phone-side scripts, logs, status and session files in a
+  private directory under the authenticated account’s `/run/user/<uid>`
+  tmpfs. Check that the runtime directory belongs to that account and is
+  writable. A full root filesystem is a condition to diagnose from the shared
+  shell. Open the tab and attempt the connection before checking disk space.
 - Run commands from PowerShell, not Git Bash, which rewrites the paths:
   `wsl -d Debian -e bash <WSL path>/x23-term/x23.sh run '<command>' [seconds]`.
   It types one line into the shared shell, waits, prints the output and returns
@@ -523,8 +541,51 @@ one is feasible.
 
 ## Documentation
 
-- Update the root guide for installation, recovery or layout changes. Update the
-  relevant component README for changes to usage, dependencies or build steps.
+- Keep the root README as the documentation entry point and task index.
+  State its role in the README itself and link each task directly to its
+  owning guide. Keep installation, first boot and recovery instructions in
+  the installation guide. Keep the approved ZIP links, sizes and SHA-256 rows
+  in the root in the format read by `Prepare-Upload.ps1`. Change these
+  records, their consumers and tests together if the contract changes.
+- Link from the root README directly to the guides in `docs/` and to the
+  relevant tool and component READMEs. The root README owns navigation.
+  Keep `docs/` for cross-component guides and references, without a README.
+  Put detailed OS installation and recovery in [install.md](docs/install.md),
+  build entry points in [build.md](docs/build.md), offline checks in
+  [testing.md](docs/testing.md), CLI syntax in [commands.md](docs/commands.md),
+  cross-component radio checks in [bluetooth-doctor.md](docs/bluetooth-doctor.md)
+  and [nfc-doctor.md](docs/nfc-doctor.md),
+  and dated test evidence in the owning records listed in the
+  [qualification index](docs/qualification.md). Keep built-in NFC,
+  ChameleonMini and Proxmark3 results in their respective records. Put paired
+  runs in the interoperability record with the reader, target and observation
+  roles stated. Keep each result with one owner and link to it from other guides.
+- Keep hardware-specific prerequisites, supported variants, use, build,
+  outputs and recovery beside the owning component. Use the README in each
+  driver, firmware or system component directory. Shared build verification
+  belongs in [build/README.md](build/README.md), the Wi-Fi build toolchain in
+  [drivers/toolchain/README.md](drivers/toolchain/README.md), and the build of
+  all Wi-Fi modules in [drivers/README.md](drivers/README.md).
+- Keep dkit installation, removal, recovery and the category tables in
+  [tools/README.md](tools/README.md). Put detailed usage in the owning existing
+  category's README under `tools/apps/`. Keep native shared library build
+  recipes next to the library under `tools/lib/`. Link to an existing
+  procedure where several tools use it.
+- Put a complete procedure in one owning document. Use short summaries and
+  links at entry points. Keep scope, prerequisites, risks, exceptions,
+  failure, cancellation, retry, recovery and acceptance with the procedure
+  when they apply. Preserve these conditions and required reading when
+  splitting a guide. Use the root task map and follow applicable dependencies.
+- Use a descriptive top-level heading and headings by topic. Use lowercase
+  topic filenames with `.md`, and `README.md` for component entry points.
+  Link to repository paths with exact relative casing and valid anchors.
+  Required links must resolve in a clean checkout. Keep private notes, proposals
+  and individual run logs outside guide navigation.
+- Before removing a duplicate or an obsolete section, compare its scope and
+  exceptions with the remaining owner. Check inbound links and anchors,
+  script messages, test references and any machine-read Markdown. Update
+  affected consumers in the same change. Keep documentation-only files out of
+  the installed runtime tree.
 - Keep instructions consistent with the code and tests. Include prerequisites,
   risks and recovery steps where applicable. Distinguish tested configurations
   from proposed support. Keep working notes and run logs out of user guides.

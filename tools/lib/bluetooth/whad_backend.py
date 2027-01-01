@@ -38,11 +38,11 @@ def library():
     return whad.ble
 
 
-def open_device():
+def open_device(interface=INTERFACE):
     library()
     from whad.device import WhadDevice
     owner = Owner()
-    initialize(lambda: owner.create(lambda: WhadDevice.create(INTERFACE), 40), 'device_create')
+    initialize(lambda: owner.create(lambda: WhadDevice.create(interface), 40), 'device_create')
     return owner
 
 
@@ -53,9 +53,9 @@ def call(owner, action, seconds):
         raise translated(error) from error
 
 
-def abilities():
+def abilities(device=None):
     """What the firmware says it can do, for capabilities.whad()"""
-    Central, owner = library().Central, open_device()
+    Central, owner = library().Central, (device or open_device)()
     made = {}
     def create():
         made['central'] = Central(owner.device)
@@ -88,11 +88,11 @@ class Client:
     supports = {'read', 'read_long', 'write', 'write_long', 'write_command', 'subscribe'}
     name = 'whad'
 
-    def __init__(self, address, random, patience=15):
+    def __init__(self, address, random, patience=15, *, device=None):
         Central = library().Central
         self.to, self.patience, self.generation, self.mtu, self.news, self.peer = (address, random), patience, 0, 23, [], None
         self.subscription_error = False
-        self.owner = open_device()
+        self.owner = (device or open_device)()
         self.device = self.owner.device
         self.central = None
         def create():
@@ -198,8 +198,8 @@ class Client:
         return 'none' # it has no keys
 
 
-def serve(run, plan, say=print):
-    """The fixture of peripheral.py on the dongle, for the time of the plan"""
+def serve(run, plan, say=print, *, exercise=None, device=None):
+    """Advertise the fixture until the plan expires or the local client finishes."""
     Peripheral = library().Peripheral
     from whad.ble.exceptions import HookReturnGattError, HookReturnValue
     from whad.ble.profile import Characteristic, GenericProfile, PrimaryService
@@ -277,7 +277,7 @@ def serve(run, plan, say=print):
                 if not action():
                     raise gatt.Lost
         call(owner, work, 20)
-    owner = open_device()
+    owner = (device or open_device)()
     run.close_with('dongle', lambda: owner.close(lambda: dongle['link'].stop() if 'link' in dongle else None))
     def create():
         dongle['link'] = Peripheral(owner.device, profile=profile, **shown)
@@ -289,6 +289,8 @@ def serve(run, plan, say=print):
         raise Unavailable('The firmware of the dongle cannot be a device.', 'not_in_firmware') from e
     except (gatt.Lost, gatt.NoAnswer) as e:
         raise Gone('The dongle does not begin to announce the fixture.', 'dongle_lost') from e
+    if exercise is not None:
+        return exercise()
     say('\n"%s" is there for %d seconds. Connect to it with the app under test. Ctrl+C ends it.' % (plan['fixture']['name'], plan['limits']['emulation_seconds']))
     try:
         end = time.monotonic() + plan['limits']['emulation_seconds']

@@ -1,0 +1,99 @@
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.h
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.h
+@@ -8,10 +8,11 @@
+ #ifdef ENABLE_STANDALONE_AUTO_SNIFF
+ bool StandaloneSniffProbing(ConfigurationEnum Mode);
+ void StandaloneSniffLock(void);
+ #endif
+ bool StandaloneCloneBegin(void);
++bool StandaloneCloneMaySnapshot(void);
+ void StandaloneCloneObserve(bool Present);
+ bool StandaloneCloneSave(ConfigurationEnum config, const uint8_t *uid,
+                          uint8_t uid_length, const uint8_t *image,
+                          uint16_t image_length, uint8_t *stored_slot);
+ 
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -89,10 +89,15 @@
+ static bool HasFreeSlot(void) {
+     for (uint8_t Slot = 1; Slot < SETTINGS_COUNT; Slot++)
+         if (GlobalSettings.Settings[Slot].Configuration == CONFIG_NONE && MemorySettingIsErased(Slot))
+             return true;
+     return false;
++}
++
++bool StandaloneCloneMaySnapshot(void) {
++    /* UID-only Classic and partial PicoPass are selected explicitly. */
++    return !Automatic;
+ }
+ 
+ bool StandaloneCloneBegin(void) {
+     CloneOutcome = CLONE_WAITING;
+     CloneSlot = 0;
+--- a/Firmware/Chameleon-Mini/Application/Clone15693.c
++++ b/Firmware/Chameleon-Mini/Application/Clone15693.c
+@@ -41,11 +41,11 @@
+ static bool Refused(uint8_t Count) {
+     return Count < 2 || (CodecBuffer2[0] & ISO15693_RES_FLAG_ERROR);
+ }
+ 
+ /* The answer to an inventory is in CodecBuffer2 */
+-static bool Read15693(void) {
++static bool Read15693(bool AllowSnapshot) {
+     uint16_t Blocks = 256, Block;
+     uint8_t Size = 0, Option = ISO15693_REQ_FLAG_OPTION, Count;
+     bool ReadAny = false;
+ 
+     MemoryFill(CLONE_SCRATCH, 0);
+@@ -92,12 +92,12 @@
+                 if (!(Head.Info & 0x04)) {
+                     if (Count == 2 && CodecBuffer2[1] == ISO15693_RES_ERR_BLK_NOT_AVL)
+                         break; // an explicit end of memory, not a permission or transport failure
+                     return false;
+                 }
+-                if (!Count)
+-                    return false; // the card is gone
++                if (!Count || !AllowSnapshot)
++                    return false;
+                 continue; // protected, stays zero
+             }
+         }
+         if (Count == 1 + Size)
+             Option = 0;
+@@ -167,18 +167,19 @@
+ }
+ 
+ bool Clone15693(bool *Stored, uint8_t *Slot) {
+     ConfigurationEnum Config = CONFIG_NONE;
+     bool Found = false;
++    bool AllowSnapshot = StandaloneCloneMaySnapshot();
+     *Stored = false;
+     *Slot = 0;
+     if (Ask(ISO15693_REQ_FLAG_DATARATE | ISO15693_REQ_FLAG_INVENTORY | ISO15693_REQ_FLAG_NB_SLOTS,
+             ISO15693_CMD_INVENTORY, 0) == 2 + UID_SIZE) {
+         Found = true;
+-        if (Read15693())
++        if (Read15693(AllowSnapshot))
+             Config = CONFIG_ISO15693;
+-    } else {
++    } else if (AllowSnapshot) {
+         CodecBuffer[0] = PICOPASS_ACTALL;
+         if (Reader15693Exchange(1) == READER15693_SOF_ONLY) {
+             Found = true;
+             if (ReadPicoPass())
+                 Config = CONFIG_ICLASS;
+--- a/Firmware/Chameleon-Mini/Application/Reader14443A.c
++++ b/Firmware/Chameleon-Mini/Application/Reader14443A.c
+@@ -1103,11 +1103,11 @@
+                         }
+                         default:
+                             cfgid = -1;
+                     }
+ 
+-                    if (cfgid > -1) { /* TODO: Consider wrapping strings with PSTR(...): */
++                    if (cfgid > -1 && StandaloneCloneMaySnapshot()) {
+                         uint8_t slot;
+                         CodecReaderFieldStop();
+                         bool stored = StandaloneCloneSave(cfgid, CardCharacteristics.UID,
+                             CardCharacteristics.UIDSize == UIDSize_Single ? 4 : 7, NULL, 0, &slot);
+                         char answer[48];

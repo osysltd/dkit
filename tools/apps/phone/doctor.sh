@@ -1,5 +1,5 @@
 # Checks the known weak points of Droidian on this phone and says how to repair what is
-# wrong. It changes nothing. What only one phone has is in the folder devices.
+# wrong. The default check changes nothing. What only one phone has is in the folder devices.
 
 NAME="Doctor"
 COMMENT="Checks kernel, drivers, radios, tools and the SD card"
@@ -22,10 +22,42 @@ setup() { # the checksums of the drivers in the repository, to recognize them la
 }
 remove() { rm -f "$MODULES"; }
 
+doctor_bluetooth() {
+	local packages python=python3
+	if [ "$DEVICE_FILE" != vidofnir ]; then
+		echo "Bluetooth self-test: FAIL (requires a Volla Phone X23)"
+		return 1
+	fi
+	if ! packages="$(app_load "$DIR" bluetooth && printf '%s' "$PACKAGES")"; then
+		echo "Bluetooth self-test: FAIL (dkit Bluetooth is missing or damaged)"
+		return 1
+	fi
+	local whad_python="${DKIT_TEST_ROOT:-}/opt/whad/bin/python"
+	[ ! -x "$whad_python" ] || python="$whad_python"
+	trap : INT
+	"$python" "$DIR/lib/bluetooth/self_test.py" "$packages"
+}
+
 run() {
+	local usage="Use: dkit doctor [info|usb|backup|bluetooth|bt|nfc]" status
+	case "$#:$1" in
+	0:) ;;
+	1:info|1:usb) python3 -I -B "$APP_DIR/doctor.py" "$1" "$DEVICE"; return;;
+	2:usb)
+		[ "$2" = --wait ] || { echo "Use: dkit doctor usb [--wait]" >&2; return 2; }
+		python3 -I -B "$APP_DIR/doctor.py" usb "$DEVICE"
+		status=$?
+		pause
+		return "$status";;
+	*:usb) echo "Use: dkit doctor usb [--wait]" >&2; return 2;;
+	1:backup) ;;
+	*:backup) echo "Use: dkit doctor backup" >&2; return 2;;
+	1:bluetooth|1:bt) doctor_bluetooth; return;;
+	*:nfc) shift; python3 -I -B "$DIR/lib/cards/nfc_doctor.py" "$@"; return;;
+	1:--help|1:-h) echo "$usage"; return;;
+	*) echo "$usage" >&2; return 2;;
+	esac
 	local T="${DKIT_TEST_ROOT:-}" OKS=0 WARNS=0 FAILS=0 INCOMPLETE=0 KREL M
-	KREL="$(uname -r)"
-	M="$T/usr/lib/modules/$KREL"
 
 	good() { OKS=$((OKS + 1)); echo "OK    $*"; }
 	info() { echo "      $*"; }
@@ -33,6 +65,16 @@ run() {
 	warn() { WARNS=$((WARNS + 1)); echo "WARN  $*"; }
 	bad() { FAILS=$((FAILS + 1)); echo "FAIL  $*"; }
 	incomplete() { INCOMPLETE=$((INCOMPLETE + 1)); echo "UNKNOWN $*"; }
+	if [ "$1" = backup ]; then
+		device_doctor_backup "$T"
+		[ "$FAILS" = 0 ] || return 1
+		[ "$INCOMPLETE" = 0 ] || return 2
+		return 0
+	fi
+
+	KREL="$(uname -r)"
+	M="$T/usr/lib/modules/$KREL"
+
 	count() { grep -cE "$1" <<< "$2"; }
 	checksum() { sha256sum < "$1" | cut -d ' ' -f 1; }
 	in_session() { # a command in the session of the user, whose settings they are

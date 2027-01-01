@@ -23,6 +23,7 @@ HEADER = r'''
 #include <string.h>
 #define CONFIG_ISO14443A_READER_SUPPORT 1
 #define CONFIG_MF_ULTRALIGHT_SUPPORT 1
+#define CONFIG_NTAG215_SUPPORT 1
 #define CONFIG_ISO15693_SUPPORT 1
 #define CONFIG_ICLASS_SUPPORT 1
 #define CONFIG_MF_CLASSIC_MINI_4B_SUPPORT 1
@@ -41,12 +42,11 @@ HEADER = r'''
 #define LEDHook(a, b)
 #define SETTINGS_FIRST 1
 #define LED_FEEDBACK_GREEN_FIRST 1
-#define DEVICE_STATE_Configured 4
-extern uint8_t USB_DeviceState;
 extern uint8_t LEDFeedbackTicks;
 typedef enum {CONFIG_NONE, CONFIG_ISO14443A_READER, CONFIG_MF_ULTRALIGHT,
               CONFIG_MF_CLASSIC_MINI_4B, CONFIG_MF_CLASSIC_1K, CONFIG_MF_CLASSIC_4K,
-              CONFIG_MF_CLASSIC_1K_7B, CONFIG_MF_CLASSIC_4K_7B, CONFIG_ISO15693, CONFIG_ICLASS} ConfigurationEnum;
+              CONFIG_MF_CLASSIC_1K_7B, CONFIG_MF_CLASSIC_4K_7B, CONFIG_ISO15693, CONFIG_ICLASS,
+              CONFIG_NTAG215, CONFIG_NTAG213, CONFIG_NTAG216} ConfigurationEnum;
 typedef struct {ConfigurationEnum Configuration; uint8_t sentinel;} Entry;
 typedef struct {uint8_t ActiveSettingIdx; Entry *ActiveSettingPtr; Entry Settings[SETTINGS_COUNT];} Settings;
 typedef Settings SettingsType;
@@ -74,9 +74,7 @@ void ConfigurationSetByIdForClone(ConfigurationEnum);
 void CodecDeInit(void);
 void ApplicationReset(void);
 void ApplicationSetUid(uint8_t *);
-bool SettingsSetActiveById(uint8_t);
 bool CommandLineIsBusy(void);
-bool XModemIsActive(void);
 void CommandLinePendingTaskBreak(void);
 void CommandLinePendingTaskCancel(void);
 void CommandExecute(const char *);
@@ -93,7 +91,6 @@ FIXTURE = r'''
 #include "Configuration.h"
 #include "Application/StandaloneClone.h"
 Settings GlobalSettings, StoredSettings;
-uint8_t USB_DeviceState;
 /* four places in flash for slots 2 to 5, a slot is an index from 0 to 4 */
 static uint8_t fram[16384], store[SETTINGS_COUNT-1][8192], persistent[SETTINGS_COUNT];
 #define flash(slot) store[(slot)-1]
@@ -101,18 +98,15 @@ static unsigned stores, updates, writes, codec_stops;
 uint8_t LEDFeedbackTicks;
 static unsigned red,green,feedback_flags,feedback_calls,commands,suppressed;
 static bool busy,xmodem;
-static bool reject_selection;
 static void clear_feedback(void){red=green=feedback_flags=feedback_calls=0;}
 void LEDFeedbackSequence(uint8_t r,uint8_t g,uint8_t flags){red=r;green=g;feedback_flags=flags;++feedback_calls;}
 void LEDFeedback(bool success,uint8_t count){LEDFeedbackSequence(success?0:count,success?count:0,0);}
-bool CommandLineIsBusy(void){return busy;}
-bool XModemIsActive(void){return xmodem;}
+bool CommandLineIsBusy(void){return busy||xmodem;}
 void CommandLinePendingTaskBreak(void){busy=false;}
 void CommandLinePendingTaskCancel(void){busy=false;}
 void CommandExecute(const char *command){assert(!strcmp(command,"CLONE"));++commands;busy=StandaloneCloneBegin();}
 void ButtonSuppressUntilRelease(void){++suppressed;}
 bool ButtonIsPressed(void){return false;}
-bool SettingsSetActiveById(uint8_t slot){assert(slot>=1&&slot<=5);if(reject_selection)return false;GlobalSettings.ActiveSettingIdx=slot-1;GlobalSettings.ActiveSettingPtr=&GlobalSettings.Settings[slot-1];MemoryRecall();return true;}
 static uint8_t original;
 static bool corrupt, reject_upload;
 static ConfigurationEnum chosen; /* what the name of the terminal means */
@@ -151,7 +145,7 @@ void ApplicationReset(void){}
 void ReadEEPBlock(uint16_t at,void *out,uint16_t size){(void)at;memcpy(out,&StoredSettings,size);}
 void ApplicationSetUid(uint8_t *uid){unsigned n=GlobalSettings.ActiveSettingPtr->Configuration>=CONFIG_MF_CLASSIC_1K_7B?7:4;memcpy(fram,uid,n);}
 static void reset(unsigned active){
-    original=active;stores=updates=writes=codec_stops=0;corrupt=reject_upload=reject_selection=false;
+    original=active;stores=updates=writes=codec_stops=0;corrupt=reject_upload=false;
     memset(fram,0x71,sizeof(fram));memset(store,0x55,sizeof(store));
     for(unsigned i=0;i<SETTINGS_COUNT;++i){GlobalSettings.Settings[i].Configuration=CONFIG_MF_CLASSIC_1K;GlobalSettings.Settings[i].sentinel=0x40+i;persistent[i]=CONFIG_MF_CLASSIC_1K;}
     GlobalSettings.Settings[active].Configuration=CONFIG_ISO14443A_READER;persistent[active]=CONFIG_ISO14443A_READER;
@@ -201,12 +195,16 @@ int main(void){
         for(unsigned i=0;i<8192;++i)assert(flash(3)[i]==0x3c);
         assert(persistent[3]==kind);restored();
     }
+    reset(0);free_slot(1);memset(fram+8192,0xff,8192);memset(fram+8192,0x5a,540);
+    assert(StandaloneCloneSave(CONFIG_NTAG215,NULL,0,NULL,0,&slot)&&slot==2);
+    assert(persistent[1]==CONFIG_NTAG215&&flash(1)[539]==0x5a&&flash(1)[540]==0xff);
+    restored();
     reset(0);free_slot(1);assert(!StandaloneCloneSave(CONFIG_MF_ULTRALIGHT,NULL,0,NULL,0,&slot)&&!stores);
     char text[64];
     StandaloneCloneText(text,sizeof(text),true,3);assert(!strcmp(text,"Cloned to slot 3"));
     StandaloneCloneText(text,sizeof(text),false,3);assert(!strcmp(text,"Clone storage failed; slot 3 needs review"));
-    StandaloneCloneText(text,sizeof(text),false,0);assert(!strcmp(text,"No erased non-reader slot available"));
-    StandaloneCloneText(text,sizeof(text),false,STANDALONE_CLONE_INCOMPLETE);assert(!strcmp(text,"Card left before it was read, nothing stored"));
+    StandaloneCloneText(text,sizeof(text),false,0);assert(!strcmp(text,"No erased card slot"));
+    StandaloneCloneText(text,sizeof(text),false,STANDALONE_CLONE_INCOMPLETE);assert(!strcmp(text,"Incomplete read, nothing stored"));
     char full_text[512];memset(full_text,'X',sizeof(full_text));
     StandaloneCloneText(full_text,sizeof(full_text),true,5);assert(!strcmp(full_text,"Cloned to slot 5"));
     StandaloneCloneText(full_text,256,false,3);assert(!strcmp(full_text,"Clone storage failed; slot 3 needs review"));
@@ -231,13 +229,14 @@ int main(void){
     SettingsLoad();assert(GlobalSettings.ActiveSettingIdx==0&&GlobalSettings.ActiveSettingPtr==&GlobalSettings.Settings[0]);
     assert(!memcmp(&StoredSettings,&old,sizeof(old))&&!updates&&!writes);
     for(unsigned i=0;i<SETTINGS_COUNT;++i)assert(GlobalSettings.Settings[i].sentinel==old.Settings[i].sentinel);
-    /* Acquisition owns activation only after the RF callback and pending owner retire. */
+    /* Manual acquisition reports only after RF completion and keeps the reader active. */
     reset(0);free_slot(1);clear_feedback();assert(StandaloneCloneBegin());busy=true;
     assert(StandaloneCloneSave(CONFIG_MF_ULTRALIGHT,NULL,0,image,64,&slot));
     StandaloneCloneTask();assert(GlobalSettings.ActiveSettingIdx==0&&!feedback_calls);
-    busy=false;StandaloneCloneTask();assert(GlobalSettings.ActiveSettingIdx==1&&green==2&&!red);
+    busy=false;StandaloneCloneTask();assert(GlobalSettings.ActiveSettingIdx==0&&green==2&&!red);
+    assert(persistent[1]==CONFIG_MF_ULTRALIGHT&&!memcmp(flash(1),image,64));
     unsigned seen=feedback_calls;StandaloneCloneTask();assert(feedback_calls==seen);
-    GlobalSettings.ActiveSettingIdx=0;GlobalSettings.ActiveSettingPtr=&GlobalSettings.Settings[0];free_slot(2);
+    free_slot(2);
     for(unsigned attempt=0;attempt<2;++attempt){
         clear_feedback();assert(StandaloneCloneBegin());StandaloneCloneObserve(true);
         assert(!StandaloneCloneSave(CONFIG_MF_ULTRALIGHT,NULL,0,image,64,&slot)&&slot==2);
@@ -246,32 +245,34 @@ int main(void){
     }
     StandaloneCloneObserve(false);clear_feedback();assert(StandaloneCloneBegin());StandaloneCloneObserve(true);
     assert(!StandaloneCloneSave(CONFIG_MF_ULTRALIGHT,NULL,0,image,64,&slot));StandaloneCloneTask();assert(feedback_calls==1);
-    /* A committed image survives failed activation; retry cannot allocate it twice. */
-    reset(0);free_slot(1);free_slot(2);clear_feedback();StandaloneCloneObserve(false);
-    reject_selection=true;assert(StandaloneCloneBegin());
-    assert(StandaloneCloneSave(CONFIG_MF_ULTRALIGHT,NULL,0,image,64,&slot));
-    StandaloneCloneTask();assert(GlobalSettings.ActiveSettingIdx==0&&red==1&&green==1&&stores==1);
-    assert(persistent[1]==CONFIG_MF_ULTRALIGHT&&!memcmp(flash(1),image,64));
-    assert(StandaloneCloneBegin());assert(!StandaloneCloneSave(CONFIG_MF_ULTRALIGHT,NULL,0,image,64,&slot));
-    StandaloneCloneTask();assert(GlobalSettings.ActiveSettingIdx==0&&stores==1&&slot==2);
-    reject_selection=false;
     /* All slots occupied: no write, no new pending task, one full indication. */
     reset(0);clear_feedback();commands=0;
-    for(unsigned tick=0;tick<30;++tick)StandaloneCloneTick();
+    for(unsigned tick=0;tick<30;++tick)StandaloneCloneTick(false);
     assert(commands>=1&&!busy&&red==1&&green==1&&feedback_calls==1&&!stores);
-    /* USB enumeration, XMODEM, pending commands and active card slots exclude autonomous RF. */
-    for(unsigned reason=0;reason<4;++reason){
-        reset(reason==3?1:0);free_slot(4);commands=0;busy=reason==2;xmodem=reason==1;
-        USB_DeviceState=reason==0?DEVICE_STATE_Configured:0;
-        for(unsigned tick=0;tick<20;++tick)StandaloneCloneTick();assert(!commands);
+    /* XMODEM, pending commands and active card slots exclude autonomous RF. */
+    for(unsigned reason=0;reason<3;++reason){
+        reset(reason==2?1:0);free_slot(4);commands=0;busy=reason==1;xmodem=reason==0;
+        for(unsigned tick=0;tick<20;++tick)StandaloneCloneTick(false);assert(!commands);
     }
-    reset(0);free_slot(4);busy=xmodem=false;USB_DeviceState=0;
-    clear_feedback();commands=0;for(unsigned tick=0;tick<10;++tick)StandaloneCloneTick();assert(commands==1&&busy);
-    for(unsigned tick=0;tick<50;++tick)StandaloneCloneTick();assert(!busy);
+    reset(0);free_slot(4);busy=xmodem=false;
+    clear_feedback();commands=0;for(unsigned tick=0;tick<10;++tick)StandaloneCloneTick(false);assert(commands==1&&busy);
+    for(unsigned tick=0;tick<50;++tick)StandaloneCloneTick(false);assert(!busy);
     StandaloneCloneTask();assert(!feedback_calls); /* absent card is quiet */
-    clear_feedback();for(unsigned tick=0;tick<10;++tick)StandaloneCloneTick();assert(busy);
-    USB_DeviceState=DEVICE_STATE_Configured;StandaloneCloneUSBTask();assert(!busy);
+    clear_feedback();for(unsigned tick=0;tick<10;++tick)StandaloneCloneTick(false);assert(busy);
+    StandaloneCloneYieldToHost();assert(!busy);
     StandaloneCloneTask();assert(!feedback_calls&&!stores); /* USB takes ownership quietly */
+
+    /* Two autonomous acquisitions can finish in reader mode without an intervening button. */
+    reset(0);free_slot(1);free_slot(2);clear_feedback();
+    for(unsigned tick=0;tick<10;++tick)StandaloneCloneTick(false);
+    assert(busy&&StandaloneCloneSave(CONFIG_MF_ULTRALIGHT,NULL,0,image,64,&slot)&&slot==2);
+    busy=false;StandaloneCloneTask();
+    assert(GlobalSettings.ActiveSettingIdx==0&&green==2&&!red&&stores==1);
+    for(unsigned tick=0;tick<10;++tick)StandaloneCloneTick(false);
+    image[0]^=1;
+    assert(busy&&StandaloneCloneSave(CONFIG_MF_ULTRALIGHT,NULL,0,image,64,&slot)&&slot==3);
+    busy=false;StandaloneCloneTask();
+    assert(GlobalSettings.ActiveSettingIdx==0&&green==3&&!red&&stores==2);
     return 0;
 }
 '''
@@ -298,7 +299,8 @@ with tempfile.TemporaryDirectory() as temporary:
     subprocess.run([str(folder / 'check')], check=True)
 
 reader = FILES['Application/Reader14443A.c']
-assert reader.count('StandaloneCloneSave(') == 2
+assert reader.count('StandaloneCloneSave(') == 3
+assert 'StandaloneCloneSave(MFUCloneConfig, NULL, 0, NULL, 0, &slot)' in reader
 configuration = FILES['Configuration.c']
 assert 'CommandLinePendingTaskBreak' not in configuration.split('void ConfigurationSetByIdForClone', 1)[1].split('}', 1)[0]
 print('standalone clone protects slot 1, occupied/unknown slots and source state; verifies before committing')

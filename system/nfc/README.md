@@ -10,22 +10,20 @@ host build recipe. The tools installer deploys its packages; NFC applications re
 
 The phone can then be a card of ISO 14443-4 type A, one that answers APDUs, for example an NFC
 Forum tag of type 4 with a link. It cannot be a MIFARE Classic, NTAG or MIFARE Ultralight.
-The dkit Cards tool now also offers explicit Type 4 NDEF emulation and a restricted
-public NDEF relay through a Chameleon reader. See the [tools guide](../../tools/README.md#more-about-cards)
-for the commands, private logging and limits. Read-only Type 4 profiles have scoped
-X23/Chameleon and independent Proxmark results in the
-[qualification table](../../docs/qualification.md#nfc-and-cards), including one synthetic writable
-text and interrupted-write check. Broader writable support, restricted relay and the installed
-update still require qualification.
-They do not imply Type B listening support or exclusive routing against another
-application registering the same AID.
+See [using the built-in NFC](../../docs/x23-nfc-usage.md) for Type 4 emulation and
+other phone commands. The [interoperability qualification](../../docs/nfc-interoperability-qualification.md#paired-reader-and-emulator-results)
+records paired Chameleon and Proxmark3 checks, including a scoped synthetic
+writable Type 4 case. Its limits apply to the tested versions and peer setup.
+Broader writable support, restricted relay and the installed update still
+require qualification. Type B listening and exclusive routing against another
+application registering the same AID are outside these results.
 
 | Package | Version | Before |
 |---|---|---|
-| `nfcd`, `nfcd-tools` | 1.2.6 (`2+z2+1.2.6+x23.2` packages) | of 2023-07-03 |
+| `nfcd`, `nfcd-tools` | 1.2.6 (`2+z2+1.2.6+x23.3` packages) | of 2023-07-03 |
 | `nfcd-binder-plugin` | 1.2.1 | 1.1.9 |
-| `libnciplugin` | 1.2.2 | 1.1.0 |
-| `libncicore` | 1.1.32 | 1.1.20 |
+| `libnciplugin` | 1.2.2 (`1.2.2+x23.2`) | 1.1.0 |
+| `libncicore` | 1.1.32 (`1.1.32+x23.2`) | 1.1.20 |
 | `libnfcdef` | 1.1.0 | – |
 
 They need `libglibutil1`, which apt loads. It takes the place of `libglibutil`, the same library in
@@ -42,6 +40,15 @@ sudo bash tools/install.sh --nfc-emulation off   # those of Droidian again
 
 Restart the phone after both. Until then the mobile network and the desktop still use the former
 library.
+
+The enhanced `libncicore` package defaults to
+`Technologies = A,B,Poll-F-Passive,Poll-V` in `/etc/libncicore.conf`. This
+enables passive NFC-F discovery for FeliCa and NFC-V discovery for ISO 15693.
+`Poll-F` also requests active NFC-F and the X23 rejects that discovery
+configuration. The installer preserves a locally edited conffile.
+Restoring the original packages returns an unmodified conffile to `A,B`.
+See the [built-in NFC qualification](../../docs/x23-nfc-qualification.md)
+for the verified reader coverage.
 
 - `on` first saves the packages that are there in `/var/lib/dkit/nfc-packages`. If that does not
   work, or if apt would change any other package, it changes nothing. If apt fails in the middle,
@@ -80,17 +87,11 @@ ndef-share -k -r -u https://example.org
 A program can offer a card of its own with `RegisterLocalHostApp` of `org.sailfishos.nfc.daemon`.
 It gets the APDUs after the reader has selected its application (AID).
 
-## Tested
+## Qualification
 
-On the X23 on 2026-12-30, with a ChameleonMini RevG as the reader, see
-[`docs/qualification.md`](../../docs/qualification.md): a tag with a link, a card of its own with
-4 and 7 byte and random UID, and reading tags, sound and Bluetooth as before. The Chameleon hears
-the phone only with `THRESHOLD` from about 900 to 1000 instead of 400; the best value depends on
-how the two lie on each other.
-
-Not tested: a restart of the phone, a call, the mobile network with the new library, and another
-reader than the Chameleon. These packages were installed there by hand. `--nfc-emulation` itself
-was only tested on a PC, see `build.sh check` below.
+See the [built-in NFC qualification](../../docs/x23-nfc-qualification.md)
+for checks of the controller and system stack. See [the build checks](#build)
+for the emulated package installation and rollback test.
 
 ## Build
 
@@ -108,18 +109,16 @@ bash system/nfc/build/build.sh update              # new packages into the repos
 |---|---|
 | `sources` | loads the pinned commits and applies the patches, with the checks of [`build/verify.py`](../../build/README.md) before and after |
 | `build` | builds the packages and compares them with those here |
-| `test` | runs the tests of libnfcdef, libncicore and nfcd. libnciplugin and nfcd-binder-plugin have none |
+| `test` | runs the tests of libnfcdef, libncicore, nfcd and libnciplugin |
 | `check` | installs the packages from here over those of the phone with `tools/install.sh`, starts the service, and goes back, in a copy that is thrown away |
 | `update` | replaces the packages here with those that were built |
 
-The delivered set has two recorded build profiles. The native ARM64 chain above
-reproduces the four `x23.1` libraries/plugin byte-for-byte. The delivered `x23.2`
-nfcd/tools use the cross-build and `KEEP_SYMBOLS=1` profile described below;
-default native builds strip their debug information earlier and therefore have
-different debuglinks/build IDs. Use the recorded cross profile for exact
-reproduction, not binary editing or an unchecked `update`. Both profiles and
-the real package install/recovery cycle were verified in the
-[rebuild review](../../docs/nfc-provider-build-review.md).
+The current reader packages use the native ARM64 build above in Debian 13.
+The [source manifest](source-manifest.json) records the current build inputs
+and the historical cross-build profile for nfcd/tools `x23.2`. The historical
+cross-build used `KEEP_SYMBOLS=1` and produced different debuglinks and build
+IDs. See the [built-in NFC results](../../docs/x23-nfc-qualification.md) and
+[paired installed-version checks](../../docs/nfc-interoperability-qualification.md#installed-dkit-2d4b8af3c4ad).
 
 All steps hold one exclusive workspace lock, including `test` and `check`.
 `update` requires exactly one nonempty output for each delivered package and
@@ -135,33 +134,7 @@ The [source manifest](source-manifest.json) pins the six projects, their patches
 that the phone has now, which `check` needs. libgbinder is only built to link against: the phone
 has the same version. With `NFC_OFFLINE=yes` nothing is loaded, and what is missing is an error.
 
-The nfcd and nfcd-tools `x23.2` packages include the AID ownership fix below.
-The `build_provenance` section of their [source manifest](source-manifest.json) records the source,
-host and ARM64 sysroot package versions, environment and task-local packaging
-adapters. They were built with the ordinary `debian/rules` target:
-
-```sh
-make -f debian/rules binary-arch CROSS_COMPILE=aarch64-linux-gnu- KEEP_SYMBOLS=1
-```
-
-For this host cross-build, first export and verify the pinned source with the ordered
-patches. Use `dpkg-architecture -aarm64` for the target environment and the recorded
-ARM64 sysroot for compiler headers, pkg-config and dependency metadata. The required
-host tools are Git, Python, Perl, Make, dpkg and the AArch64 GCC/binutils cross tools;
-the existing ARM64 debhelper and pkgconf run through the recorded local adapters and
-QEMU. Put those adapters in a private build directory and prepend it to PATH; they
-are never installed. The dependency adapter maps sysroot paths to the original target
-package database so dpkg-shlibdeps uses its symbols files. It does not relax missing
-dependency checks. Debian's normal strip and packaging phases still run. The package
-file inventory, configuration, maintainer scripts, dependency floors and exported ABI
-match `x23.1`. The other four delivered packages were not replaced.
-
-The manager and D-Bus unit groups passed under explicit QEMU. No global binfmt entry,
-daemon start or phone installation was used for this package build. The older phone
-observations above do not qualify the new packages; installed-version and reader
-checks remain part of the final deployment.
-
-The ordered patches adjust packaging and the daemon's application registration:
+The ordered patches adjust packaging, card discovery and application registration:
 
 - `01-version` – the version with `+x23.N`, by which the installer knows these packages. Raise
   the number for a new build that is delivered
@@ -169,8 +142,12 @@ The ordered patches adjust packaging and the daemon's application registration:
 - `03-service` – leaves out two conditions of the service for another system, FuriOS
 - `04-aid-owner` (nfcd) – rejects a second host application with an identical AID,
   preserving the first registration. Prefixes with a different length remain
-  distinct. Includes manager and D-Bus regression tests and is built into the
-  `x23.2` nfcd package. The recorded older hardware observations do not establish
-  that behavior on a phone until this package is installed and checked.
+  distinct. Includes manager and D-Bus regression tests.
+- The `libncicore` passive-NFC-F series adds the polling option, the X23 default
+  profile and a parser regression test.
+- The Type 5 reader patches in `libnciplugin` and `nfcd` export ISO 15693 targets
+  and their poll parameters to D-Bus. The plugin checks idle Type 5 tags with
+  an addressed block read through the raw tag transport queue. Its regression
+  test covers the command bytes, queue sequence and valid and malformed replies.
 
 The projects have a BSD license, see `/usr/share/doc/<package>/copyright` in each package.

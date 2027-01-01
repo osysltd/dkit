@@ -1,0 +1,11 @@
+Filetype: Flipper NFC device
+Version: 4
+# DKIT synthetic RF fixture
+Device type: Type 4 Tag
+UID: 04 D0 4B 49 54 00 01
+ATQA: 00 44
+SAK: 20
+T0: 05
+NDEF Data Size: 20
+NDEF Data: D1 01 10 54 02 65 6E 44 4B 49 54 20 4E 46 43 20
+NDEF Data: 74 65 73 74

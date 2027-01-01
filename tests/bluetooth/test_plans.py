@@ -82,5 +82,8 @@ try:
 except operations.Expired: pass
 ok(4 <= n <= 6 and c.t <= 1.21, (n, c.t))
 # --- the plan in the guide is one that works
-guide = open(os.path.join(ROOT, 'tools', 'README.md'), encoding='utf-8').read(); example = json.loads(guide.split('```json\n', 1)[1].split('```', 1)[0]); v = operations.checked(example); ok(v['scenario'] == 'access' and not v['missing_consent'], v)
+with open(os.path.join(ROOT, 'tools', 'apps', 'bluetooth', 'README.md'), encoding='utf-8') as guide:
+    example = json.loads(guide.read().split('```json\n', 1)[1].split('```', 1)[0])
+plan = operations.checked(example)
+ok(plan['scenario'] == 'access' and not plan['missing_consent'], plan)
 end()

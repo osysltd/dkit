@@ -10,7 +10,8 @@ from lib.cards.cipher import cbc
 PLAIN = 16 # pages of the first MIFARE Ultralight, which has no GET_VERSION
 KEY_PAGE = 44 # MIFARE Ultralight C: its key can be written but not read
 # only the cards whose own GET_VERSION answer the firmware gives. NTAG210 and 212 have the sizes of EV1, but another answer
-CONFIGS = {(3, 0x0B): 'MF_ULTRALIGHT_EV1_80B', (3, 0x0E): 'MF_ULTRALIGHT_EV1_164B', (4, 0x11): 'NTAG215'}
+CONFIGS = {(3, 0x0B): 'MF_ULTRALIGHT_EV1_80B', (3, 0x0E): 'MF_ULTRALIGHT_EV1_164B',
+           (4, 0x0F): 'NTAG213', (4, 0x11): 'NTAG215', (4, 0x13): 'NTAG216'}
 
 
 def version(frame, select): # GET_VERSION or None. A lost frame must not be mistaken for a card without it

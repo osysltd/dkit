@@ -84,6 +84,10 @@ mon) ROOT=yes;;
 *) app_load "$DIR" "$TOOL"
    case $? in 0) ;; 1) usage;; *) exit 1;; esac;;
 esac
+case "$TOOL:$2" in
+doctor:info|doctor:usb|doctor:--help|doctor:-h) ROOT=no;;
+doctor:bluetooth|doctor:bt|doctor:nfc) ROOT=never;; # radio tests use the user's runtime and serial access
+esac
 case "$ROOT" in
 yes) [ "$(id -u)" = 0 ] || exec sudo "$SELF" "$@";;
 never) [ "$(id -u)" != 0 ] || { echo "Run it without sudo, the setting belongs to the user."; exit 1; };;

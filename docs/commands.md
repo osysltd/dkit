@@ -1,158 +1,97 @@
 # The dkit commands
 
-What to type in a terminal on the phone, or over SSH. Every icon in the folder **Tools** starts one of
-these commands without arguments. What the tools do in detail is in the [tools guide](../tools/README.md).
-After installation, run the commands below through `PATH` from any working
-directory. The installer installs the `dkit` launcher in `/usr/local/bin`.
+Run these commands in a terminal on the phone or over SSH. After installation
+the launcher is on `PATH` in any working directory. Find an application's icon
+and command name in the [tool catalog](../tools/README.md#use).
 
 Only test networks, devices and cards you own or are allowed to test.
 
 ## In short
 
 ```sh
-dkit                       # lists all tools
+dkit                       # prints the installed tool list and usage
 dkit <tool>                # starts a tool. Most of them ask for what they need
-dkit <tool> <arguments>    # without questions, for the tools that take arguments
-dkit update                # installs the current dkit release tree from GitHub
-dkit update lists          # runs both list updates
+dkit <tool> <arguments>    # for tools that accept arguments
+dkit update                # see the dkit update guide
+dkit update lists          # updates the installed list tools
 dkit update keys           # updates the key lists only
 dkit update wordlists      # updates the word lists only
 mon on                     # Wi-Fi monitor mode
 mon off                    # normal Wi-Fi again
 ```
 
-- **sudo:** type the commands without `sudo`. In the tables, *yes* means that dkit asks for the
-  password by itself.
-- **Results** are in `~/dkit-data`, only for your user. `dkit reports` shows earlier ones.
-- **Ctrl+C** ends a running tool. Wi-Fi is then put back as it was.
-- **Exit code:** 0 means that it worked. For the others see the guide of the tool.
-- **Tab key:** `dkit be` and Tab gives `bettercap`. It completes the tools, `update` and `mon`,
-  then `keys`, `lists` and `wordlists` after `update`, and `on` and `off` after `mon`. The short
-  names are left out. After the first installation open a new terminal.
-- **Short names:** `pm` = `proxmark`, `ch` = `chameleon`, `sc` = `smart-card`, `km` = `kismet`,
-  `bt` = `bluetooth`, `bcap` = `bettercap`, `bcap-sw` = `bettercap-switch`.
+- Run commands without `sudo`. The launcher requests it where needed.
+- With no arguments, `dkit` prints usage and the installed tools, then exits
+  with status 1. This is the interactive listing.
+- Recordings and reports are private to your user in `~/dkit-data`.
+  `dkit reports` shows earlier records. When a file name is already in use,
+  dkit adds a suffix such as `-2` to the new file. Below 2 GB of free space
+  the tools warn and leave the existing files in place.
+- Ctrl+C interrupts a run. Consult the tool's guide for cleanup and recovery.
+  An exit status of 0 means success.
+- In Bash, type `dkit be` and press Tab to complete `bettercap`. Completion
+  includes full tool names, `mon` and its `on` and `off` arguments, and
+  `update` with `keys`, `lists` and `wordlists`. Open a new terminal after
+  installation. If completion is unavailable, compare `~/.bashrc` with the
+  `bash-completion` setup at the end of `/etc/skel/.bashrc`.
+- Launcher aliases are `pm` for `proxmark`, `ch` for `chameleon`,
+  `sc` for `smart-card`, `km` for `kismet`, `bt` for `bluetooth`,
+  `bcap` for `bettercap` and `bcap-sw` for `bettercap-switch`.
 
 ## Updates
 
-`dkit update` fetches the `main` branch of the [project repository](https://github.com/osysltd/volla-x23-droidian)
-and runs the fetched installer to deploy the full current tool set. It requires
-Git, internet access and permission to run the installer with `sudo`. The
-installer replaces the managed tree and retires obsolete tool files and menu
-entries. Recordings in `~/dkit-data` are preserved. Run the list commands below
-when you want to refresh those files.
+See [Update dkit](../tools/README.md#update-dkit) for prerequisites and
+deployment, and [installer recovery](../tools/README.md#an-installation-that-cannot-be-updated)
+if the update stops.
 
 ## Key lists and word lists
 
 | Command | What it does | sudo |
 |---|---|---|
-| `dkit keys` | Shows the key lists with number, size and date, and offers to update them | no |
-| `dkit update keys` | Downloads or updates the known card keys and the root keys of bank cards | no |
-| `dkit wordlists` | Shows the word lists with their sizes, and offers to update them | yes |
-| `dkit update wordlists` | Downloads or updates SecLists with rockyou, wpa2-wordlists and a list of Probable-Wordlists, and installs the lists of dirb, wfuzz and John if they are missing | yes |
-| `dkit update lists` | Both updates, one after the other. If one fails, the other still runs | for the second one |
+| `dkit update keys` | Refreshes the installed card key lists | no |
+| `dkit update wordlists` | Downloads or refreshes Wi-Fi word lists | yes |
+| `dkit update lists` | Runs updates for the installed list tools. Skips a missing tool and continues if one update fails. | for word lists |
 
 An update needs internet. The installer downloads the key lists, but never the word lists.
 
-| Word lists | First download | On the SD card |
-|---|---|---|
-| SecLists with rockyou | 700 MB | 2.7 GB |
-| wpa2-wordlists, only its folder `PlainText` | 20 MB | 70 MB |
-| Probable-Wordlists, only its 306 million most frequent WPA passwords | 764 MB | 3.45 GB |
-
-The first download needs 8 GB of free space, and 6.3 GB stay in use. Later updates fetch only what has changed.
-The list of Probable-Wordlists comes by BitTorrent: during the download others in the torrent see the
-address of your connection and get parts of the file from the phone, after it nothing is shared. It is the
-last one, so you can stop it with Ctrl+C, and a later `dkit update wordlists` goes on from there.
-
-| Where | What |
-|---|---|
-| `~/dkit-data/keys` | Key lists for Cards, Chameleon and Proxmark3 |
-| `mfc_more.dic`, `mfulc_more.dic`, `mfulaes_more.dic`, `mfp_more.dic` there | Keys of MifareClassicTool, Flipper Zero, Unleashed, Momentum and UberGuidoZ that Proxmark3 does not have |
-| `~/dkit-data/keys/my_mfc.dic`, `my_mfdes.dic` | Your own keys for MIFARE Classic and DESFire. An update leaves them as they are |
-| `/usr/share/wordlists/rockyou.txt` | rockyou, unpacked |
-| `/usr/share/wordlists/Top306Million-WPA-probable-v2.txt` | The list of Probable-Wordlists |
-| `/usr/share/wordlists` | Links to `seclists`, `wpa2-wordlists`, `dirb`, `wfuzz` and `john.lst` |
-
-An update overwrites changes to the downloaded lists, so keep your own word lists in another folder.
-
-The tools choose the key lists themselves, by the type of the card. They read all lists whose names start
-with the type, and your own ones, without repeats:
-
-| Card | Lists | Used by |
-|---|---|---|
-| MIFARE Classic | `mfc_*`, `my_mfc` | Chameleon |
-| Ultralight C | `mfulc_*` | Chameleon |
-| DESFire | `mfdes_*`, `my_mfdes` | Chameleon, and Cards with the NFC reader of the phone |
-| Ultralight AES, MIFARE Plus | `mfulaes_*`, `mfp_*` | Only Proxmark3, where you name the list in the command |
-
-`dkit wifite` shows the lists that suit Wi-Fi with their sizes and asks for one. To give a list to
-another program, name the file:
-
-```sh
-aircrack-ng -w /usr/share/wordlists/rockyou.txt recording.cap
-```
+See the [Cards guide](../tools/apps/cards/README.md#card-key-lists)
+for key list locations and the [Wi-Fi guide](../tools/apps/wifi/README.md#word-lists)
+for disk space, update behavior and download privacy.
 
 ## Wi-Fi
 
-| Command | What it does | sudo | USB adapter |
-|---|---|---|---|
-| `dkit airodump` | Networks and clients. With a channel it also records | yes | no |
-| `dkit horst` | Live view of the channels | yes | no |
-| `dkit kismet` | Records Wi-Fi and Bluetooth devices, with a web page on the phone | yes | no |
-| `dkit termshark` | Opens a recording or shows live packets | no | no |
-| `dkit oneshot` | WPS test without monitor mode | yes | no |
-| `dkit hcxdumptool` | PMKID or handshake of your router | yes | needed |
-| `dkit reaver` | WPS test | yes | needed |
-| `dkit wifite` | Automatic Wi-Fi test | yes | needed |
-| `mon on [channel]` | Monitor mode, on the USB adapter if there is one | yes | no |
-| `mon off` | Takes back what `mon on` or a tool has changed | yes | no |
-
-None of the tools takes arguments. If Wi-Fi does not work after a tool was cut off, type `mon off`.
+The [Wi-Fi catalog](../tools/README.md#wi-fi) lists the tools, privileges and
+adapter requirements. Tool menus ask for scan and recording settings. Use
+`mon on [channel]` and `mon off` with the [monitor-mode guide](../tools/apps/wifi/README.md#monitor-mode).
+The launcher requests `sudo` for both commands.
 
 ## Network
 
-| Command | What it does | sudo |
-|---|---|---|
-| `dkit nmap` | Devices, ports and services in your network | yes |
-| `dkit zenmap` | Nmap with windows | yes |
-| `dkit mitmproxy` | Web traffic of your own apps and devices | no |
-| `dkit bettercap` | Devices in the network and Bluetooth LE, in a terminal | yes |
-| `dkit bettercap-switch` | Runs Bettercap in the background, and stops it the next time | yes |
+See the [network catalog](../tools/README.md#network) for command names and
+privileges, and the [Network guide](../tools/apps/network/README.md) for using
+the tools and ending a diagnostic run.
 
 ## Bluetooth
 
-| Command | What it does |
-|---|---|
-| `dkit bluetooth` | Table of the devices around, with the built-in adapter |
-| `dkit bluetooth le inventory --target ADDRESS --address-type random` | Lists the values of one device |
-| `dkit bt-grab` | This phone as another device, to test your own phones and apps |
-| `dkit nrf52840` | Table and recordings with the nRF52840 USB dongle |
-| `dkit nrf52840 analyze [recording.pcap]` | How safe a recorded connection was |
-| `dkit <tool> capabilities` | What works with this adapter, and why something does not |
-| `dkit <tool> recover` | Takes back what an interrupted run has left |
-| `dkit <tool> --help` | All commands of the tool. `dkit <tool> <command> --help` shows the options |
+For the Bluetooth diagnostic setup, prerequisites and status codes, see the
+[Doctor Bluetooth](bluetooth-doctor.md).
 
-These three start without `sudo`; single steps ask for the password. The tests, their plans and the
-option `--allow` are described under [Bluetooth tests](../tools/README.md#bluetooth-tests).
+The [Bluetooth tools](../tools/README.md#bluetooth) start without `sudo`.
+Individual steps can request it. See [Bluetooth tests](../tools/apps/bluetooth/README.md#bluetooth-tests)
+for inventory, test plans, capabilities and recovery. Use `dkit <tool> --help`
+for command syntax and `dkit nrf52840 analyze [recording.pcap]` to inspect a recording.
 
 ## Cards
 
-None of these needs `sudo`.
+Start [card tools](../tools/README.md#cards) without `sudo`.
 
 | Command | What it does |
 |---|---|
-| `dkit cards` | Menu for the NFC chip of the phone and other readers |
-| `dkit cards read` | Reads the cards you hold to the phone |
 | `dkit cards inspect --backend B --profile P` | Shows what a card is, without the full read |
 | `dkit cards read --backend B --profile P` | Reads one card and saves what it gave |
 | `dkit cards captures` | The saved cards |
-| `dkit cards emulate --backend nfcd --text "Example"` | The phone as an NFC tag. Needs `--nfc-emulation on` of the installer |
 | `dkit cards capabilities` | What the chip or reader can do |
 | `dkit cards recover --backend B` | Cleans up after an interrupted run |
-| `dkit chameleon` | Card slots of a ChameleonMini or ChameleonTiny on USB |
-| `dkit proxmark` | Menu for a Proxmark3: recognize, find keys, save, console, firmware |
-| `dkit smart-card` | Chip card in a USB reader. `--list-readers` shows the readers |
-| `dkit smart-card fido info --reader "NAME"` | What a FIDO key on a reader offers |
 | `dkit mfdread [file.bin]` | Shows a saved card without a reader |
 
 - `B` is `nfcd` (the chip of the phone), `pcsc` (USB reader, with `--reader "NAME"`) or `chameleon`
@@ -161,53 +100,62 @@ None of these needs `sudo`.
 - `--json` gives the result for a program, `--full` also saves every command and answer.
 
 Some reads change something on the card, such as a counter, and need a word of consent, for
-example `--allow-state-change`. The [tools guide](../tools/README.md#more-about-cards) explains
+example `--allow-state-change`. The [Cards guide](../tools/apps/cards/README.md#more-about-cards) explains
 which, and has the commands for profiles, APDUs, documents and the relay.
+
+### Built-in NFC on the X23
+
+`dkit cards read` uses the phone's reader. With an explicit profile, select
+`--backend nfcd`. The `auto` profile inspects radio identification, `felica`
+reads Type 3 NDEF or public Lite blocks, and `type5` reads ISO 15693 public data.
+
+`dkit cards emulate --backend nfcd --text "Example"` uses the phone as an NFC
+tag with the enhanced stack installed via `--nfc-emulation on`. See the
+[built-in NFC guide](x23-nfc-usage.md) for use and
+[system NFC setup](../system/nfc/README.md#on-the-phone) for packages.
+
+### Chameleon
+
+Use `dkit chameleon` for the device menu. To use it as a Cards reader, select
+`--backend chameleon` and specify its serial path with `--port`. The
+[Chameleon guide](../firmware/chameleon-mini/README.md) covers device operation
+and slot handling.
+
+### Proxmark3
+
+Use `dkit proxmark` for the Proxmark3 menu and client. See the
+[Proxmark3 guide](../firmware/proxmark3/README.md#on-the-phone) for setup and use.
+
+### PC/SC readers
+
+Use `dkit smart-card --list-readers` to find the reader name, and
+`dkit smart-card fido info --reader "NAME"` to see what the FIDO key offers.
+For a Cards operation, select `--backend pcsc` and pass the exact `--reader` name.
 
 ## Phone
 
 | Command | What it does | sudo |
 |---|---|---|
-| `dkit reports` | Menu of the earlier results | no |
-| `dkit reports list` | The newest records. `--domain`, `--since 2026-12-01` and others narrow it down | no |
-| `dkit reports show ID` | One record. The first characters of the ID are enough | no |
-| `dkit reports compare ID ID` | Two records side by side | no |
-| `dkit reports export ID html` | A record without personal data, also as `json` | no |
 | `dkit doctor` | Checks kernel, drivers, radios, tools and the SD card | yes |
-| `dkit crash` | Saved kernel crashes | yes |
-| `dkit usb-ports` | Which USB device is on which serial port | no |
-| `dkit ssh` | Switches SSH on or off now | yes |
-| `dkit ssh-autostart` | SSH at the start of Droidian, on or off | yes |
-| `dkit ssh-network` | Who can reach SSH: only the USB cable, or every network | yes |
-| `dkit power-saver` | Screen off power saver, on or off. It refuses `sudo` | no |
+| `dkit doctor backup` | Verifies the existing X23 backup of NVRAM and calibration | yes |
+| `dkit doctor info` | System, battery, RAM, root filesystem, NFC controller and connected USB devices | no |
+| `dkit doctor usb [--wait]` | [USB inventory](../tools/apps/phone/README.md#system-and-usb-inventory), with an optional prompt before closing | no |
+| `dkit doctor bluetooth` | [Bluetooth checks](bluetooth-doctor.md) for both adapters and GATT exchange | refused |
+| `dkit doctor nfc` | NFC packages, built-in adapter and attached readers. Use `--plan` for direct OTG and hub steps. [NFC check guide](nfc-doctor.md). | refused |
+
+Use the [Phone catalog](../tools/README.md#phone) for service switches and crash
+logs, and the [Reports guide](../tools/apps/phone/README.md#records-of-earlier-runs)
+for list, filter, comparison and export syntax.
 
 ## Installer
 
-In the folder of the repository on the phone:
-
-```sh
-sudo bash tools/install.sh                       # installs or updates all tools
-sudo bash tools/install.sh nmap cards            # only these
-sudo bash tools/install.sh --nfc-emulation on    # the phone can also be a card, "off" takes it back
-sudo bash tools/install.sh --remove              # removes icons and commands
-```
-
-`--remove` keeps your recordings, the key lists and the word lists. To get the space of the word
-lists back, with everything of your own in these folders:
-
-```sh
-sudo rm -r /usr/share/seclists /usr/share/wpa2-wordlists /usr/share/wordlists
-```
+See [Install dkit](../tools/README.md#install) for installer syntax, options,
+update and removal behavior, and recovery. The [system NFC guide](../system/nfc/README.md#on-the-phone)
+covers the optional NFC packages and restoring the original stack.
 
 ## If something does not work
 
-| What you see | What to do |
-|---|---|
-| Something is wrong and you do not know where | `dkit doctor` |
-| Wi-Fi is gone after a tool | `mon off` |
-| `The key lists are missing` | `dkit update keys` |
-| `Another update of the word lists is running` | Wait for it, or close the other window |
-| `/usr/share/seclists is not from this tool` | Another program has put it there. Move it away, then update again |
-| `could not read Username for 'https://github.com'` | GitHub limits downloads without an account for a while. Try again later |
-| `Some networks block BitTorrent` | Try it in another network. The other lists do not need it |
-| An update has failed | The former lists stay. Check the connection and type the command again |
+Start with [phone troubleshooting](../tools/apps/phone/README.md#troubleshooting).
+For tool-specific recovery see [Wi-Fi monitor mode](../tools/apps/wifi/README.md#monitor-mode),
+[word-list updates](../tools/apps/wifi/README.md#word-lists) or
+[card key lists](../tools/apps/cards/README.md#card-key-lists).

@@ -373,7 +373,7 @@ def desfire_card(good):
         plain = cipher.cbc(good, data, False, state['c']); return b'', 0 if plain[16:] == state['b'][1:] + state['b'][:1] else 0xAE
     return answer
 # types that are recognized, but not read: said as that, not as a fault of the card
-for kind, code, words in ((1, 'type_1', 'cannot read this type'), (4, 'type_3_felica', 'cannot read this type'), (32, 'nfc_device', 'does not understand APDUs'), (99, None, 'does not understand APDUs')):
+for kind, code, words in ((1, 'type_1', 'cannot read this type'), (32, 'nfc_device', 'does not understand APDUs'), (99, None, 'does not understand APDUs')):
     seen = types.SimpleNamespace(observe=lambda *a, **kw: seen.got.append((a, kw)), got=[])
     nfc.nfcd_transport.call = lambda path, interface, method, args=None, kind=kind: [['org.sailfishos.nfc.Tag']] if method == 'GetInterfaces' else [kind]
     text = with_input([], nfc.describe, 't0', seen); ok('type %d' % kind, words in text and seen.got[0][0] == ('card.type', code) and seen.got[0][1].get('coverage') == (None if code else 'unsupported'))

@@ -431,8 +431,12 @@ class Backends(unittest.TestCase):
         unavailable = capture.load(json.loads(output)['capture'])
         self.assertEqual((unavailable['discovered'], unavailable['read']), ([], []))
 
-    def test_nfcd_cleanup_failure_has_one_final_result(self):
+    def run_nfcd_type4(self, protocols, *, refuse_release=False, ready=None):
         power = [False]
+        checks = []
+        commands = []
+        ready = iter([True] if ready is None else ready)
+        interface_ready = []
         native = nfc.nfc_lifecycle.Lease
         def lease(read, write, identity, root):
             return native(read, write, identity, root, str(self.root / 'nfcd.lock'))
@@ -441,10 +445,20 @@ class Backends(unittest.TestCase):
                 power[0] = value
             return power[0]
         def request(path, interface, method, *args):
-            if method == 'ReleaseMode':
+            if method == 'GetProtocol':
+                checks.append(next(protocols))
+                return (checks[-1],)
+            if method == 'GetInterfaces':
+                self.assertIn(checks[-1], (8, 16))
+                interface_ready.append(next(ready))
+                return (['org.sailfishos.nfc.IsoDep'] if interface_ready[-1] else [],)
+            if method == 'ReleaseMode' and refuse_release:
                 raise RuntimeError('release failed')
             return (7,)
         def send(command):
+            self.assertIn(checks[-1], (8, 16))
+            self.assertTrue(interface_ready and interface_ready[-1])
+            commands.append(command)
             data, status = self.tag.process(*apdu.parse(command.hex()))
             return data + status.to_bytes(2, 'big')
         output = io.StringIO()
@@ -454,12 +468,30 @@ class Backends(unittest.TestCase):
              patch.object(nfc, 'GLib', types.SimpleNamespace(Variant=lambda signature, value: value)), \
              contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
             code = nfc.entry(['read', '--backend', 'nfcd', '--profile', 'type4', '--json'])
-        self.assertEqual(code, 1)
         replies = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual(len(replies), 1)
-        self.assertEqual(replies[0]['status'], 'failed')
-        self.assertEqual(replies[0]['reason'], 'cleanup_failed')
         self.assertFalse(power[0])
+        return code, replies[0], checks, commands
+
+    def test_nfcd_waits_for_iso_dep_before_sending_select(self):
+        readiness = [4, 8, 8]
+        code, reply, checks, commands = self.run_nfcd_type4(iter(readiness), ready=[False, True])
+        self.assertEqual(code, 0)
+        self.assertEqual(reply['status'], 'completed')
+        self.assertEqual(checks, readiness)
+        self.assertEqual(commands[0], apdu.encode(0, 0xA4, 4, 0, type4.AID))
+
+    def test_nfcd_ready_check_preserves_multi_tag_detection(self):
+        state = (True, ['tag1', 'tag2'])
+        with patch.object(nfc, 'here', return_value=state), \
+             patch.object(nfc.nfcd_transport, 'call', side_effect=AssertionError('unexpected tag exchange')):
+            self.assertEqual(nfc.iso_dep_here(), state)
+
+    def test_nfcd_cleanup_failure_has_one_final_result(self):
+        code, reply, _, _ = self.run_nfcd_type4(iter([8]), refuse_release=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(reply['status'], 'failed')
+        self.assertEqual(reply['reason'], 'cleanup_failed')
 
     def test_late_connect_reply_is_rejected_before_apdu(self):
         now = [0]
@@ -493,6 +525,7 @@ class Backends(unittest.TestCase):
     def chameleon(self):
         outer = self
         self.slot, self.configs = 2, {1: 'HF_READER', 2: 'USER_CARD'}
+        self.threshold = '400'
         class Failure(Exception): pass
         def command(text):
             outer.events.append((outer.slot, text))
@@ -500,6 +533,8 @@ class Backends(unittest.TestCase):
             if text.startswith('SETTING='): outer.slot = int(text[8:])
             if text == 'CONFIG?': return outer.configs[outer.slot]
             if text.startswith('CONFIG='): outer.configs[outer.slot] = text[7:]
+            if text == 'THRESHOLD?': return outer.threshold
+            if text.startswith('THRESHOLD='): outer.threshold = text[10:]
         class Serial:
             def __init__(self, *args, **kwargs):
                 outer.assertTrue(outer.awake)
@@ -540,6 +575,24 @@ class Backends(unittest.TestCase):
         self.assertEqual(self.configs, {1: 'HF_READER', 2: 'USER_CARD'})
         self.assertEqual(manager.depth, 0)
         self.assertFalse(any(event[0] == 2 and event[1].startswith('CONFIG=') for event in self.events if len(event) == 2 and isinstance(event[0], int)))
+
+    def test_explicit_chameleon_threshold_restores_on_success_and_cancellation(self):
+        transport = card_reader.chameleon_transport
+        for cancel in (False, True):
+            module, manager, card = self.chameleon()
+            self.awake = True
+            with self.subTest(cancel=cancel), patch.object(transport.iso_dep, 'Card', card):
+                try:
+                    with transport.open_reader(self.root, '/dev/fixture', str(self.root),
+                                               limits=apdu.Limits(seconds=3), module=module, threshold=950):
+                        self.assertEqual(self.threshold, '950')
+                        if cancel:
+                            raise KeyboardInterrupt
+                except KeyboardInterrupt:
+                    self.assertTrue(cancel)
+            self.assertEqual(self.threshold, '400')
+            self.assertEqual(self.slot, 2)
+            self.assertEqual(manager.depth, 0)
 
     def test_chameleon_activation_failure_preserves_typed_reason(self):
         for reason, cleanup_failed in (('rf_lost', False), ('malformed_response', False), ('rf_lost', True)):

@@ -30,7 +30,7 @@ def check(value):
         capture.need(item['status'] in ('supported', 'unsupported', 'unknown') and item['evidence'] in EVIDENCE)
         capture.need(item['basis'] in ('source_inspection', 'passive_query', 'qualification', 'unestablished'))
         capture.need(type(item['observed']) is bool and item['role'] in ('reader', 'listener', 'both', 'none'))
-        capture.need(item['technology'] in ('unknown', 'iso14443_a', 'iso14443_b', 'iso_dep', 'any'))
+        capture.need(item['technology'] in ('unknown', 'iso14443_a', 'iso14443_b', 'iso_dep', 'felica', 'iso15693', 'any'))
         capture.need(isinstance(item['reference'], str) and 0 < len(item['reference']) <= 256)
         for key in ('software_version', 'device_version', 'qualification_reference'):
             capture.need(item[key] is None or isinstance(item[key], str) and 0 < len(item[key]) <= 256)
@@ -231,6 +231,13 @@ def collect(call=None, fixture_alias='local_device', backend='nfcd'):
         add(result, name, supported, why or reason, role=role, technology=technology, query=query, reference=reference,
             command=command, response=response, application=application)
     append('reader', None if modes is None else bool(modes & 2), role='reader', query='org.sailfishos.nfc.Adapter.GetSupportedModes')
+    append('auto_inspect', None if modes is None else bool(modes & 2), role='reader',
+           technology='any', query='org.sailfishos.nfc.Adapter.GetSupportedModes')
+    for profile, technology, bit in (('felica', 'felica', 4), ('type5', 'iso15693', 8)):
+        present = None if modes is None or techs is None else bool(modes & 2 and techs & bit)
+        for operation in ('inspect', 'read'):
+            append(profile + '_' + operation, present, role='reader', technology=technology,
+                   query='org.sailfishos.nfc.Adapter.GetSupportedTechs')
     append('host_application_api', None if version is None else version >= 4, role='listener', query='org.sailfishos.nfc.Daemon.GetInterfaceVersion')
     append('card_emulation', None if modes is None or version is None else bool(modes & 8) and version >= 4,
         role='listener', query='org.sailfishos.nfc.Adapter.GetSupportedModes')

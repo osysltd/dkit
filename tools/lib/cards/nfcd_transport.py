@@ -2,6 +2,7 @@
 # deadline, the ISO-DEP exchange with its unsupported-length rejection, power restoration, the host
 # application registration and the actual-mode readiness wait. GI is imported lazily so offline work
 # neither starts GI nor touches the controller. Cards routes through these; it holds no bus itself.
+import contextlib
 import sys
 import time
 
@@ -46,6 +47,41 @@ def sender(tag, *, logical=True):  # for the libraries: one APDU, the answer wit
         reply, status = transmit(tag, *parse(command.hex()))
         return reply + status.to_bytes(2, 'big')
     return (lambda command: apdu.logical(command, send)) if logical else send
+
+
+def frame_sender(tag):
+    """Use the frame interface and the same per-operation budget as APDUs."""
+    budget = apdu.CURRENT_BUDGET.get() or apdu.Budget()
+
+    def send(frame):
+        if not isinstance(frame, bytes) or not 1 <= len(frame) <= 255:
+            raise ValueError('invalid NFC frame size')
+        budget.step('exchanges')
+        response = call(tag, 'Tag', 'Transceive', GLib.Variant('(ay)', (frame,)), timeout_ms=1000)[0]
+        budget.check()
+        if len(response) > min(4096, budget.maximum('response_bytes')):
+            raise apdu.MalformedResponse('NFC response exceeds the frame limit')
+        return bytes(response)
+
+    return send
+
+
+@contextlib.contextmanager
+def frame_sequence(tag):
+    """Keep the same tag selected and suspend presence probes during a read."""
+    call(tag, 'Tag', 'Acquire', GLib.Variant('(b)', (False,)), timeout_ms=1000)
+    try:
+        yield
+    finally:
+        token = apdu.CURRENT_BUDGET.set(None)
+        try:
+            call(tag, 'Tag', 'Release', timeout_ms=1000)
+        except DBusError as error:
+            if Gio.DBusError.get_remote_error(error) not in (
+                    'org.freedesktop.DBus.Error.UnknownMethod', 'org.freedesktop.DBus.Error.UnknownObject'):
+                raise
+        finally:
+            apdu.CURRENT_BUDGET.reset(token)
 
 
 def power(value=None):

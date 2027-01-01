@@ -150,7 +150,7 @@ r = results.read(folder('passport-20260102-030405', {0: sod, 1: DG[1], 2: DG[2]}
 ok('document', r.groups.match == [1, 2] and f['document.groups_listed']['value'] == 3 and 'fit their checksum: 1, 2' in flat(out) and 'was not checked' in flat(out) and 'SENTINEL' not in out + json.dumps(r.observations), out)
 r = results.read(folder('passport-20260102-040405', {0: sod, 1: b'other'})); f = facts(r); ok('missing group', r.groups.unread == [2] and r.groups.mismatch == [1] and f['document.groups_compared']['coverage'] == 'partial' and f['document.groups_compared']['reason'] == 'groups_missing' and r.warnings == ['document_mismatch'])
 r = results.read(folder('passport-20260102-050405', {1: DG[1]})); f = facts(r); ok('no list', f['document.groups_listed']['value'] is None and f['document.groups_compared']['value'] == 0 and 'document.mismatches' not in f)
-ok('another folder', 'no saved document' in raises(results.read, D + '/auto')); t = said(reports.main, ['capabilities']); ok('capabilities', 'Type 3: FeliCa recognized: yes, by nfcd. Read: no.' in flat(t) and 'Type 5' in t)
+ok('another folder', 'no saved document' in raises(results.read, D + '/auto')); t = said(reports.main, ['capabilities']); ok('capabilities', 'Type 3: FeliCa recognized: yes, by nfcd. Read: public NDEF and FeliCa Lite blocks.' in flat(t) and 'Type 5: ISO 15693 recognized: yes, by nfcd. Read: public blocks and NDEF.' in flat(t))
 
 # --- Bluetooth reports, made by the code that saves them
 HEAD = 'Bluetooth device c0:a1:b2:c3:d4:e5 (LE, public), 2026-01-02 03:04:05\n\nWhat it announces:\n  Name           Watch\n  Signal         -50 dBm\n  Address        public\n'

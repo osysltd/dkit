@@ -45,13 +45,49 @@
       "patches": [
         {
           "path": "patches/libncicore/01-version.patch",
-          "bytes": 394,
-          "sha256": "8debba0e58a3a3d3db7337ccdeabffcb272e6b6937082f84c789f0dc1bbe3d62",
+          "bytes": 522,
+          "sha256": "a311ef4a367922a52e6cc1621d886ea555467c2ee9344c110cffbbc2b434ceb2",
           "files": [
             {
               "path": "debian/changelog",
               "beforeSha256": "d14763be2d978e001475bfa305b4eef303f9ecdee85d2a928473a334f1af5548",
-              "afterSha256": "0172e4192e85850a2f68bfe73daa1763ac3e2b4172b9be86d9395c6cc262fcae"
+              "afterSha256": "2801029d035b2b32df08826d35bae1907d146448b50cad63d6ff92cb8e1899a7"
+            }
+          ]
+        },
+        {
+          "path": "patches/libncicore/02-passive-nfc-f-option.patch",
+          "bytes": 868,
+          "sha256": "63c66fa54297359281dd49b7cd86e9774c50ebfb230181fc6f471048f46294a0",
+          "files": [
+            {
+              "path": "src/nci_sm.c",
+              "beforeSha256": "2f80ed3acb9c919b6a45d913eccdcb80fc99b13e58ebe11c8d2ff3bec984cb56",
+              "afterSha256": "0b8bee601f594b3daac0896b39daeb2a49667aea053f1724eae36a7a425c8d8f"
+            }
+          ]
+        },
+        {
+          "path": "patches/libncicore/03-x23-passive-nfc-f-default.patch",
+          "bytes": 153,
+          "sha256": "975a31ea1322aeeb848428e4bdd530c30dd2876ff5182d870e6d208810e32067",
+          "files": [
+            {
+              "path": "debian/libncicore.conf",
+              "beforeSha256": "49f43999053349b15134f22b3c5b7c9286c758a113408e3fa3c76b2f811def8b",
+              "afterSha256": "96acf93cc205a60b92a2d262fdfb32df0d1aa9ef7c686761a117a45c49e4422b"
+            }
+          ]
+        },
+        {
+          "path": "patches/libncicore/04-passive-nfc-f-test.patch",
+          "bytes": 1948,
+          "sha256": "0a927ddca632cdf2c1c95d357678595d594fdd324beec63b7424fede328e21e2",
+          "files": [
+            {
+              "path": "unit/nci_sm/test_nci_sm.c",
+              "beforeSha256": "dad3fc2ebd8078e1cfa203e8de260e4b35e46db71d2d06a2be069ea466ba88e5",
+              "afterSha256": "7ab0a6118c4bb756c857c4f02812507f3c9eed35c251584c98e028b49cbc4483"
             }
           ]
         }
@@ -119,6 +155,80 @@
               "afterSha256": "1df850deb5cc76f0c98917161dbf097c7666223dad87207c7f1bd13a2464c7fa"
             }
           ]
+        },
+        {
+          "path": "patches/nfcd/05-type5-reader.patch",
+          "bytes": 10336,
+          "sha256": "3f585a7bc319b6abcdd76b5ea2a991575b124d815f34644d96faeb812e04976f",
+          "files": [
+            {
+              "path": "core/include/nfc_types.h",
+              "beforeSha256": "4ab9b9c57019bd6adcbe99af178628e98ec3961b218ae8a919034b1f99893749",
+              "afterSha256": "2569e6dcfed9cdfb08b95138926d7e7fb7d3c5d3bc4475bf626ddad648b59784"
+            },
+            {
+              "path": "core/src/nfc_adapter.c",
+              "beforeSha256": "8b9287703e415194f1f0e36b62d43d96bf81bfe418292e26be71fd3165e0ec84",
+              "afterSha256": "13ba2c142a1a9ec902516c8938a658e231bc5176c47572035c88a7a8af55af0c"
+            },
+            {
+              "path": "core/src/nfc_tag.c",
+              "beforeSha256": "60db173dcbf65481341367a88fb764e1f6110c2fe6c842a65a2dc2dbe59f9f33",
+              "afterSha256": "4c7c301850bedc3ef1786d0cf1b2d6c98a39fdd656441c0caeee1ed6f362ad6d"
+            },
+            {
+              "path": "core/src/nfc_tag_t4.c",
+              "beforeSha256": "16ed5bfd0c61c75321a69c00624baeba14c5799e62015f202c70d0dd5dd40b52",
+              "afterSha256": "17f698f2f675f111fda016f9de598472ff3dac641d4bea91742f1024076f0114"
+            },
+            {
+              "path": "plugins/dbus_neard/dbus_neard.c",
+              "beforeSha256": "4a5abafbca3e5437cdb55d1628e82a32c40093d7ab321b5c73d8d17a85fc9c34",
+              "afterSha256": "a198824b754c3086849be5be37aa873cd5f1a31ff042393503682aa0ac4271fc"
+            },
+            {
+              "path": "plugins/dbus_service/dbus_service_isodep.c",
+              "beforeSha256": "dd357f13b6b00e8e6e6c4643f95c285a60f9f66f43827900a590d9130807c1f9",
+              "afterSha256": "39aca4ecd9460aa07c5d5efe355f01309dc61968dd1c9e4ba66dbb6f7a8a0799"
+            },
+            {
+              "path": "plugins/dbus_service/dbus_service_tag.c",
+              "beforeSha256": "c9c4e4ae1f627921caa43042f0d5c731de924395816824ae78be424584547ece",
+              "afterSha256": "d7380c60bb8a136a300ae2f2bed6fc012c4dca59480baf7cf3e391ca8f864275"
+            },
+            {
+              "path": "plugins/dbus_service/org.sailfishos.nfc.Adapter.xml",
+              "beforeSha256": "543c2148067c89ed3370efba67875f85abb4ca1876c66ea81703f66470b9abc3",
+              "afterSha256": "9e7e865ac1c9c9b640da257066c6cc052cfb61e5ff73fbdd6597ffd352eaae62"
+            },
+            {
+              "path": "plugins/dbus_service/org.sailfishos.nfc.Daemon.xml",
+              "beforeSha256": "9c98dd37d614a374805b2ceb1d13d690b9fb81d334044641095c7080733aebde",
+              "afterSha256": "07e8961b1151af7f16edf0e89e9354ac2d17e38a3f14e7215daac78946a74514"
+            },
+            {
+              "path": "plugins/dbus_service/org.sailfishos.nfc.Tag.xml",
+              "beforeSha256": "0e577e1f2d1e8d486327368eed58fa17693091826e0ae91c0ce511a2555b3011",
+              "afterSha256": "7f438ab6b59cb3147ced680e539befaaa0280135897b7255e644338a70c23ee5"
+            },
+            {
+              "path": "unit/plugins_dbus_service_tag/test_plugins_dbus_service_tag.c",
+              "beforeSha256": "5c93b92cb555cd5af223e36fd3a1ddc57ee12d0d237206f0c03b5fcd603ee252",
+              "afterSha256": "380428a8870d093f8857c26e7c54a8673f3d5ead647a40291c2c4bb9b0004fb8"
+            }
+          ]
+        },
+        {
+          "path": "patches/nfcd/06-x23.3-version.patch",
+          "bytes": 364,
+          "sha256": "6f848ce464baf51e6db7edae1c91f6917a9570cf6de8cb297306ad031d98df03",
+          "files": [
+            {
+              "path": "debian/changelog",
+              "beforeSha256": "045fe1f2bb0f636895a3fb9bc30c3317161747154903900b7f5284fd97938964",
+              "afterSha256": "37fae3b3dd500f26ab0c2bfe6866fd9f0dbd9b997fc27d5c4a0c37d4eae078a1"
+            }
+          ]
         }
       ]
     },
@@ -136,6 +246,69 @@
               "path": "debian/changelog",
               "beforeSha256": "77e4cdb7ee740504f06198b314fdf6f1279d20b1a61c8862b9d806f5c6cc1261",
               "afterSha256": "4675d92644d1cb249488246932e775bae219bbff34db920679f58f529ba1fa50"
+            }
+          ]
+        },
+        {
+          "path": "patches/libnciplugin/02-type5-reader.patch",
+          "bytes": 2811,
+          "sha256": "060774e9534ba7e4f094bcd014db5f15b9d624e6a7bbca5ecdd3c07a8569254a",
+          "files": [
+            {
+              "path": "src/nci_adapter.c",
+              "beforeSha256": "ec61dbeee43f280a831ac2b353297d1f538f54676031b1169dfd4aab01a2c82b",
+              "afterSha256": "9c75ae32d8b47e2fd30c3388fbe8431fc0d97d6c052eeb44b63617633ed43bd3"
+            },
+            {
+              "path": "src/nci_target.c",
+              "beforeSha256": "8f930eb4996953d0bb161bd534ed91e267d868d834b6b7b090b6ef017f3e4836",
+              "afterSha256": "9b8708885f52d76d00cd9f2cc68cfdf58e29ca02a6beb9f95ae745bad8d9fc6b"
+            }
+          ]
+        },
+        {
+          "path": "patches/libnciplugin/03-x23.2-version.patch",
+          "bytes": 348,
+          "sha256": "82e327b64c012bb294b341a1f1cc3f2f8bb6c51a13a7184ca8854b430b02f984",
+          "files": [
+            {
+              "path": "debian/changelog",
+              "beforeSha256": "4675d92644d1cb249488246932e775bae219bbff34db920679f58f529ba1fa50",
+              "afterSha256": "21aa65a61548712225b962708f3464246642f70975f3c0b29835b6f8aaca96d0"
+            }
+          ]
+        },
+        {
+          "path": "patches/libnciplugin/04-type5-presence.patch",
+          "bytes": 3748,
+          "sha256": "2028e6c32845b2eacf6eb2c3661d175475a4c7a9a7a597a09e55417a7b762ae9",
+          "files": [
+            {
+              "path": "src/nci_target.c",
+              "beforeSha256": "9b8708885f52d76d00cd9f2cc68cfdf58e29ca02a6beb9f95ae745bad8d9fc6b",
+              "afterSha256": "22fc98de8768ffcb8001c30a20cc38aeae1cc299ec1ba993e3dac29d2de07446"
+            }
+          ]
+        },
+        {
+          "path": "patches/libnciplugin/05-type5-presence-test.patch",
+          "bytes": 4144,
+          "sha256": "94ea5e0c602bc9bc7551c9722da5f7c834e2e9d5b04f57b47e76ef27e74144fa",
+          "files": [
+            {
+              "path": "unit/Makefile",
+              "beforeSha256": null,
+              "afterSha256": "aa972e05e4553531c77b469a4acf7773e006b6729ca4a471fafab1bc28252f4b"
+            },
+            {
+              "path": "unit/nci_target/Makefile",
+              "beforeSha256": null,
+              "afterSha256": "4a235953ef9b2407f819bd7a876be3c7fddc364a8a27d03d33afce485161eabd"
+            },
+            {
+              "path": "unit/nci_target/test_nci_target.c",
+              "beforeSha256": null,
+              "afterSha256": "09f839fa6e16dc29339de0672683c72dd46e8dc46da0a9ccfe0673ff590b3559"
             }
           ]
         }
@@ -228,6 +401,7 @@
   "build_provenance": {
     "format": "dkit-build-provenance",
     "schema_version": 1,
+    "status": "historical",
     "component": "system/nfc/nfcd",
     "package_version": "2+z2+1.2.6+x23.2",
     "upstream_commit": "7079570c9fffc6f687095f3d179af23c950f1be9",
@@ -391,5 +565,36 @@
       "QEMU": "/root/nfc-build/host/root/usr/bin/qemu-aarch64"
     },
     "adapter_template_note": "Replace ${SYSROOT} and ${QEMU} with the absolute paths above or their verified equivalents before writing executable adapter files."
+  },
+  "native_reader_build_provenance": {
+    "artifacts": [
+      "libncicore_1.1.32+x23.2_arm64.deb",
+      "libnciplugin_1.2.2+x23.2_arm64.deb",
+      "nfcd_2+z2+1.2.6+x23.3_arm64.deb",
+      "nfcd-tools_2+z2+1.2.6+x23.3_arm64.deb"
+    ],
+    "source": "Pinned source objects and ordered patches above, verified with build/verify.py",
+    "environment": "Debian 13 ARM64 chroot under qemu-user 1:10.0.13+ds-0+deb13u1",
+    "build_commands": {
+      "libncicore": "dpkg-buildpackage -us -uc -b -nc",
+      "nfcd": "dpkg-buildpackage -us -uc -b -nc",
+      "libnciplugin": "dpkg-buildpackage -us -uc -b -nc"
+    },
+    "DEB_BUILD_OPTIONS": "parallel=6 nocheck",
+    "toolchain_and_dependencies": {
+      "gcc-14": "14.2.0-19",
+      "binutils": "2.44-3",
+      "make": "4.4.1-2",
+      "dpkg": "1.22.22",
+      "debhelper": "13.24.2",
+      "pkgconf": "1.8.1-4",
+      "libglib2.0-dev": "2.84.4-3~deb13u5",
+      "libglibutil-dev": "1.0.83-4~bpo13+1",
+      "libnfcdef-dev": "1.1.0+x23.1",
+      "libncicore-dev": "1.1.32+x23.2 for nfcd; 1.1.32+x23.1 for libnciplugin",
+      "libnfcd-dev": "2+z2+1.2.6+x23.3 for the libnciplugin build",
+      "libmagic-dev": "1:5.46-5",
+      "libc6-dev": "2.41-12+deb13u5"
+    }
   }
 }

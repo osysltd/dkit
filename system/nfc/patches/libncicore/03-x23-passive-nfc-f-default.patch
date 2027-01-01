@@ -1,0 +1,6 @@
+--- a/debian/libncicore.conf
++++ b/debian/libncicore.conf
+@@ -1,2 +1,2 @@
+ [Configuration]
+-Technologies = A,B
++Technologies = A,B,Poll-F-Passive,Poll-V

@@ -1,4 +1,4 @@
-# proxmark3
+# Proxmark3
 
 Client and firmware for the Proxmark3, a reader and tester for RFID and NFC cards at
 125 kHz and 13.56 MHz: https://github.com/RfidResearchGroup/proxmark3
@@ -30,6 +30,29 @@ Saved cards are in `~/dkit-data/proxmark3`. The console without the menu:
 ```sh
 /opt/proxmark3/bin/proxmark3 /dev/ttyACM0
 ```
+
+### MIFARE Plus inspection and reading
+
+For public MIFARE Plus version inventory, or an explicitly configured block read:
+
+```sh
+dkit proxmark plus --inspect --port /dev/ttyACM0 --seconds 30
+dkit proxmark plus --port /dev/ttyACM0 --layout 1k --blocks 0-3,8 --credentials /private/keys.json
+```
+
+`--inspect` requires the patched client supplied here. It uses only the explicit
+read-only GetVersion path, without keys, personalization probes or automatic
+fallback to the ordinary `hf mfp info` command. The private capture retains the
+returned version bytes; displayed family, generation and capacity describe
+reported fields. GetVersion does not establish a security level or chip originality.
+Inspection does not accept block-read arguments. The time limit includes the client
+version check; cleanup has its own bounded interval.
+
+The credential file uses `{"format":"dkit-plus-keys","version":1,"sectors":{"0":{"type":"A","key":"<32 hex digits>"}}}`
+and must be owned by the current user without group or other access. Supply a credential
+for each requested sector. The capture distinguishes the declared layout, verified SL3
+sector subset and unread blocks; it does not infer a card-wide security level. The normal
+menu remains available. Physical card and phone qualification is pending.
 
 ### Key lists
 
@@ -97,12 +120,10 @@ bin/proxmark3 /dev/ttyACM0 --flash --unlock-bootloader --image bootrom.elf --ima
 
 If this breaks off, the device can only be repaired with a JTAG adapter.
 
-## Tested
+## Qualification
 
-On the phone with a Proxmark3 RDV from Elechouse, 512 KB: written over Iceman v4.20469 with
-its old bootloader, read back without errors, and the client works with it. This was the firmware
-before `HF_UNISNIFF`; the current one has passed its build and offline checks only. The `emv
-test` self-tests of the client pass in a build of the same source for the host.
+See [Proxmark3 qualification](../../docs/proxmark3-qualification.md)
+for the historical firmware write, client checks and their version limits.
 
 ## Build
 

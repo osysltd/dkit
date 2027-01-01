@@ -1,18 +1,17 @@
 """Field logging counter is sequenced and keeps the existing 15-tick cadence."""
-import os
 import pathlib
 import subprocess
 import tempfile
 
 from test_write_mifare import images, strip_includes
 
-external = os.environ.get('CHAMELEON_ANTENNA_SOURCE')
-source = pathlib.Path(external).read_text() if external else images(('AntennaLevel.c',))['AntennaLevel.c']
+source = images(('AntennaLevel.c',))['AntennaLevel.c']
 source = strip_includes(source)
-source = source[:source.index('\n}', source.index('void AntennaLevelTick(')) + 3]
+source = source[:source.index('\n}', source.index('bool AntennaLevelTick(')) + 3]
 assert '/* unavailable */' not in source
 HEADER = r'''
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #define FIELD_MIN_RSSI 500
 #define ANTENNA_LEVEL_LOG_RDRDETECT_INTERVAL 15
@@ -30,11 +29,11 @@ static void LogEntry(int code,const uint8_t *data,unsigned size) {
 CASES = r'''
 int main(void) {
     for(unsigned n=1;n<=60;++n) {
-        rssi=0x345;AntennaLevelTick();
+        rssi=0x345;assert(AntennaLevelTick());
         assert(AntennaLevelLogReaderDetectCount==n%15 && logs==n/15);
     }
-    rssi=0;ActiveConfiguration.UidSize=7;AntennaLevelTick();assert(resets==1&&logs==4);
-    ActiveConfiguration.UidSize=0;AntennaLevelTick();assert(resets==1&&logs==4);
+    rssi=0;ActiveConfiguration.UidSize=7;assert(!AntennaLevelTick());assert(resets==1&&logs==4);
+    ActiveConfiguration.UidSize=0;assert(!AntennaLevelTick());assert(resets==1&&logs==4);
     return 0;
 }
 '''

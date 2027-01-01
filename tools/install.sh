@@ -162,7 +162,11 @@ close_data || die "the recording directory could not be made private"
 [ -z "$FAILED" ] || die "Not set up, look above for the reason:$FAILED. The installation is being restored; package-manager changes are retained."
 [ -z "$STALE" ] || app_folder remove $STALE || say "Icons that are gone are still named in the folder Tools:$STALE"
 FOLDER_OK=no
-app_folder add $TOOLS && FOLDER_OK=yes
+FOLDER_ICONS="$TOOLS"
+if among doctor "$TOOLS" || { among doctor "$DEPLOYED" && among usb-ports "$STALE"; }; then
+	FOLDER_ICONS="$FOLDER_ICONS doctor-usb"
+fi
+app_folder add $FOLDER_ICONS && FOLDER_OK=yes
 commit_deploy
 if [ "$FOLDER_OK" = yes ]; then
 	say "Done: the icons are in the folder Tools of the app list"

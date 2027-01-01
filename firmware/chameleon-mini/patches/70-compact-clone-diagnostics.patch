@@ -1,0 +1,16 @@
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -300,11 +300,11 @@
+ 
+ void StandaloneCloneText(char *text, uint16_t size, bool stored, uint8_t slot) {
+     const char *Format;
+     if (!stored && CloneOutcome == CLONE_DUPLICATE) Format = PSTR("Already stored in slot %u");
+     else if (stored) Format = PSTR("Cloned to slot %u");
+-    else if (slot == STANDALONE_CLONE_INCOMPLETE) Format = PSTR("Card left before it was read, nothing stored");
++    else if (slot == STANDALONE_CLONE_INCOMPLETE) Format = PSTR("Incomplete read, nothing stored");
+     else if (slot) Format = PSTR("Clone storage failed; slot %u needs review");
+-    else Format = PSTR("No erased non-reader slot available");
++    else Format = PSTR("No erased card slot");
+     snprintf_P(text, size, Format, slot);
+ }
+ #endif

@@ -37,6 +37,16 @@ ok('external AID routing is not assumed exclusive', items['exclusive_aid_routing
 ok('all runtime role claims remain unqualified', all(not item['qualified'] for item in items.values()))
 ok('inventory invokes only read methods', all(method in card_capabilities.READS[interface] for _, interface, method in calls))
 ok('schema identifies actual version fields', snapshot['schema_version'] == 2 and snapshot['interface_version'] == 5 and snapshot['daemon_version'] == 10206)
+ok('unadvertised NFC-F and NFC-V stay unavailable', items['felica_read']['status'] == 'unsupported' and
+   items['type5_read']['status'] == 'unsupported')
+
+def all_technologies(path, interface, method):
+    return (15,) if method == 'GetSupportedTechs' else query(path, interface, method)
+
+extended = {item['id']: item for item in card_capabilities.collect(all_technologies)['capabilities']}
+ok('NFC-F and NFC-V reports are advertisements, never qualified by the capability query',
+   all(extended[name]['status'] == 'supported' and not extended[name]['qualified']
+       for name in ('felica_read', 'type5_read', 'auto_inspect')))
 applications = {profile + '_' + operation for profile in ('type4', 'emv', 'desfire', 'document')
                 for operation in ('inspect', 'read')}
 ok('all common application functions have source evidence', applications <= set(items) and all(

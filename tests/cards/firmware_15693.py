@@ -194,12 +194,10 @@ bool MemoryStoreChecked(void);
 bool MemorySettingIsErased(uint8_t);
 bool MemorySettingMatches(uint8_t,uint16_t);
 #define LED_FEEDBACK_GREEN_FIRST 1
-#define DEVICE_STATE_Configured 4
-extern uint8_t LEDFeedbackTicks,USB_DeviceState;
+extern uint8_t LEDFeedbackTicks;
 void LEDFeedback(bool,uint8_t);
 void LEDFeedbackSequence(uint8_t,uint8_t,uint8_t);
 bool CommandLineIsBusy(void);
-bool XModemIsActive(void);
 void CommandLinePendingTaskBreak(void);
 void CommandLinePendingTaskCancel(void);
 void CommandExecute(const char *);
@@ -215,15 +213,15 @@ DEVICE = r'''
 #include "Application/ISO15693Tag.h"
 #include "Application/PicoPass.h"
 #include "Application/Clone15693.h"
+#include "Application/StandaloneClone.h"
 #define API __attribute__((visibility("default")))
-uint8_t LEDFeedbackTicks,USB_DeviceState;
+uint8_t LEDFeedbackTicks;
 void LEDFeedback(bool green,uint8_t count){(void)green;(void)count;}
 void LEDFeedbackSequence(uint8_t r,uint8_t g,uint8_t flags){(void)r;(void)g;(void)flags;}
 bool CommandLineIsBusy(void){return false;}
-bool XModemIsActive(void){return false;}
 void CommandLinePendingTaskBreak(void){}
 void CommandLinePendingTaskCancel(void){}
-void CommandExecute(const char *command){(void)command;}
+void CommandExecute(const char *command){assert(!strcmp(command,"CLONE"));StandaloneCloneBegin();}
 void ButtonSuppressUntilRelease(void){}
 bool ButtonIsPressed(void){return false;}
 bool SettingsSetActiveById(uint8_t slot){(void)slot;return true;}
@@ -379,9 +377,12 @@ API int exchange(const uint8_t *request, int count, uint8_t *answer) {
     if (got > 0) memcpy(answer, CodecBuffer2, got);
     return got;
 }
-API int clone(int *stored, uint8_t *slot) {
+API int clone(int *stored, uint8_t *slot, bool automatic) {
+    if (automatic)
+        for (unsigned tick=0; tick<10; ++tick) StandaloneCloneTick(false);
     bool result;
     bool found = Clone15693(&result, slot);
+    if (automatic) StandaloneCloneTask();
     *stored = result;
     return found;
 }
@@ -580,9 +581,9 @@ class World:
         self.lib.idle(27120) # 1 ms: the card listens again
         return answer.raw[:count] if count > 0 else RESULTS[count]
 
-    def clone(self):
+    def clone(self, *, automatic=False):
         stored, slot = ctypes.c_int(), ctypes.c_uint8()
-        found = self.reader.lib.clone(ctypes.byref(stored), ctypes.byref(slot))
+        found = self.reader.lib.clone(ctypes.byref(stored), ctypes.byref(slot), int(automatic))
         return bool(found), bool(stored.value), slot.value
 
     def play(self, slots, cycles): # pauses at these multiples of 9.44 us, sent by nobody we simulate

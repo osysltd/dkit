@@ -2,6 +2,32 @@
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)" || exit 1
 DKIT_DOCTOR_FIXTURE_ONLY=yes . "$ROOT/tests/phone/test_doctor.sh" || exit 1
 
+expect_backup() {
+	local name="$1" want="$2" message="$3" before out rc
+	shift 3
+	before="$(find "$T" -printf '%p %m %s %T@\n')"
+	out="$(doctor backup "$@" 2>&1)"; rc=$?
+	if [ "$rc" = "$want" ] && [ "$out" = "$message" ] &&
+		[ "$before" = "$(find "$T" -printf '%p %m %s %T@\n')" ] && [ ! -s "$W" ]; then
+		echo "ok   $name"
+	else
+		echo "FAILED $name: status $rc, $out"; FAILED=1
+	fi
+}
+
+phone; DIAGFAIL=dmesg
+expect_backup "standalone backup ignores unrelated faults" 0 'OK    IMEI and calibration backup is verified for this phone'
+phone; rm "$T/var/lib/dkit/backup/SERIAL123/backup.tar.gz"
+expect_backup "standalone backup is missing" 1 $'FAIL  There is no copy of the partitions with IMEI and calibration of this phone\n      -> Restart the phone, dkit-setup makes it at the start'
+phone; echo x > "$T/var/lib/dkit/backup/SERIAL123/backup.tar.gz"
+expect_backup "standalone backup is corrupt" 1 'FAIL  Calibration backup is corrupt or incomplete'
+phone; rm "$T/usr/local/sbin/dkit-backup"
+expect_backup "standalone verifier is missing" 2 'UNKNOWN Calibration backup verifier is missing; the backup is unverified'
+phone
+K=6.1.0 expect_backup "standalone backup on an unknown phone" 2 'UNKNOWN Calibration backup check requires a Volla Phone X23'
+phone
+expect_backup "standalone backup rejects arguments" 2 'Use: dkit doctor backup' extra
+
 phone; DIAGFAIL=dmesg; expect "unavailable kernel log" 'Kernel log could not be read' '0 warnings, 0 failures' 2 1
 phone; DIAGFAIL=systemctl; expect "unavailable service list" 'Failed-service inventory could not be read' '0 warnings, 0 failures' 2 1
 phone; DIAGFAIL=crash; expect "unavailable crash count" 'crash count could not be read' '0 warnings, 0 failures' 2 1

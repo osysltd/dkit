@@ -20,14 +20,8 @@ as_owner() {
 
 # --- packages and downloads
 
-install_packages() { # nothing is installed if apt would remove something for it
-	local plan
-	plan="$(LC_ALL=C apt-get -s install --no-install-recommends "$@" 2>&1)" || { echo "$plan" | grep '^E:'; return 1; }
-	if echo "$plan" | grep '^Remv'; then
-		say "apt wants to remove the packages above, so nothing was installed"
-		return 1
-	fi
-	DEBIAN_FRONTEND=noninteractive apt-get -y -q install --no-install-recommends "$@"
+install_packages() {
+	apt-get -y install --no-install-recommends "$@"
 }
 
 fetch() { # address, file, SHA-256: the file is only replaced if the checksum is right
@@ -110,7 +104,8 @@ usb_driver() { # module, firmware (path below /usr/lib/firmware) or nothing
 # --- icons
 
 icon() { # id, name, comment, color, drawing, command
-	mkdir -p "$APPS" "$ICONS" && chmod 755 "$APPS" "$ICONS" || return 1
+	# Phosh must be able to traverse newly created parent directories, too.
+	(umask 022; mkdir -p "$APPS" "$ICONS") && chmod 755 "$APPS" "$ICONS" || return 1
 	cat > "$ICONS/$1.svg" <<END || return 1
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
 <rect x="8" y="8" width="112" height="112" rx="26" fill="$4"/>
@@ -131,18 +126,20 @@ END
 	chmod 644 "$ICONS/$1.svg" "$APPS/dkit-$1.desktop"
 }
 icon_names() { # the tools that have an icon of this installer
-	local f n
+	local f n command
 	for f in "$APPS"/dkit-*.desktop; do
 		n="${f##*/dkit-}"; n="${n%.desktop}"
-		[ ! -f "$f" ] || [ -L "$f" ] || ! grep -qxF "Exec=kgx -- $BIN/dkit $n" "$f" || echo "$n"
+		command="$n"
+		[ "$n" != doctor-usb ] || command="doctor usb --wait"
+		[ ! -f "$f" ] || [ -L "$f" ] || ! grep -qxF "Exec=kgx -- $BIN/dkit $command" "$f" || echo "$n"
 	done
 }
-remove_icon() {
-	rm -f "${APPS:?}/dkit-${1:?}.desktop" "${ICONS:?}/${1:?}.svg"
-	rmdir "$ICONS" 2>/dev/null
-	return 0
-}
 
+doctor_usb_icon() {
+	icon doctor-usb "USB ports" "Which devices are plugged into USB" "#3d3846" \
+		'<rect x="44" y="24" width="40" height="30" rx="4"/><path d="M56 34v8M72 34v8M36 54h56v14a28 28 0 0 1-56 0zM64 96v14"/>' \
+		"$BIN/dkit doctor usb --wait"
+}
 close_data() { # only the user can look into the folder for recordings. The files in it stay as they are
 	local data
 	data="$(getent passwd "$OWNER" | cut -d: -f6)/dkit-data"

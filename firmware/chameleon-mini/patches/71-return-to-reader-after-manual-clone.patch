@@ -1,0 +1,22 @@
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -118,17 +118,16 @@
+ void StandaloneCloneObserve(bool Present) {
+     if (Present) CardSeen = true;
+     else LastDuplicate = 0;
+ }
+ 
+-/* Run outside the RF callback: activation must not replace its codec mid-frame. */
++/* Report the result after the RF callback has released its pending command. */
+ void StandaloneCloneTask(void) {
+     if (!CloneRunning || CommandLineIsBusy()) return;
+     CloneRunning = false;
+     if (CloneOutcome == CLONE_SAVED) {
+-        if (Automatic || SettingsSetActiveById(CloneSlot)) LEDFeedbackSequence(ClonePartial ? 1 : 0, CloneSlot, LED_FEEDBACK_GREEN_FIRST);
+-        else LEDFeedbackSequence(1, 1, 0);
++        LEDFeedbackSequence(ClonePartial ? 1 : 0, CloneSlot, LED_FEEDBACK_GREEN_FIRST);
+     } else if (CloneOutcome == CLONE_DUPLICATE) {
+         if (LastDuplicate != CloneSlot) LEDFeedbackSequence(CloneSlot, 1, 0);
+         LastDuplicate = CloneSlot;
+     } else if (CloneOutcome == CLONE_WRITE_FAILED) {
+         LEDFeedback(false, 1);

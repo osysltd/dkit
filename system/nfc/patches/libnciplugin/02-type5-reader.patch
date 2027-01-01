@@ -1,0 +1,83 @@
+--- a/src/nci_adapter.c
++++ b/src/nci_adapter.c
+@@ -992,10 +992,18 @@
+             return poll;
+         }
+         break;
++    case NCI_MODE_PASSIVE_POLL_V:
++        if (mp) {
++            memset(poll, 0, sizeof(*poll));
++            poll->v.res_flag = mp->poll_v.res_flag;
++            poll->v.dsfid = mp->poll_v.dsfid;
++            memcpy(poll->v.uid, mp->poll_v.uid, sizeof(poll->v.uid));
++            return poll;
++        }
++        break;
+     case NCI_MODE_ACTIVE_POLL_A:
+     case NCI_MODE_PASSIVE_POLL_F:
+     case NCI_MODE_ACTIVE_POLL_F:
+-    case NCI_MODE_PASSIVE_POLL_15693:
+     case NCI_MODE_PASSIVE_LISTEN_A:
+     case NCI_MODE_PASSIVE_LISTEN_B:
+     case NCI_MODE_PASSIVE_LISTEN_F:
+@@ -1200,6 +1208,7 @@
+                 ce_tech = NCI_TECH_B_LISTEN;
+                 break;
+             case NFC_TECHNOLOGY_F:
++            case NFC_TECHNOLOGY_V:
+             case NFC_TECHNOLOGY_UNKNOWN:
+                 break;
+             }
+@@ -1502,6 +1511,7 @@
+     if (priv->supported_techs & NCI_TECH_A) techs |= NFC_TECHNOLOGY_A;
+     if (priv->supported_techs & NCI_TECH_B) techs |= NFC_TECHNOLOGY_B;
+     if (priv->supported_techs & NCI_TECH_F) techs |= NFC_TECHNOLOGY_F;
++    if (priv->supported_techs & NCI_TECH_V_POLL) techs |= NFC_TECHNOLOGY_V;
+     return techs;
+ }
+ 
+@@ -1513,7 +1523,7 @@
+ {
+     NciAdapter* self = THIS(adapter);
+     NciAdapterPriv* priv = self->priv;
+-    NCI_TECH affected_techs = NCI_TECH_A | NCI_TECH_B | NCI_TECH_F;
++    NCI_TECH affected_techs = NCI_TECH_A | NCI_TECH_B | NCI_TECH_F | NCI_TECH_V;
+ 
+     priv->active_techs = priv->supported_techs & ~affected_techs;
+     if (techs & NFC_TECHNOLOGY_A) {
+@@ -1524,6 +1534,9 @@
+     }
+     if (techs & NFC_TECHNOLOGY_F) {
+         priv->active_techs |= priv->supported_techs & NCI_TECH_F;
++    }
++    if (techs & NFC_TECHNOLOGY_V) {
++        priv->active_techs |= priv->supported_techs & NCI_TECH_V_POLL;
+     }
+     nci_core_set_tech(self->nci, priv->active_techs & priv->active_tech_mask);
+ }
+--- a/src/nci_target.c
++++ b/src/nci_target.c
+@@ -397,6 +397,11 @@
+         tech = NFC_TECHNOLOGY_F;
+         break;
+     case NCI_MODE_PASSIVE_POLL_V:
++        if (ntf->protocol == NCI_PROTOCOL_T5T &&
++            ntf->rf_intf == NCI_RF_INTERFACE_FRAME) {
++            tech = NFC_TECHNOLOGY_V;
++        }
++        break;
+     case NCI_MODE_PASSIVE_LISTEN_V:
+     case NCI_MODE_PASSIVE_LISTEN_A:
+     case NCI_MODE_PASSIVE_LISTEN_B:
+@@ -420,6 +425,11 @@
+             break;
+         case NCI_PROTOCOL_T3T:
+             protocol = NFC_PROTOCOL_T3_TAG;
++            break;
++        case NCI_PROTOCOL_T5T:
++            if (tech == NFC_TECHNOLOGY_V) {
++                protocol = NFC_PROTOCOL_T5_TAG;
++            }
+             break;
+         case NCI_PROTOCOL_ISO_DEP:
+             presence_check = nci_target_presence_check_t4;

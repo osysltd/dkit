@@ -1,0 +1,66 @@
+--- a/unit/nci_sm/test_nci_sm.c
++++ b/unit/nci_sm/test_nci_sm.c
+@@ -47,6 +47,7 @@
+ #include "nci_param_w4_all_discoveries.h"
+ 
+ #include <glib-object.h> /* For g_type_init() */
++#include <glib/gstdio.h>
+ 
+ static TestOpt test_opt;
+ 
+@@ -689,6 +690,47 @@
+  * Common
+  *==========================================================================*/
+ 
++static
++void
++test_config_technologies(
++    void)
++{
++    const char* original_config = nci_sm_config_file;
++    char* directory = g_dir_make_tmp("nci-sm-conf-XXXXXX", NULL);
++    char* path;
++    guint i;
++    static const struct {
++        const char* values;
++        NCI_TECH techs;
++    } cases[] = {
++        { "A,B", NCI_TECH_A | NCI_TECH_B },
++        { "A,B,Poll-F", NCI_TECH_A | NCI_TECH_B | NCI_TECH_F_POLL },
++        { "A,B,Poll-F-Passive", NCI_TECH_A | NCI_TECH_B | NCI_TECH_F_POLL_PASSIVE }
++    };
++
++    g_assert(directory);
++    path = g_build_filename(directory, "libncicore.conf", NULL);
++    nci_sm_config_file = path;
++
++    for (i = 0; i < G_N_ELEMENTS(cases); i++) {
++        char* config = g_strdup_printf("[Configuration]\nTechnologies = %s\n",
++            cases[i].values);
++        NciSm* sm;
++
++        g_assert(g_file_set_contents(path, config, -1, NULL));
++        g_free(config);
++        sm = nci_sm_new(&test_io);
++        g_assert_cmphex(sm->techs, ==, cases[i].techs);
++        nci_sm_free(sm);
++    }
++
++    nci_sm_config_file = original_config;
++    g_unlink(path);
++    g_rmdir(directory);
++    g_free(path);
++    g_free(directory);
++}
++
+ #define TEST_(name) "/nci_sm/" name
+ 
+ int main(int argc, char* argv[])
+@@ -706,6 +748,7 @@
+     g_test_add_func(TEST_("last_state"), test_last_state);
+     g_test_add_func(TEST_("next_state"), test_next_state);
+     g_test_add_func(TEST_("transitions"), test_transitions);
++    g_test_add_func(TEST_("config/technologies"), test_config_technologies);
+     test_init(&test_opt, argc, argv);
+     return g_test_run();
+ }

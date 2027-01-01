@@ -220,25 +220,26 @@ ok('7B clone type', cfg == ['MF_CLASSIC_1K_7B'], cfg)
 ns['keep_card'] = _real_keep
 
 # a full NTAG215 is read page by page and written into a 540 byte NTAG215 slot
-def ntag_sim(protect_from=None): # protect_from: first page that NAKs (auth), None = all readable
-    ntmem = bytes(random.randrange(256) for _ in range(135 * 4))
+def ntag_sim(protect_from=None, pages=135): # protect_from: first page that NAKs (auth), None = all readable
+    tag, storage = {45: ('NTAG213', 0x0F), 135: ('NTAG215', 0x11), 231: ('NTAG216', 0x13)}[pages]
+    ntmem = bytes(random.randrange(256) for _ in range(pages * 4))
     state = {'setting': '1', 'config': 'HF_READER', 'configs': {'1': 'HF_READER'}, 'uploaded': {}}
     def command(text):
         t = text.strip()
-        if t == 'CONFIG=?': return 'NONE,MF_ULTRALIGHT,NTAG215,HF_READER'
+        if t == 'CONFIG=?': return 'NONE,MF_ULTRALIGHT,' + tag + ',HF_READER'
         if t == 'SETTING?': return state['setting']
         if t.startswith('SETTING='):
             if not 1 <= int(t[8:]) <= 8: raise Failed('invalid parameter')
             state['setting'] = t[8:]; state['config'] = state['configs'].get(t[8:], 'NONE'); return None
         if t == 'CONFIG?': return state['configs'].get(state['setting'], 'NONE')
         if t.startswith('CONFIG='): state['config'] = t[7:]; state['configs'][state['setting']] = t[7:]; return None
-        if t == 'MEMSIZE?': return str(540 if state['config'] == 'NTAG215' else 0)
+        if t == 'MEMSIZE?': return str(pages * 4 if state['config'] == tag else 0)
         if t in ('STORE',) or t.startswith(('FIELD=', 'LEDGREEN=')): return None
         raise Failed('unknown command ' + t)
     def send(text, data):
         if text == 'UPLOAD': state['uploaded'][state['setting']] = bytes(data)
     def frame(data, crc=True):
-        if data == b'\x60': return bytes([0x00, 0x04, 0x04, 0x02, 0x01, 0x00, 0x11, 0x03]) # NTAG215
+        if data == b'\x60': return bytes([0x00, 0x04, 0x04, 0x02, 0x01, 0x00, storage, 0x03])
         if len(data) == 2 and data[0] == 0x30:
             if protect_from is not None and data[1] >= protect_from: return None
             return (ntmem[data[1] * 4:] + ntmem)[:16] # READ returns four pages, wrapping
@@ -258,13 +259,18 @@ ok('NTAG215 dump is 540 bytes equal to the card', len(new) == 1 and img == ntmem
 ok('the NTAG215 slot holds the full card', state['uploaded'].get('4') == ntmem, 'slot 4')
 ok('all pages read, as NTAG215', any('135 of 135 pages' in getattr(l, 'log', l) and 'NTAG215' in getattr(l, 'log', l) for l in lines), [getattr(l, 'log', l) for l in lines])
 
-# protected tail pages stay zero and are counted as unread, the slot still fills
+for pages, tag in ((45, 'NTAG213'), (231, 'NTAG216')):
+    command, send, frame, ntmem, state = ntag_sim(pages=pages)
+    ns.update(command=command, send=send, frame=frame)
+    ns['handle_card']('04112233445566', '00', [], [1, 2, 3, 4], '1', lines.append)
+    ok(tag + ' reads and writes its exact layout', state['uploaded'].get('4') == ntmem and state['configs'].get('4') == tag)
+
+# Protected tail pages remain in the phone capture as unread.
 command, send, frame, ntmem, state = ntag_sim(protect_from=132) # the last READ chunk (132-134) NAKs
 ns['command'] = command; ns['send'] = send; ns['frame'] = frame
 lines = []
 ns['handle_card']('04112233445566', '00', [], [1, 2, 3, 4], '1', lines.append)
-up = state['uploaded'].get('4')
-ok('protected pages stay zero', up is not None and len(up) == 540 and up[132 * 4:] == bytes(3 * 4) and up[:132 * 4] == ntmem[:132 * 4], up and up[132 * 4:].hex())
+ok('protected pages prevent a slot upload', not state['uploaded'] and state['configs'].get('4') is None)
 ok('unread pages are counted', any('132 of 135 pages, 3 pages unread' in getattr(l, 'log', l) for l in lines), [getattr(l, 'log', l) for l in lines])
 
 # marginal coupling drops frames: GET_VERSION and every READ are retried until they answer, so the clone is still complete

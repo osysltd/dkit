@@ -1,0 +1,16 @@
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -50,12 +50,11 @@
+ /* Run outside the RF callback: activation must not replace its codec mid-frame. */
+ void StandaloneCloneTask(void) {
+     if (!CloneRunning || CommandLineIsBusy()) return;
+     CloneRunning = false;
+     if (CloneOutcome == CLONE_SAVED) {
+-        bool Selected = SettingsSetActiveById(CloneSlot);
+-        if (Selected) LEDFeedbackSequence(ClonePartial ? 1 : 0, CloneSlot, LED_FEEDBACK_GREEN_FIRST);
++        if (Automatic || SettingsSetActiveById(CloneSlot)) LEDFeedbackSequence(ClonePartial ? 1 : 0, CloneSlot, LED_FEEDBACK_GREEN_FIRST);
+         else LEDFeedbackSequence(1, 1, 0);
+     } else if (CloneOutcome == CLONE_DUPLICATE) {
+         if (LastDuplicate != CloneSlot) LEDFeedbackSequence(CloneSlot, 1, 0);
+         LastDuplicate = CloneSlot;
+     } else if (CloneOutcome == CLONE_WRITE_FAILED) {

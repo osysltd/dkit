@@ -7,14 +7,11 @@ Made for: an adapter with the ID `0bda:0179` (RTL8188ETV, 2.4 GHz).
 
 ## State
 
-- **Tested with the RTL8188ETV on the phone:** it finds networks, monitor mode works.
-- **Injection works:** of 200 test frames per channel the built-in Wi-Fi received
-  197 on channel 1 and 182 on channel 11.
+- See the [Wi-Fi qualification records](../../docs/qualification.md#wi-fi)
+  for the tested RTL8188ETV and coverage of the chipset variants.
 - The first build stopped the phone when the adapter was unplugged. The cause was a
   bug in the original driver, the patch corrects it (see Build). With the corrected
   module, unplugging works.
-- Droidian's "screen off power saver" breaks USB devices while the screen is off.
-  Turn it off, see the [main README](../../README.md#if-something-goes-wrong).
 - The driver is the version of the aircrack-ng project, made for monitor mode and
   injection.
 
@@ -22,19 +19,13 @@ Only test networks you own or are allowed to test.
 
 ## Install
 
-With a new Droidian: copy the folder `drivers` to `Download/droidian` on the
-phone before the installation, see the [main README](../../README.md). The
-installer adds the driver if it matches the kernel.
-
-In a running Droidian: [`tools/install.sh`](../../tools/install.sh)
-installs it together with the tools. Or only the driver, in this folder:
+See [USB driver installation](../README.md#install-usb-drivers) for Boot Manager and dkit.
+For manual installation, run from this directory:
 
 ```sh
 sudo install -D -m 644 8188eu.ko /usr/lib/modules/$(uname -r)/updates/8188eu.ko
 sudo depmod -a
 ```
-
-Then plug in the adapter. No restart is needed.
 
 | File | Goes to |
 |---|---|
@@ -42,17 +33,7 @@ Then plug in the adapter. No restart is needed.
 
 ## Use
 
-```sh
-ip link                          # the adapter is the new wlan or wlx device
-sudo nmcli device set <name> managed no
-sudo ip link set <name> down
-sudo iw dev <name> set type monitor
-sudo ip link set <name> up
-sudo aireplay-ng --test <name>   # does injection work?
-```
-
-With the tools installed, `mon on` does the same. The built-in Wi-Fi stays
-connected. If nothing appears: `sudo dmesg | tail -30`.
+Follow the [USB adapter instructions](../README.md#use-a-usb-adapter).
 
 ## Build
 
@@ -68,17 +49,13 @@ stops the phone if it is wrong. The original driver has many such places, the
 patch corrects them. It also aligns the station table to 8 bytes: the original
 code moves it by 4 bytes, and the kernel stops when it deletes a timer in it.
 
-On Debian (also in WSL), as root, from the root of the repository:
+Complete [toolchain preparation](../toolchain/README.md#prepare-for-an-individual-driver-build)
+and choose a [review directory](../toolchain/README.md#review-individual-usb-module-outputs).
+Run this from the repository root:
 
 ```sh
-bash drivers/toolchain/01-apt.sh
-bash drivers/toolchain/02-get.sh
-bash drivers/toolchain/03-unpack.sh
-bash drivers/wlan_8188eu/build/build.sh
+OUT=/absolute/path/to/review bash drivers/wlan_8188eu/build/build.sh
 ```
-
-`drivers/build-all.sh` builds all drivers at once. The version of the kernel is in
-[`../toolchain/kernel.sh`](../toolchain/kernel.sh).
 
 ## Files
 

@@ -8,31 +8,23 @@ Made for: ASUS USB-N13 (`0b05:1784`, RT3072, 2.4 GHz).
 
 ## State
 
-- **Tested with the ASUS USB-N13 on the phone:** it finds networks, monitor mode works.
-- **Injection works:** of 200 test frames per channel the built-in Wi-Fi received
-  185 on channel 1 and 188 on channel 11.
-- Droidian's "screen off power saver" breaks USB devices while the screen is off.
-  Turn it off, see the [main README](../../README.md#if-something-goes-wrong). This
-  adapter stopped answering (`Vendor Request ... error -110`) in tests before that.
+- See the [Wi-Fi qualification records](../../docs/qualification.md#wi-fi)
+  for the tested ASUS USB-N13 and its measured results.
+- If the adapter reports `Vendor Request ... error -110` when the screen
+  goes off, see the [USB recovery instructions](../../tools/apps/phone/README.md#troubleshooting).
 
 Only test networks you own or are allowed to test.
 
 ## Install
 
-With a new Droidian: copy the folder `drivers` to `Download/droidian` on the
-phone before the installation, see the [main README](../../README.md). The
-installer adds the driver if it matches the kernel.
-
-In a running Droidian: [`tools/install.sh`](../../tools/install.sh)
-installs it together with the tools. Or only the driver, in this folder:
+See [USB driver installation](../README.md#install-usb-drivers) for Boot Manager and dkit.
+For manual installation, run from this directory:
 
 ```sh
 sudo install -D -m 644 rt2800usb.ko /usr/lib/modules/$(uname -r)/updates/rt2800usb.ko
 sudo install -D -m 644 rt2870.bin /usr/lib/firmware/rt2870.bin
 sudo depmod -a
 ```
-
-Then plug in the adapter. No restart is needed.
 
 | File | Goes to |
 |---|---|
@@ -41,17 +33,7 @@ Then plug in the adapter. No restart is needed.
 
 ## Use
 
-```sh
-ip link                          # the adapter is the new wlan or wlx device
-sudo nmcli device set <name> managed no
-sudo ip link set <name> down
-sudo iw dev <name> set type monitor
-sudo ip link set <name> up
-sudo aireplay-ng --test <name>   # does injection work?
-```
-
-With the tools installed, `mon on` does the same. The built-in Wi-Fi stays
-connected. If nothing appears: `sudo dmesg | tail -30`.
+Follow the [USB adapter instructions](../README.md#use-a-usb-adapter).
 
 ## Build
 
@@ -63,17 +45,13 @@ these changes. Keep the whole checkout.
 The source is the driver `rt2800usb` of the kernel itself, which Droidian leaves out. The shared
 parts `rt2x00lib`, `rt2x00usb` and `rt2800lib` are linked into the one module.
 
-On Debian (also in WSL), as root, from the root of the repository:
+Complete [toolchain preparation](../toolchain/README.md#prepare-for-an-individual-driver-build)
+and choose a [review directory](../toolchain/README.md#review-individual-usb-module-outputs).
+Run this from the repository root:
 
 ```sh
-bash drivers/toolchain/01-apt.sh
-bash drivers/toolchain/02-get.sh
-bash drivers/toolchain/03-unpack.sh
-bash drivers/wlan_rt2800usb/build/build.sh
+OUT=/absolute/path/to/review bash drivers/wlan_rt2800usb/build/build.sh
 ```
-
-`drivers/build-all.sh` builds all drivers at once. The version of the kernel is in
-[`../toolchain/kernel.sh`](../toolchain/kernel.sh).
 
 ## Files
 

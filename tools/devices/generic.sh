@@ -21,3 +21,4 @@ SYSTEM_DISK=""
 CRASH_PARTITION=""
 ALWAYS_FAILED=""
 device_doctor() { :; }
+device_doctor_backup() { incomplete "Calibration backup check requires a Volla Phone X23"; }

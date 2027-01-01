@@ -23,8 +23,9 @@ ERRORS = {'read_not_permitted': 'NotPermitted', 'write_not_permitted': 'NotPermi
 
 
 class Server:
-    def __init__(self, bus, adapter, fixture, say=print):
+    def __init__(self, bus, adapter, fixture, say=print, *, disconnect_unknown=True):
         self.bus, self.adapter, self.fixture, self.say = bus, adapter, fixture, say
+        self.disconnect_unknown = disconnect_unknown
         self.paths, self.ends, self.strangers, self.held, self.known = {}, [], set(), 0, adapter.bonds()
         self.tree = self.build()
         fixture.changed = self.changed
@@ -105,8 +106,9 @@ class Server:
             self.say('  %s has %s' % (address, 'connected' if on else 'gone'))
         elif on:
             self.strangers.add(path)
-            self.say('  %s is not in the plan and was disconnected. If it is your test device, start again with this address.' % address)
-            self.bus.start(BLUEZ, path, DEVICE, 'Disconnect')
+            if self.disconnect_unknown:
+                self.say('  %s is not in the plan and was disconnected. If it is your test device, start again with this address.' % address)
+                self.bus.start(BLUEZ, path, DEVICE, 'Disconnect')
         else:
             self.strangers.discard(path)
 

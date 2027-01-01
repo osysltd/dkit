@@ -33,12 +33,13 @@ enum {UIDSize_Single,UIDSize_Double};
 #define LEDHook(a,b) ((void)0)
 static unsigned Reader14443CurrentCommand,CardCandidatesIdx,CardCandidates[2],stores,starts,inits,replies,config,uid_size;
 static struct {unsigned UIDSize;uint8_t UID[7];} CardCharacteristics;
-static bool Selected,identified;
+static bool Selected,identified,automatic;
 static char response[128];
 static bool Identify(uint8_t *buffer,uint16_t *bits) {(void)buffer;(void)bits;return identified;}
 void Reader14443AAppInit(void) {++inits;Selected=false;}
 void Reader14443ACodecStart(void) {++starts;}
 static void CodecReaderFieldStop(void) {}
+static bool StandaloneCloneMaySnapshot(void) {return !automatic;}
 static bool StandaloneCloneSave(int type,const uint8_t *uid,unsigned length,const uint8_t *image,unsigned size,uint8_t *slot) {
     assert(uid==CardCharacteristics.UID&&!image&&!size);++stores;config=type;uid_size=length;*slot=2;return true;
 }
@@ -53,7 +54,7 @@ CASES = r'''
 static void reset(unsigned type) {
     stores=starts=inits=replies=config=uid_size=0;response[0]=0;
     CardCandidatesIdx=1;CardCandidates[0]=type;CardCharacteristics.UIDSize=UIDSize_Single;
-    Reader14443CurrentCommand=Reader14443_Identify_Clone;Selected=true;identified=true;
+    Reader14443CurrentCommand=Reader14443_Identify_Clone;Selected=true;identified=true;automatic=false;
 }
 int main(void) {
     uint8_t buffer[256];
@@ -67,6 +68,10 @@ int main(void) {
             assert(stores==1&&replies==1&&uid_size==(size?7:4));
             assert(config==(type<=CardType_Infineon_MIFARE_Classic_1k?CONFIG_MF_CLASSIC_1K:CONFIG_MF_CLASSIC_4K)+size);
         }
+    reset(CardType_NXP_MIFARE_Classic_1k);automatic=true;process(buffer,0);
+    assert(!stores&&replies==1&&!strcmp(response,"Clone unsupported!"));
+    reset(CardType_NXP_MIFARE_Ultralight);automatic=true;process(buffer,0);
+    assert(Reader14443CurrentCommand==Reader14443_Clone_MF_Ultralight&&!stores&&starts==1);
     reset(99);CardCandidatesIdx=2;process(buffer,0);assert(!stores&&replies==1&&!strcmp(response,"Multiple possibilities, not clonable!"));
     reset(99);identified=false;process(buffer,0);assert(!stores&&!replies&&Reader14443CurrentCommand==Reader14443_Identify_Clone);
     return 0;

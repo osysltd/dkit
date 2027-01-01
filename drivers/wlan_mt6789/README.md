@@ -18,24 +18,9 @@ protected-management-frame paths. It does not change the monitor patch.
 
 ## What works
 
-Measured on the phone:
+See the [Wi-Fi qualification records](../../docs/qualification.md#wi-fi)
+for observed receive limits, monitor-mode restoration and the WPA3 checks.
 
-- monitor mode and channel changes on 2.4 and 5 GHz
-- `airodump-ng`, on one channel and on all of them
-- management frames, control frames on 5 GHz, and the WPA handshake (EAPOL)
-- switching back: normal Wi-Fi connects again after a few seconds, without a
-  restart
-
-With the WPA3 version patch, one reboot and one monitor-mode round trip passed on
-the X23 with Droidian 102 (2026-11-16), the pinned kernel and wpa_supplicant 2:2.11-7.
-The saved network connected using SAE, CCMP and PMF; it reconnected with the same
-profile after returning from monitor mode. This does not qualify every WPA3 access point.
-
-Limits:
-
-- On 2.4 GHz control frames are almost never received.
-- Fast data frames between other devices are mostly not received.
-- Some channel changes take about 5 seconds.
 - **No frame injection.** The driver has no path for sending raw frames from a
   monitor interface. An experiment that used its path for management frames gave
   no sign of a transmission; the cause was not found, and the code is not part of
@@ -45,9 +30,10 @@ Only listen to networks you own or are allowed to test.
 
 ## Install
 
-Copy the folder `drivers`, or only [`wlan_mt6789_monitor.ko`](wlan_mt6789_monitor.ko), to
-`Download/droidian` on the phone, next to the images, and install Droidian as
-described in the [main README](../../README.md). The installer compares the kernel
+For a new Droidian installation, include [`wlan_mt6789_monitor.ko`](wlan_mt6789_monitor.ko)
+under `Download/drivers/wlan_mt6789` as shown in the
+[installation guide](../../docs/install.md#3-copy-to-the-phone), or use the prepared bundle.
+The installer compares the kernel
 version of the module with that of `boot.img`. If they differ, it prints a
 warning and Droidian keeps the stock driver.
 
@@ -98,9 +84,7 @@ the whole checkout. Both entry points apply the same series and check file hashe
 Preparation uses private staging directories and the shared build lock. It
 extracts fresh verified headers and source, then replaces the prepared pair.
 An interrupted replacement is restored before the next preparation or build.
-A failed compiler or symbol check cannot publish an earlier module. The
-`--update` operation retains the original five modules until the complete new
-set has been written and checked; interrupted recovery keeps its evidence.
+A failed compiler or symbol check cannot publish an earlier module.
 
 `03-patch.sh` applies the complete manifest-ordered series and checks every
 intermediate file hash and exact hunk position before changing source files.
@@ -109,13 +93,11 @@ restore the affected files from verified pristine inputs after an interruption.
 The comparison output name `stock` instead requires verified pristine source;
 build it before applying patches, using a separate output from `monitor`.
 
-On Debian (also in WSL), as root, from this folder. The scripts work in
-`/root/x23` and need several GB there.
+Complete [toolchain preparation](../toolchain/README.md#prepare-for-an-individual-driver-build)
+first. Run the following in this driver directory. The stripped review module
+is written to `/root/x23/wlan_mt6789_monitor.ko`.
 
 ```sh
-bash ../toolchain/01-apt.sh
-bash ../toolchain/02-get.sh
-bash ../toolchain/03-unpack.sh
 bash build/01-tree.sh
 bash build/02-hdrs.sh
 bash build/03-patch.sh
@@ -126,16 +108,8 @@ tc/usr/lib/llvm-android-12.0-r416183b/bin/llvm-strip --strip-debug -o wlan_mt678
 sha256sum wlan_mt6789_monitor.ko
 ```
 
-`../build-all.sh` does all of this for all drivers and compares the results with the
-files in the repository.
-
-### Another kernel version
-
-Review `RELEASE` and `COMMIT` in [`../toolchain/kernel.sh`](../toolchain/kernel.sh)
-with the toolchain pins and driver manifests. Compare all drivers
-before approving replacement. An explicit `build-all.sh --update` requires that
-all five have the `vermagic` of the kernel and need nothing that the kernel does not
-export. If a patch no longer fits, it stops and shows where.
+For a kernel change or to compare all five modules, see the
+[aggregate driver build](../README.md#build-all-modules).
 
 ## Files
 

@@ -17,7 +17,9 @@ setup() { # ModemManager would send modem commands to it
 	local firmware
 	if firmware="$(folder firmware/chameleon-mini)"; then
 		mkdir -p /opt/chameleon-mini &&
-			cp "$firmware"/*.hex "$firmware"/*.eep "$firmware"/*.md "$firmware"/*.txt /opt/chameleon-mini/ || return 1
+			cp "$firmware"/Chameleon-Mini-DKIT.hex "$firmware"/Chameleon-Mini-DKIT.eep \
+				"$firmware"/*.md "$firmware"/*.txt /opt/chameleon-mini/ &&
+			rm -f /opt/chameleon-mini/Chameleon-Mini-{MifareDESFire,dkit}.{hex,eep} || return 1
 	fi
 	echo 'ATTRS{idVendor}=="16d0", ATTRS{idProduct}=="04b2", ENV{ID_MM_DEVICE_IGNORE}="1"' > "$RULE" &&
 		udevadm control --reload &&

@@ -1,0 +1,15 @@
+--- a/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
++++ b/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
+@@ -106,11 +106,11 @@
+ $(OBJDIR)/MifareClassic.o $(OBJDIR)/PicoPass.o: private C_FLAGS += $(UTILITY_PROLOGUES)
+ 
+ # Only control/utility units use link-time optimization.
+ mifare-desfire: CONTROL_LTO := -flto
+ mifare-desfire: LD_FLAGS += $(CONTROL_LTO)
+-$(OBJDIR)/Commands.o $(OBJDIR)/CommandLine.o $(OBJDIR)/Terminal.o \
++$(OBJDIR)/Commands.o $(OBJDIR)/Terminal.o \
+ $(OBJDIR)/XModem.o $(OBJDIR)/Button.o $(OBJDIR)/StandaloneClone.o \
+ $(OBJDIR)/Settings.o $(OBJDIR)/Configuration.o $(OBJDIR)/Map.o \
+ $(OBJDIR)/Log.o $(OBJDIR)/Memory.o $(OBJDIR)/Common.o $(OBJDIR)/LED.o \
+ $(OBJDIR)/Pin.o $(OBJDIR)/Random.o $(OBJDIR)/AntennaLevel.o \
+ $(OBJDIR)/LUFADescriptors.o: private C_FLAGS += $(CONTROL_LTO)

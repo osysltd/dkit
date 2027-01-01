@@ -63,7 +63,8 @@ class Reading(unittest.TestCase):
     def test_every_type_is_read_whole(self):
         for pages, answer, config in ((16, None, 'MF_ULTRALIGHT'), (20, version(3, 0x0B), 'MF_ULTRALIGHT_EV1_80B'),
                                       (41, version(3, 0x0E), 'MF_ULTRALIGHT_EV1_164B'), (135, version(4, 0x11), 'NTAG215'),
-                                      (45, version(4, 0x0F), None), (231, version(4, 0x13), None), (20, version(4, 0x0B), None)):
+                                      (45, version(4, 0x0F), 'NTAG213'), (231, version(4, 0x13), 'NTAG216'),
+                                      (20, version(4, 0x0B), None)):
             for loss in (0, 0.15):
                 card = Card(pages, answer, loss=loss)
                 card.select()

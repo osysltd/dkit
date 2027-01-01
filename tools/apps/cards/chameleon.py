@@ -6,6 +6,7 @@ from serial.tools import list_ports
 from lib import store
 from lib.cards import apdu, chlog, chameleon_device, chameleon_import, chameleon_logins, chameleon_sniff, classic_read, chameleon_slots, chameleon_capture as captures, desfire, desfire_image, emv, emv_image, emv_keys, iso_dep, key_lists, magic_uid, origins, profile_eligibility, ultralight
 from lib.cards.classic_read import SECTORS, clone_config
+from lib.cards import classic_credentials
 from lib.cards.lines import Line
 from lib.session import Session, closed
 
@@ -296,6 +297,68 @@ def store_slot(every, reader, config, dump, say, s=None):
             s.observe('slot.storage', None, scope='capture', source='chameleon', coverage='unavailable', reason='storage_pending')
         return None
 
+def read_classic_credentials(s=None):
+    filename = ask('Private Classic credential JSON file: ')
+    if not filename:
+        return
+    uid, sak, credentials = classic_credentials.load(filename)
+    ask('Hold the authorized MIFARE Classic card to the device and press Enter. ')
+    manager = slot_manager()
+    with manager.reader(s):
+        data, kinds, found, unread = classic_read.read_authorized(
+            check, read_blocks, uid, sak, credentials, print, Failed)
+        config = clone_config(sak, uid)
+        complete = (not unread and all(kind in ('read', 'reconstructed') for kind in kinds) and
+                    data.startswith(bytes.fromhex(uid)))
+        if complete:
+            try:
+                chameleon_import.validate(data, config)
+            except ValueError:
+                complete = False
+
+        folder = os.path.join(OUT, 'auto')
+        fields = {'uid': uid, 'sak': sak}
+        if not complete:
+            name, _ = captures.preserve(folder, 'mifare_classic', fields, session=s, data=data,
+                                        kinds=kinds, pending=False)
+            print('Partial capture saved on the phone: ' + name)
+            if s:
+                s.observe('slot.storage', None, scope='capture', source='chameleon',
+                          coverage='unavailable', reason='image_incomplete')
+        else:
+            name = captures.native(folder, 'mifare_classic', fields, data, s, data=data, kinds=kinds)
+            if not save_origins(name, data, kinds, 'chameleon_authorized') and s:
+                s.warn('origins_not_saved')
+            print('Verified image saved on the phone: ' + name)
+            configs = command('CONFIG=?').split(',')
+            free = [slot for slot, info in manager.inventory().items()
+                    if slot != 1 and info['config'] == 'NONE'] if config in configs else []
+            if free:
+                slot = min(free)
+                try:
+                    manager.write(slot, config, data)
+                except (Failed, OSError):
+                    print('Phone image preserved; the slot write did not complete.')
+                    if s:
+                        s.observe('slot.storage', None, scope='capture', source='chameleon',
+                                  coverage='unavailable', reason='storage_pending')
+                else:
+                    print('Saved and verified in slot %d.' % slot)
+                    if s:
+                        s.observe('slot.storage', True, scope='capture', source='chameleon')
+            else:
+                print('Slot storage is pending. A compatible empty slot is required.')
+                if s:
+                    s.observe('slot.storage', None, scope='capture', source='chameleon',
+                              coverage='unavailable', reason='storage_pending')
+        if s:
+            s.observe('classic.blocks_read', len(data) // 16 - len(unread), 'blocks',
+                      scope='card', requested=len(data) // 16, source='chameleon')
+            s.observe('classic.keys_known', len(found), 'keys', scope='sector_keys', source='key_check')
+    if not put_back(s, 'SETTING=1'):
+        raise Failed('could not return to reader slot 1')
+
+
 # ISO 14443-4, needs a firmware that waits long enough: 2026-12-28+Classic6 or newer. The
 # field stays on between two SEND, so the phone can send the blocks one by one.
 
@@ -505,14 +568,21 @@ def bank_card(card, uid, every, reader, say, s=None): # False if it is another c
 
 def keep_dump(kind, name, fields, config, dump, kinds, unit, size, every, reader, say, s=None, **more): # a read card: on the phone, then in a slot
     total, missing = len(dump) // size, sum('unread' in kinds[i:i + size] for i in range(0, len(dump), size))
-    path = captures.native(os.path.join(OUT, 'auto'), kind, fields, dump, s,
-                           coverage='partial' if missing else 'complete', data=dump, kinds=kinds, **more)
-    if not save_origins(path, dump, kinds, 'chameleon_auto') and s:
-        s.warn('origins_not_saved')
-    if config in command('CONFIG=?').split(','):
+    folder = os.path.join(OUT, 'auto')
+    if missing:
+        path, _ = captures.preserve(folder, kind, fields, session=s, data=dump, kinds=kinds, pending=False, **more)
+        where = 'phone capture only because some pages could not be read'
+        if s:
+            s.observe('slot.storage', None, scope='capture', source='chameleon',
+                      coverage='unavailable', reason='image_incomplete')
+    else:
+        path = captures.native(folder, kind, fields, dump, s, data=dump, kinds=kinds, **more)
+        if not save_origins(path, dump, kinds, 'chameleon_auto') and s:
+            s.warn('origins_not_saved')
+    if not missing and config in command('CONFIG=?').split(','):
         slot = store_slot(every, reader, config, dump, say, s)
         where = 'slot %d as %s' % (slot, config) if slot is not None else 'slot storage pending'
-    else:
+    elif not missing:
         where = 'no slot: this firmware has no %s' % (config or 'emulation of this type')
         if s:
             s.observe('slot.storage', None, scope='capture', source='chameleon', coverage='unavailable', reason='no_config')
@@ -717,6 +787,7 @@ def build_menu(configs): # only the items that the firmware on this device can d
     if reader:
         items.append(('auto: read, clone and log cards', auto))
         items.append(('auto with full private APDU diagnostics', lambda: auto(True)))
+        items.append(('read a MIFARE Classic card with supplied sector credentials', read_classic_credentials))
     items += [('another slot', choose_slot), ('card type of this slot', choose_type),
               ('save the card to a file', save_card), ('load a card from a file', load_card),
               ('recover an interrupted slot update', recover_slot)]
@@ -751,7 +822,8 @@ def main():
             if not n.isdigit() or not 1 <= int(n) <= len(menu):
                 raise Failed('there is no ' + n)
             action = menu[int(n) - 1][1]
-            if action in (save_card, show_logins, check_keys, change_uid, live_sniff, device_log):
+            if action in (save_card, show_logins, check_keys, change_uid, live_sniff, device_log,
+                          read_classic_credentials):
                 with Session('rfid', 'chameleon', OUT, required=True) as s:
                     s.know('adapter_model', 'Chameleon', 'usb_id')
                     s.know('firmware_version', command('VERSION?'), 'device_answer')

@@ -1,0 +1,12 @@
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,9 @@
++nfcd (2+z2+1.2.6+x23.3) unstable; urgency=medium
++
++  * Expose ISO 15693 targets and polling metadata over D-Bus.
++
++ -- X23 build <root@localhost>  Thu, 31 Dec 2026 12:00:00 +0000
++
+ nfcd (2+z2+1.2.6+x23.2) unstable; urgency=medium
+ 
+   * Enforce exclusive AID ownership for local host applications.

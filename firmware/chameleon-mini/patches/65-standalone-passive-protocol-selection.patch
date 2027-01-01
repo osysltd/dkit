@@ -1,0 +1,219 @@
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -8,17 +8,85 @@
+ #include "../Memory.h"
+ #include "../Codec/Codec.h"
+ #include "Application.h"
+ #include "../Button.h"
+ #include "../LED.h"
++#ifdef ENABLE_STANDALONE_AUTO_SNIFF
++#include "../Log.h"
++#endif
+ #include "../Terminal/CommandLine.h"
+ #include <stdio.h>
+ #include <string.h>
+ 
+ enum { CLONE_WAITING, CLONE_SAVED, CLONE_DUPLICATE, CLONE_WRITE_FAILED };
+ static uint8_t CloneOutcome, CloneSlot, LastDuplicate, AutoTicks, ReadTicks;
+ static bool CloneRunning, Automatic, CardSeen, FullIndicated, ClonePartial;
++
++#ifdef ENABLE_STANDALONE_AUTO_SNIFF
++static ConfigurationEnum SniffMode;
++static LogModeEnum PreviousLogMode;
++static uint8_t ProbeTicks, SniffHostHold;
++static bool SniffLocked;
++
++static bool OwnsSniffer(void) {
++    return SniffMode != CONFIG_NONE && GlobalSettings.ActiveSettingIdx == 0 &&
++           GlobalSettings.ActiveSettingPtr->Configuration == SniffMode;
++}
++
++static void StopSniffer(void) {
++    if (SniffMode == CONFIG_NONE) return;
++    if (OwnsSniffer()) ConfigurationSetByIdForClone(CONFIG_ISO14443A_READER);
++    LogSRAMToFRAM();
++    LogSetModeById(PreviousLogMode);
++    SniffMode = CONFIG_NONE;
++}
++
++bool StandaloneSniffProbing(ConfigurationEnum Mode) {
++    return SniffMode == Mode && !SniffLocked && OwnsSniffer();
++}
++
++static void LogProbe(char Protocol) {
++    static const char Message[] PROGMEM = "AUTO sniff ? partial";
++    char Record[sizeof(Message)];
++    strcpy_P(Record, Message);
++    Record[11] = Protocol;
++    LogSetModeById(LOG_MODE_MEMORY);
++    LogEntry(LOG_INFO_GENERIC, Record, sizeof(Record) - 1);
++}
++
++void StandaloneSniffLock(void) {
++    SniffLocked = true;
++    LogProbe(SniffMode == CONFIG_VICINITY_SNIFF ? 'V' : 'A');
++}
++
++static void SelectSniffer(ConfigurationEnum Mode) {
++    SniffMode = Mode;
++    ProbeTicks = 2;
++    ConfigurationSetByIdForClone(Mode);
++}
++
++/* The passive codecs share timers. Discard frames from unconfirmed probe windows. */
++static bool SniffTick(bool FieldPresent) {
++    if (SniffHostHold) --SniffHostHold;
++    if (SniffMode != CONFIG_NONE) {
++        if (!FieldPresent || !OwnsSniffer()) StopSniffer();
++        else if (!SniffLocked && --ProbeTicks == 0)
++            SelectSniffer(SniffMode == CONFIG_ISO14443A_SNIFF ?
++                          CONFIG_VICINITY_SNIFF : CONFIG_ISO14443A_SNIFF);
++        return true;
++    }
++    if (!FieldPresent || SniffHostHold || GlobalSettings.ActiveSettingIdx ||
++            GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER ||
++            CommandLineIsBusy() || ButtonIsPressed() || LogMemFree() < 48) return false;
++    PreviousLogMode = GlobalSettings.ActiveSettingPtr->LogMode;
++    SniffLocked = false;
++    SelectSniffer(CONFIG_ISO14443A_SNIFF);
++    LogProbe('?');
++    LogSetModeById(LOG_MODE_OFF);
++    return true;
++}
++#endif
+ 
+ static bool HasFreeSlot(void) {
+     for (uint8_t Slot = 1; Slot < SETTINGS_COUNT; Slot++)
+         if (GlobalSettings.Settings[Slot].Configuration == CONFIG_NONE && MemorySettingIsErased(Slot))
+             return true;
+@@ -64,10 +132,14 @@
+     }
+     Automatic = false;
+ }
+ 
+ void StandaloneCloneYieldToHost(void) {
++#ifdef ENABLE_STANDALONE_AUTO_SNIFF
++    SniffHostHold = 10;
++    StopSniffer();
++#endif
+     /* Bytes without DTR get a polling interval to assemble the command line. */
+     AutoTicks = 0;
+     if (Automatic) {
+         CommandLinePendingTaskCancel();
+         CloneRunning = Automatic = false;
+@@ -78,10 +150,16 @@
+     if (CloneRunning) {
+         /* Bound standalone work even when the terminal timeout is disabled. */
+         if (++ReadTicks == 50) CommandLinePendingTaskBreak();
+         return;
+     }
++#ifdef ENABLE_STANDALONE_AUTO_SNIFF
++    if (SniffTick(FieldPresent)) {
++        AutoTicks = 0;
++        return;
++    }
++#endif
+     if (++AutoTicks < 10) return;
+     AutoTicks = 0;
+     if (FieldPresent || GlobalSettings.ActiveSettingIdx ||
+             GlobalSettings.ActiveSettingPtr->Configuration != CONFIG_ISO14443A_READER ||
+             CommandLineIsBusy() || ButtonIsPressed() || LEDFeedbackTicks)
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.h
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.h
+@@ -3,10 +3,14 @@
+ #include "../Configuration.h"
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+ void StandaloneCloneTask(void);
+ void StandaloneCloneTick(bool FieldPresent);
+ void StandaloneCloneYieldToHost(void);
++#ifdef ENABLE_STANDALONE_AUTO_SNIFF
++bool StandaloneSniffProbing(ConfigurationEnum Mode);
++void StandaloneSniffLock(void);
++#endif
+ bool StandaloneCloneBegin(void);
+ void StandaloneCloneObserve(bool Present);
+ bool StandaloneCloneSave(ConfigurationEnum config, const uint8_t *uid,
+                          uint8_t uid_length, const uint8_t *image,
+                          uint16_t image_length, uint8_t *stored_slot);
+--- a/Firmware/Chameleon-Mini/Codec/SniffISO14443-2A.c
++++ b/Firmware/Chameleon-Mini/Codec/SniffISO14443-2A.c
+@@ -6,10 +6,14 @@
+ //
+ 
+ #include "SniffISO14443-2A.h"
+ 
+ #include "Reader14443-2A.h"
++#ifdef ENABLE_STANDALONE_AUTO_SNIFF
++#include "../Application/StandaloneClone.h"
++#include "../Application/ISO14443-3A.h"
++#endif
+ #include "Codec.h"
+ #include "../System.h"
+ #include "../Application/Application.h"
+ #include "LEDHook.h"
+ #include "Terminal/Terminal.h"
+@@ -564,10 +568,16 @@
+         bool overflow = Flags.ReaderOverflow || bits > SNIFF_BUFFER_BITS;
+         if (bits > SNIFF_BUFFER_BITS) bits = SNIFF_BUFFER_BITS;
+         if (overflow || (bits + 7) / 8 > 255) {
+             LogSniffDiagnostic('R', CodecBuffer, bits, overflow, false);
+         } else {
++#ifdef ENABLE_STANDALONE_AUTO_SNIFF
++            if (StandaloneSniffProbing(CONFIG_ISO14443A_SNIFF) &&
++                    ((bits == 7 && (CodecBuffer[0] == 0x26 || CodecBuffer[0] == 0x52)) ||
++                    (bits >= 24 && bits % 8 == 0 && ISO14443ACheckCRCA(CodecBuffer, bits / 8 - 2))))
++                StandaloneSniffLock();
++#endif
+             LogEntry(LOG_INFO_CODEC_SNI_READER_DATA, CodecBuffer, (bits + 7) / 8);
+             LEDHook(LED_CODEC_RX, LED_PULSE);
+             SniffTrafficSource = TRAFFIC_READER;
+             ApplicationProcess(CodecBuffer, bits);
+         }
+--- a/Firmware/Chameleon-Mini/Codec/ISO15693.c
++++ b/Firmware/Chameleon-Mini/Codec/ISO15693.c
+@@ -24,10 +24,13 @@
+  *      the state machine will be stuck in LOADMOD_WAIT state, not outputting any data.
+  *      The ISR will now be invoked every 32 carrier pulses (see ISO15693-2:2006, section 8.2), even when waiting for data.
+  */
+ 
+ #include "ISO15693.h"
++#ifdef ENABLE_STANDALONE_AUTO_SNIFF
++#include "../Application/StandaloneClone.h"
++#endif
+ #include "../System.h"
+ #include "../Application/Application.h"
+ #include "LEDHook.h"
+ #include "AntennaLevel.h"
+ #include "Reader15693.h"
+@@ -638,10 +641,16 @@
+         Listening = (ByteCount || Flags.SlotMarker) && !Flags.InvalidFrame;
+         if (Flags.InvalidFrame)
+             SniffPartial('R');
+         if (ByteCount) {
+             LEDHook(LED_CODEC_RX, LED_PULSE);
++#ifdef ENABLE_STANDALONE_AUTO_SNIFF
++            if (!Flags.InvalidFrame && ByteCount >= ISO15693_MIN_FRAME_SIZE &&
++                    StandaloneSniffProbing(CONFIG_VICINITY_SNIFF) &&
++                    ISO15693CheckCRC(CodecBuffer, ByteCount - ISO15693_CRC16_SIZE))
++                StandaloneSniffLock();
++#endif
+             LogEntry(LOG_INFO_CODEC_SNI_READER_DATA, CodecBuffer, ByteCount);
+         }
+         if (!Listening)
+             StartISO15693Demod();
+     } else if (Listening) {
+--- a/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
++++ b/Firmware/Chameleon-Mini/BuildScripts/custom_build_targets.mk
+@@ -84,11 +84,11 @@
+ 				-DCONFIG_ISO14443A_READER_SUPPORT    \
+ 				-DCONFIG_EMV_REPLAY_SUPPORT         \
+ 				-DCONFIG_ISO15693_SUPPORT           \
+ 				-DCONFIG_ICLASS_SUPPORT             \
+ 				-DCONFIG_VICINITY_SNIFF_SUPPORT
+-mifare-desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1 -finline-small-functions -DSLOT1_WITHOUT_MEMORY
++mifare-desfire: EXTRA_CONFIG_SETTINGS:=-DMEMORY_LIMITED_TESTING=1 -finline-small-functions -DSLOT1_WITHOUT_MEMORY -DENABLE_STANDALONE_AUTO_SNIFF
+ mifare-desfire: TARGET_CUSTOM_BUILD_NAME:=MifareDESFire
+ mifare-desfire: CONFIG_SETTINGS:=$(SUPPORTED_TAGS_BUILD) -DDEFAULT_CONFIGURATION=CONFIG_NONE $(EXTRA_CONFIG_SETTINGS)
+ mifare-desfire: custom-build
+ 
+ desfire-dev: FLASH_DATA_SIZE_CONST:=08000 # Four settings (save some space): 4 * 0x2000

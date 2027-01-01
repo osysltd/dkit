@@ -19,7 +19,7 @@ wrong() { echo "ERROR: $*" >&2; exit 2; }
 known() { case " $GROUPS_OF_TESTS " in *" $1 "*) [ -n "$1" ];; *) return 1;; esac; }
 
 # --- what is there: a test in the wrong place would never run, so it stops everything
-FOUND="$(find . -mindepth 1 \( -name '.*' -o -name __pycache__ \) -prune -o -printf '%y %P\n' | LC_ALL=C sort)" || wrong "the tests cannot be read"
+FOUND="$(find . -mindepth 1 \( -path ./fixtures -o -name '.*' -o -name __pycache__ \) -prune -o -printf '%y %P\n' | LC_ALL=C sort)" || wrong "the tests cannot be read"
 TESTS=()
 while IFS=' ' read -r kind path; do
 	name="${path##*/}"

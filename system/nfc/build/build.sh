@@ -134,7 +134,7 @@ tests() { # on copies of the built sources, each test program by itself
 	local p
 	[ -e "$W/complete" ] || { echo "there is no complete build" >&2; return 1; }
 	rm -rf "${B:?}/test"; mkdir -p "$L" "$W/test" "$B/test"
-	for p in libnfcdef libncicore nfcd; do
+	for p in libnfcdef libncicore nfcd libnciplugin; do
 		cp -a "$W/$p" "$B/test/"
 		sed -n "s/.*-C \([a-z0-9_]*\) \$\*/$p \1/p" "$W/$p/unit/Makefile"
 	done > "$B/test/list"

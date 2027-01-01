@@ -1,0 +1,98 @@
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.c
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.c
+@@ -23,11 +23,11 @@
+ 
+ #ifdef ENABLE_STANDALONE_AUTO_SNIFF
+ static ConfigurationEnum SniffMode;
+ static LogModeEnum PreviousLogMode;
+ static uint8_t ProbeTicks, SniffHostHold;
+-static bool SniffLocked;
++static bool SniffLocked, SniffManual;
+ 
+ static bool OwnsSniffer(void) {
+     return SniffMode != CONFIG_NONE && GlobalSettings.ActiveSettingIdx == 0 &&
+            GlobalSettings.ActiveSettingPtr->Configuration == SniffMode;
+ }
+@@ -36,10 +36,11 @@
+     if (SniffMode == CONFIG_NONE) return;
+     if (OwnsSniffer()) ConfigurationSetByIdForClone(CONFIG_ISO14443A_READER);
+     LogSRAMToFRAM();
+     LogSetModeById(PreviousLogMode);
+     SniffMode = CONFIG_NONE;
++    SniffManual = false;
+ }
+ 
+ bool StandaloneSniffProbing(ConfigurationEnum Mode) {
+     return SniffMode == Mode && !SniffLocked && OwnsSniffer();
+ }
+@@ -62,15 +63,26 @@
+     SniffMode = Mode;
+     ProbeTicks = 2;
+     ConfigurationSetByIdForClone(Mode);
+ }
+ 
++void StandaloneSniffSelect(void) {
++    ConfigurationEnum Mode = GlobalSettings.ActiveSettingPtr->Configuration == CONFIG_ISO14443A_SNIFF ?
++                             CONFIG_VICINITY_SNIFF : CONFIG_ISO14443A_SNIFF;
++    StopSniffer();
++    PreviousLogMode = GlobalSettings.ActiveSettingPtr->LogMode;
++    SniffManual = SniffLocked = true;
++    LogSetModeById(LOG_MODE_MEMORY);
++    SelectSniffer(Mode);
++    LEDFeedback(true, Mode == CONFIG_ISO14443A_SNIFF ? 1 : 2);
++}
++
+ /* The passive codecs share timers. Discard frames from unconfirmed probe windows. */
+ static bool SniffTick(bool FieldPresent) {
+     if (SniffHostHold) --SniffHostHold;
+     if (SniffMode != CONFIG_NONE) {
+-        if (!FieldPresent || !OwnsSniffer()) StopSniffer();
++        if ((!SniffManual && !FieldPresent) || !OwnsSniffer()) StopSniffer();
+         else if (!SniffLocked && --ProbeTicks == 0)
+             SelectSniffer(SniffMode == CONFIG_ISO14443A_SNIFF ?
+                           CONFIG_VICINITY_SNIFF : CONFIG_ISO14443A_SNIFF);
+         return true;
+     }
+--- a/Firmware/Chameleon-Mini/Application/StandaloneClone.h
++++ b/Firmware/Chameleon-Mini/Application/StandaloneClone.h
+@@ -4,10 +4,11 @@
+ #ifdef CONFIG_ISO14443A_READER_SUPPORT
+ void StandaloneCloneTask(void);
+ void StandaloneCloneTick(bool FieldPresent);
+ void StandaloneCloneYieldToHost(void);
+ #ifdef ENABLE_STANDALONE_AUTO_SNIFF
++void StandaloneSniffSelect(void);
+ bool StandaloneSniffProbing(ConfigurationEnum Mode);
+ void StandaloneSniffLock(void);
+ #endif
+ bool StandaloneCloneBegin(void);
+ bool StandaloneCloneMaySnapshot(void);
+--- a/Firmware/Chameleon-Mini/Button.c
++++ b/Firmware/Chameleon-Mini/Button.c
+@@ -5,10 +5,11 @@
+ #include "Memory.h"
+ #include "Map.h"
+ #include "Configuration.h"
+ #include "Terminal/CommandLine.h"
+ #include "Application/Application.h"
++#include "Application/StandaloneClone.h"
+ 
+ #define BUTTON_PORT     	PORTA
+ #define BUTTON_L			PIN5_bm
+ #define BUTTON_R			PIN6_bm
+ #define BUTTON_L_PINCTRL	PIN5CTRL
+@@ -194,11 +195,13 @@
+             LEDFeedback(true, 1);
+             break;
+ 
+         case BUTTON_ACTION_LEFT_SHORT:
+             if (!GlobalSettings.ActiveSettingIdx) {
+-                CommandExecute("CLONE");
++#ifdef ENABLE_STANDALONE_AUTO_SNIFF
++                StandaloneSniffSelect();
++#endif
+             } else {
+                 MemoryRecall();
+                 ApplicationReset();
+                 LEDFeedback(true, GlobalSettings.ActiveSettingIdx + 1);
+             }

@@ -2,7 +2,7 @@
 import argparse
 import json
 import time
-from lib.cards import apdu, application_read, capture, document_read, ndef, acquisition, reader as card_reader, type4, type4_reader
+from lib.cards import apdu, application_read, capture, document_read, ndef, acquisition, phone_tags, reader as card_reader, type4, type4_reader
 
 
 class Parser(argparse.ArgumentParser):
@@ -13,11 +13,11 @@ class Parser(argparse.ArgumentParser):
 def options(arguments, operation):
     parser = Parser(prog='dkit cards ' + operation)
     parser.add_argument('--backend', required=True, choices=('nfcd', 'pcsc', 'chameleon'))
-    parser.add_argument('--profile', required=True, choices=('type4', 'emv', 'desfire', 'document'))
+    parser.add_argument('--profile', required=True, choices=('type4', 'emv', 'desfire', 'document') + phone_tags.PROFILES)
     parser.add_argument('--reader')
     parser.add_argument('--port')
     parser.add_argument('--seconds', type=int, default=30)
-    parser.add_argument('--max-exchanges', type=int, default=64)
+    parser.add_argument('--max-exchanges', type=int)
     parser.add_argument('--allow-state-change', action='store_true', help='allow the declared EMV GPO read phase')
     parser.add_argument('--directory', choices=('ppse', 'pse'), default=None)
     parser.add_argument('--allow-sensitive-read', action='store_true', help='consent to private document data acquisition')
@@ -28,10 +28,19 @@ def options(arguments, operation):
     parser.add_argument('--json', action='store_true')
     result = parser.parse_args(arguments)
     result.operation = operation
+    if result.max_exchanges is None:
+        result.max_exchanges = 512 if result.profile == 'type5' else 64
     if not 1 <= result.seconds <= 120:
         raise ValueError('read duration must be 1..120 seconds')
     if not 1 <= result.max_exchanges <= apdu.HARD_EXCHANGES:
         raise ValueError('exchange limit must be 1..4096')
+    if result.profile in phone_tags.PROFILES:
+        if result.backend != 'nfcd':
+            raise ValueError('this profile requires the built-in nfcd reader')
+        if result.profile == 'auto' and operation != 'inspect':
+            raise ValueError('use automatic inspect or choose an explicit read profile')
+        if result.full:
+            raise ValueError('raw APDU diagnostics require an APDU-based profile')
     if result.profile == 'emv' and operation == 'read' and not result.allow_state_change:
         raise ValueError('EMV read sends GPO and requires --allow-state-change')
     if result.allow_state_change and (result.profile != 'emv' or operation != 'read'):
@@ -50,6 +59,8 @@ def options(arguments, operation):
 
 
 def finish(options, folder, result, message=None, problem=None, *, selected=False, absence=None):
+    if options.profile in phone_tags.PROFILES:
+        return phone_tags.unavailable(options, folder, result, absence or 'no_tag', timeout=True)
     if options.profile == 'document':
         return document_read.absent(options, folder, result, absence or 'no_application')
     if options.profile != 'type4':
@@ -110,15 +121,21 @@ def nfcd(options, folder, record, here, sender, interrupted):
     summary = None
     try:
         with record() as result:
+            present_without_tag = False
             while time.monotonic() < deadline:
-                _, tags = here()
+                present, tags = here()
                 if len(tags) > 1:
                     raise RuntimeError('more than one NFC tag is present; remove the unintended tags')
                 if tags:
                     break
+                present_without_tag |= bool(present)
                 time.sleep(.1)
             else:
-                summary = finish(options, folder, result, absence='no_tag')
+                if options.profile == 'auto' and present_without_tag:
+                    summary = phone_tags.unavailable(options, folder, result, 'present_without_tag',
+                                                     details={'technology': 'unknown', 'protocol': 'unknown', 'presence': True})
+                else:
+                    summary = finish(options, folder, result, absence='no_tag')
             if summary is None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -127,8 +144,11 @@ def nfcd(options, folder, record, here, sender, interrupted):
                                                exchanges=options.max_exchanges), parent=apdu.CURRENT_BUDGET.get())
                 token = apdu.CURRENT_BUDGET.set(budget)
                 try:
-                    with card_reader.journal(options, result, folder):
-                        summary = exchange(options, folder, result, sender(tags[0]), interrupted)
+                    if options.profile in phone_tags.PROFILES:
+                        summary = phone_tags.exchange(options, folder, result, tags[0])
+                    else:
+                        with card_reader.journal(options, result, folder):
+                            summary = exchange(options, folder, result, sender(tags[0]), interrupted)
                 finally:
                     apdu.CURRENT_BUDGET.reset(token)
     except BaseException as error:

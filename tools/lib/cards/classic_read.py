@@ -68,11 +68,55 @@ def trailer_origins(read, keyA, keyB): # one kind for each byte of the last bloc
 
 def read(check, read_blocks, uid, sectors, keys, say, failed): # the dump, where each byte is from, the found keys and the unread block numbers
     say('MIFARE Classic, %d sectors. Looking for keys and reading.' % sectors)
+    found = {}
+
+    def supplied(sector):
+        return sector_keys(check, sector, keys, found, uid, failed)
+
+    return read_with_keys(read_blocks, sectors, supplied, found, say, show_keys=True)
+
+
+def read_authorized(check, read_blocks, uid, sak, credentials, say, failed):
+    found = {}
+
+    def on_card(answer):
+        if len(answer) != 3 or answer[0] != uid or answer[1] != sak:
+            raise failed('the card no longer matches the credential file')
+        return answer[2]
+
+    def verify_card():
+        on_card(check(0x60, 0, ()))
+
+    def supplied(sector):
+        keys = credentials.get(sector, {})
+        first, _ = sector_block(sector)
+        for label, kind in (('A', 0x60), ('B', 0x61)):
+            if label in keys:
+                verify_card()
+                key = keys[label]
+                result = on_card(check(kind, first, (key,)))
+                if result == '0':
+                    found[sector, label] = key
+                elif result != 'NONE':
+                    raise failed('invalid credential authentication response')
+        return found.get((sector, 'A')), found.get((sector, 'B'))
+
+    def guarded_read(first, count, kind, key):
+        verify_card()
+        blocks = read_blocks(first, count, kind, key)
+        verify_card()
+        return blocks
+
+    verify_card()
+    return read_with_keys(guarded_read, SECTORS[sak], supplied, found, say, show_keys=False)
+
+
+def read_with_keys(read_blocks, sectors, supplied, found, say, *, show_keys):
     dump, kinds = bytearray(dump_size(sectors)), []
-    found, unread = {}, []
+    unread = []
     for sector in range(sectors):
         first, count = sector_block(sector)
-        keyA, keyB = sector_keys(check, sector, keys, found, uid, failed)
+        keyA, keyB = supplied(sector)
         blocks = read_sector(read_blocks, first, count, keyA, keyB) if (keyA or keyB) else [None] * count
         missing = []
         for b, block in enumerate(blocks):
@@ -93,7 +137,10 @@ def read(check, read_blocks, uid, sectors, keys, say, failed): # the dump, where
             kinds += ['unread' if block is None else 'read'] * 16
         kinds += trailer_origins(blocks[-1], keyA, keyB)
         gaps = ', blocks %s stay zero' % ' '.join(map(str, missing)) if missing else ''
-        say(Line('  sector %2d: key A %s, key B %s%s' % (sector,
-            keyA.hex().upper() if keyA else '-', keyB.hex().upper() if keyB else '-', gaps),
-            '  sector %2d: key A %s, key B %s%s' % (sector, 'known' if keyA else '-', 'known' if keyB else '-', gaps)))
+        summary = '  sector %2d: key A %s, key B %s%s' % (sector, 'known' if keyA else '-', 'known' if keyB else '-', gaps)
+        if show_keys:
+            say(Line('  sector %2d: key A %s, key B %s%s' % (sector,
+                keyA.hex().upper() if keyA else '-', keyB.hex().upper() if keyB else '-', gaps), summary))
+        else:
+            say(summary)
     return bytes(dump), kinds, found, unread

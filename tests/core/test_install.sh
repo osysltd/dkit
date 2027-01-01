@@ -14,7 +14,7 @@ stage_from() { # folder tools, tools: with the functions of the installer. $T/wo
 all="$(find "$ALL_SRC/apps" -name '*.sh' | sed 's/.*\///; s/\.sh$//')"
 is "all tools" "$(stage_from "$ALL_SRC" $all)" ""
 expected="$( (cd "$ALL_SRC" && ls -1 dkit.sh devices/*.sh lib/*.sh lib/*.py lib/bluetooth/*.py lib/cards/*.py lib/reports/*.py; find lib/cards -maxdepth 1 -name '*.so' -type f; echo version
-	find apps -name __pycache__ -prune -o -type f -print) | LC_ALL=C sort)"
+	find apps -name __pycache__ -prune -o -type f ! -name README.md -print) | LC_ALL=C sort)"
 is "exactly the files for the phone" "$(cd "$T/work/new" && find . -type f | sed 's/^\.\///' | LC_ALL=C sort)" "$expected"
 for f in $expected; do [ "$f" = version ] || cmp "$ALL_SRC/$f" "$T/work/new/$f" || is "$f is the same" no yes; done
 is "rights" "$(cd "$T/work/new" && find . \( -type d ! -perm 755 \) -o \( -type f ! -path ./dkit.sh ! -perm 644 \) | wc -l) $(stat -c %a "$T/work/new/dkit.sh")" "0 755"
@@ -62,7 +62,15 @@ printf '#!/bin/sh\nexit 1\n' > "$T/stub/sha256sum"; chmod +x "$T/stub/sha256sum"
 is "no checksum" "$(PATH="$T/stub:$PATH"; stage_from "$T/src" reports)" "DIE cannot write the version"; rm "$T/stub/sha256sum"
 
 # --- the installer
-installer reports; is "the first tool" "$? $(there)" "0 phone/reports"; is "its icon" "$(cd "$ICONS_AT" && find . -type f | sort | paste -sd ' ')" "./applications/dkit-reports.desktop ./icons/dkit/reports.svg"
+(umask 077; installer reports)
+is "the first tool" "$? $(there)" "0 phone/reports"
+is "its icon" "$(cd "$ICONS_AT" && find . -type f | sort | paste -sd ' ')" "./applications/dkit-reports.desktop ./icons/dkit/reports.svg"
+is "a private umask leaves the desktop entry and icon paths public" \
+	"$(stat -c %a "$ICONS_AT" "$ICONS_AT/applications" "$ICONS_AT/icons" "$ICONS_AT/icons/dkit" | paste -sd ' ')" \
+	"755 755 755 755"
+is "a private umask leaves the completion paths public" \
+	"$(stat -c %a "$ICONS_AT/bash-completion" "$ICONS_AT/bash-completion/completions" | paste -sd ' ')" \
+	"755 755"
 is "the commands" "$(readlink "$BIN/dkit") $(readlink "$BIN/mon")" "$DEST/dkit.sh $DEST/dkit.sh"
 is "the Tab key" "$(readlink "$ICONS_AT/bash-completion/completions/dkit") $(readlink "$ICONS_AT/bash-completion/completions/mon")" "$DEST/lib/completion.sh $DEST/lib/completion.sh"
 has "the icon starts it by its name" "^Exec=kgx -- $BIN/dkit reports\$" "$ICONS_AT/applications/dkit-reports.desktop"
@@ -70,7 +78,9 @@ drop=(); [ "$(id -u)" != 0 ] || { chmod 755 "$T"; drop=(setpriv --reuid=65534 --
 is "it runs with nothing else, as a user, from another folder" "$(cd / && "${drop[@]}" env OUT="$T/none" python3 -I -B "$DEST/apps/phone/reports.py" list 2>&1 | cut -c 1-20)" "There are no records"
 installer crash smart-card nmap nmap; is "more tools" "$? $(there)" "0 cards/smart-card network/nmap phone/crash phone/reports"
 has "the service has the path" "^ExecStart=/usr/bin/python3 $DEST/apps/phone/crash.py save\$" "$UNIT"; has "the reader, too" "^Environment=LD_PRELOAD=$DEST/apps/cards/smart-card.so\$" "$SHIM"
-has "settings" "^systemctl enable -q dkit-crash.service" "$T/log"; has "packages once" "^apt-get -y .* bash-completion iw less pcscd .* nmap\$" "$T/log"
+has "settings" "^systemctl enable -q dkit-crash.service" "$T/log"
+has "packages use the normal automatic APT install" "^apt-get -y install --no-install-recommends bash-completion iw less pcscd .* nmap\$" "$T/log"
+is "APT installs once without a separate simulation" "$(grep -c '^apt-get .*install' "$T/log")" 1
 installer; is "all tools" "$? $(there | wc -w)" "0 $(wc -w <<< "$SOME")"
 installer --remove; is "removed" "$? $(find "$T/sys" ! -type d | wc -l) $(ls -d "$ICONS_AT/bash-completion" 2>/dev/null)" "0 0 "; is "recordings stay" "$(cat "$T/home/dkit-data/card.bin")" secret
 
@@ -110,6 +120,11 @@ mv "$T/src/apps" "$T/apps"; mkdir "$T/src/apps"; unchanged "an empty repository"
 mkdir -p "$T/sys/run/dkit"; printf 'boot\t%s\nowner\tmanual\n' "$(cat /proc/sys/kernel/random/boot_id)" > "$T/sys/run/dkit/wifi"
 before="$(state)"; installer --remove; is "not removed while Wi-Fi is changed" "$? $([ "$before" = "$(state)" ] && echo same)" "1 same"
 rm "$T/sys/run/dkit/wifi"
+(export APT_PLAN='Remv old-runtime [1]'; installer reports)
+is "APT removals install tools without a terminal or input" "$? $(tail -n 1 "$DEST/apps/phone/reports.py")" "0 # newer"
+is "APT removal plan needs only one install call" "$(grep -c '^apt-get .*install' "$T/log")" 1
+has "APT removals are automatically accepted" '^apt-get -y install --no-install-recommends ' "$T/log"
+has "APT displays the removal plan" '^Remv old-runtime ' "$T/out"
 
 # A Git update installs the current names and retires the old managed paths.
 mkdir -p "$T/src/apps/wifi"

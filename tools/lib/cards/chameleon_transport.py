@@ -180,17 +180,19 @@ def open_device(path, port_name, folder, *, limits, module=None):
 
 
 @contextlib.contextmanager
-def open_reader(path, port_name, folder, record=None, *, limits, module=None):
+def open_reader(path, port_name, folder, record=None, *, limits, module=None, threshold=None):
     """Yield the owned ISO-DEP Card; ordinary calls are logical, .apdu is exact."""
     if not isinstance(limits, apdu.Limits):
         raise ValueError('reader requires explicit finite APDU limits')
+    if threshold is not None and (type(threshold) is not int or not 1 <= threshold <= 4095):
+        raise ValueError('reader threshold must be in 1..4095')
     current = apdu.CURRENT_BUDGET.get()
     if current:
         current.check()
     module = validate(path, port_name, module)
     command = module.command
     previous_cleanup = getattr(record, 'cleanup', None)
-    cleanup_bounds = None
+    cleanup_bounds, original_threshold = None, None
 
     def begin_cleanup():
         nonlocal cleanup_bounds
@@ -199,6 +201,7 @@ def open_reader(path, port_name, folder, record=None, *, limits, module=None):
 
     def bounded_command(text):
         if cleanup_bounds is not None and not (text in ('SETTING?', 'CONFIG?', 'FIELD=0', 'CONFIG=' + chameleon_slots.READER)
+                                              or original_threshold is not None and text in ('THRESHOLD?', 'THRESHOLD=' + original_threshold)
                                               or text.startswith('SETTING=') and text[8:].isdigit()):
             raise apdu.Cancelled('reader stopped; only slot cleanup remains')
         bounds = cleanup_bounds or apdu.CURRENT_BUDGET.get()
@@ -223,6 +226,14 @@ def open_reader(path, port_name, folder, record=None, *, limits, module=None):
             with manager.reader(record):
                 card = None
                 try:
+                    if threshold is not None:
+                        original_threshold = bounded_command('THRESHOLD?')
+                        if not str(original_threshold).isdigit() or not 1 <= int(original_threshold) <= 4095:
+                            original_threshold = None
+                            raise ValueError('original reader threshold could not be established')
+                        bounded_command(f'THRESHOLD={threshold}')
+                        if bounded_command('THRESHOLD?') != str(threshold):
+                            raise RuntimeError('requested reader threshold did not take effect')
                     bounds = apdu.Budget(limits, parent=current)
                     budget = apdu.CURRENT_BUDGET.set(bounds)
                     active = apdu.ACTIVE.set(None)
@@ -237,14 +248,25 @@ def open_reader(path, port_name, folder, record=None, *, limits, module=None):
                 finally:
                     begin_cleanup()
                     primary = sys.exc_info()[0]
-                    if card is not None:
-                        try:
+                    try:
+                        if card is not None:
                             card.close()
-                        except Exception:
-                            if record:
-                                record.cleanup = 'failed'
-                            if primary is None:
-                                raise
+                    except Exception:
+                        if record:
+                            record.cleanup = 'failed'
+                        if primary is None:
+                            raise
+                    finally:
+                        if original_threshold is not None:
+                            try:
+                                bounded_command('THRESHOLD=' + original_threshold)
+                                if bounded_command('THRESHOLD?') != original_threshold:
+                                    raise RuntimeError('original Chameleon threshold could not be restored')
+                            except Exception:
+                                if record:
+                                    record.cleanup = 'failed'
+                                if primary is None:
+                                    raise
     finally:
         module.command = command
         if previous_cleanup == 'pending' and record.cleanup == 'restored':

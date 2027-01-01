@@ -18,13 +18,8 @@ SYSTEM_DISK=mmcblk0                    # the SD card
 CRASH_PARTITION=expdb                  # has a copy of the kernel log
 ALWAYS_FAILED="lxc-net.service systemd-modules-load.service" # at every start, nothing depends on them
 
-device_doctor() { # what install-droidian.sh adds
-	local T="$1" helper="$1/usr/local/sbin/dkit-backup" state status f line policy=missing
-	if [ -x "$T/usr/local/sbin/dkit-wait-sim" ]; then good "The modem service waits for the SIM card"
-	else
-		warn "The fix dkit-wait-sim is missing: no mobile network after some starts"
-		fix "Install again with the current install-droidian.sh"
-	fi
+device_doctor_backup() {
+	local T="$1" helper="$1/usr/local/sbin/dkit-backup" state status
 	if [ ! -x "$helper" ]; then
 		incomplete "Calibration backup verifier is missing; the backup is unverified"
 	else
@@ -41,6 +36,16 @@ device_doctor() { # what install-droidian.sh adds
 		*) incomplete "Calibration backup verification did not complete";;
 		esac
 	fi
+}
+
+device_doctor() { # what install-droidian.sh adds
+	local T="$1" f line policy=missing
+	if [ -x "$T/usr/local/sbin/dkit-wait-sim" ]; then good "The modem service waits for the SIM card"
+	else
+		warn "The fix dkit-wait-sim is missing: no mobile network after some starts"
+		fix "Install again with the current install-droidian.sh"
+	fi
+	device_doctor_backup "$T"
 	for f in "$T"/etc/flash-bootimage/*.conf; do
 		[ -f "$f" ] || continue
 		[ -r "$f" ] || { policy=unknown; break; }

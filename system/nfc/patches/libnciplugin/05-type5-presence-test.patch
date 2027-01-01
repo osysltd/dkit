@@ -1,0 +1,126 @@
+--- /dev/null
++++ b/unit/Makefile
+@@ -0,0 +1,7 @@
++.PHONY: all
++
++all:
++	$(MAKE) -C nci_target all
++
++%:
++	$(MAKE) -C nci_target $*
+--- /dev/null
++++ b/unit/nci_target/Makefile
+@@ -0,0 +1,16 @@
++PKGS = nfcd-plugin libncicore libglibutil gobject-2.0 glib-2.0
++CPPFLAGS += -I../../include $(shell pkg-config --cflags $(PKGS))
++CFLAGS += -Wall -ffunction-sections -fdata-sections
++LDFLAGS += -Wl,--gc-sections
++LDLIBS += $(shell pkg-config --libs $(PKGS))
++
++.PHONY: all debug test clean
++all: debug
++debug: test_nci_target
++test: test_nci_target
++	./test_nci_target
++clean:
++	$(RM) test_nci_target
++
++test_nci_target: test_nci_target.c ../../src/nci_target.c
++	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
+--- /dev/null
++++ b/unit/nci_target/test_nci_target.c
+@@ -0,0 +1,94 @@
++#include "../../src/nci_target.c"
++
++GLOG_MODULE_DEFINE("test_nci_target");
++
++static const guint8 wire_uid[] = { 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0xe0 };
++static const guint8 probe[] = { 0x22, 0x20, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0xe0, 0x00 };
++
++static NfcTargetSequence* expected_sequence;
++static NfcTargetTransmitFunc complete_transmit;
++static NciTargetPresenceCheck* presence_check;
++static guint replies;
++
++guint
++nfc_target_transmit(
++    NfcTarget* target,
++    const void* data,
++    guint len,
++    NfcTargetSequence* seq,
++    NfcTargetTransmitFunc complete,
++    GDestroyNotify destroy,
++    void* user_data)
++{
++    g_assert_true(seq == expected_sequence);
++    g_assert_cmpmem(data, len, probe, sizeof(probe));
++    g_assert_true(destroy == nci_target_presence_check_free1);
++    complete_transmit = complete;
++    presence_check = user_data;
++    return 17;
++}
++
++void
++nfc_target_transmit_done(
++    NfcTarget* target,
++    NFC_TRANSMIT_STATUS status,
++    const void* data,
++    guint len)
++{
++    replies++;
++    complete_transmit(target, status, data, len, presence_check);
++}
++
++static void
++presence_done(NfcTarget* target, gboolean present, void* user_data)
++{
++    *(gboolean*) user_data = present;
++}
++
++static void
++test_type5_presence(void)
++{
++    NciTarget self = { 0 };
++    gboolean present = FALSE;
++    NciTargetPresenceCheck check = { presence_done, &present };
++    const guint8 read_ok[] = { 0x00, 0x11, 0x22, 0x33, 0x44, NCI_STATUS_OK };
++    const guint8 read_refused[] = { 0x01, 0x10, NCI_STATUS_OK };
++    const guint8 error_truncated[] = { 0x01, NCI_STATUS_OK };
++    const guint8 empty[] = { NCI_STATUS_OK };
++    const guint8 too_long[35] = { 0 };
++    const guint8 invalid_rf[] = { 0x01, 0x10, NCI_STATUS_STATUS_OK_4_BIT };
++    guint8 sequence_token;
++
++    self.target.protocol = NFC_PROTOCOL_T5_TAG;
++    memcpy(self.poll_v_uid, wire_uid, sizeof(wire_uid));
++    self.target.sequence = expected_sequence = (NfcTargetSequence*) &sequence_token;
++    g_assert_cmpuint(nci_target_presence_check_t5(&self, &check), ==, 17);
++    g_assert_true(presence_check == &check);
++
++    g_assert_true(nci_target_transmit_finish_frame(&self.target, read_ok, sizeof(read_ok)));
++    g_assert_true(present);
++    present = FALSE;
++    g_assert_true(nci_target_transmit_finish_frame(&self.target, read_refused, sizeof(read_refused)));
++    g_assert_true(present);
++    g_assert_true(nci_target_transmit_finish_frame(&self.target, error_truncated, sizeof(error_truncated)));
++    g_assert_false(present);
++    present = TRUE;
++    g_assert_true(nci_target_transmit_finish_frame(&self.target, empty, sizeof(empty)));
++    g_assert_false(present);
++    present = TRUE;
++    g_assert_true(nci_target_transmit_finish_frame(&self.target, too_long, sizeof(too_long)));
++    g_assert_false(present);
++    g_assert_false(nci_target_transmit_finish_frame(&self.target, invalid_rf, sizeof(invalid_rf)));
++    g_assert_cmpuint(replies, ==, 5);
++
++    self.target.protocol = NFC_PROTOCOL_T2_TAG;
++    g_assert_true(nci_target_transmit_finish_frame(&self.target, invalid_rf, sizeof(invalid_rf)));
++    g_assert_cmpuint(replies, ==, 6);
++}
++
++int main(int argc, char* argv[])
++{
++    g_test_init(&argc, &argv, NULL);
++    g_test_add_func("/nci_target/type5_presence", test_type5_presence);
++    return g_test_run();
++}
