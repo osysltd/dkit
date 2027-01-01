@@ -76,7 +76,7 @@ states = sorted(json.load(open('%s/sessions/%s/manifest.json' % (D, n)))['execut
 r = shell('tracked rfid optional; chmod() { :; }; rm -r "$OUT/sessions"; echo still works'); ok('an optional record that is lost does not stop inspection', 'still works' in r.stdout and r.returncode == 0, r)
 # nothing writes past these helpers, in no folder of the tools. The exceptions are files, not names
 import pathlib, re
-OWN_WAY = {'lib/store.py', 'lib/common.sh', 'lib/installer/folder.py', 'apps/phone/crash.py', 'apps/cards/keys.py'}
+OWN_WAY = {'lib/store.py', 'lib/common.sh', 'lib/installer/folder.py', 'apps/phone/doctor.py', 'apps/cards/keys.py'}
 def past_the_helpers(root):
     out = []
     for path in sorted(pathlib.Path(root).rglob('*')):
@@ -88,7 +88,7 @@ def past_the_helpers(root):
 tools = os.path.join(ROOT, 'tools'); ok('all tools save with lib/store.py, record or data_folder', past_the_helpers(tools) == [], past_the_helpers(tools))
 ok('the exceptions are there', all(os.path.isfile(os.path.join(tools, n)) for n in OWN_WAY))
 G = T + '/tree'; writes, reads = "f = open(name, 'w')\n", "f = open(name, 'rb')\n"
-for name, text in {'apps/cards/cards.py': reads, 'apps/cards/deep/er/x.py': writes, 'apps/phone/crash.py': writes, 'apps/wifi/crash.py': writes, 'lib/cards/store.py': writes, 'lib/store.py': writes,
+for name, text in {'apps/cards/cards.py': reads, 'apps/cards/deep/er/x.py': writes, 'apps/phone/doctor.py': writes, 'apps/wifi/crash.py': writes, 'lib/cards/store.py': writes, 'lib/store.py': writes,
                    'lib/common.sh': 'mkdir -p "$OUT/x"\n', 'apps/wifi/common.sh': 'mkdir -p "$OUT/x"\n', 'apps/wifi/y.sh': 'chown -R x y\n', 'apps/wifi/__pycache__/z.py': writes, 'apps/notes.txt': writes}.items():
     os.makedirs(os.path.dirname(G + '/' + name), exist_ok=True); store.save(G + '/' + name, text)
 os.makedirs(G + '/apps/folder.py'); store.save(G + '/apps/cards/smart-card.so', b'\x7fELF\xff\xfe\x00'); os.symlink('/etc/passwd', G + '/apps/link.py')

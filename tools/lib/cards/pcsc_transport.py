@@ -15,4 +15,6 @@ def sender(card, *, logical=True):
             data, first, second = card.transmit(wire)
             return bytes(data) + bytes((first, second))
         return apdu.exchange(command, transmit)
-    return (lambda command: apdu.logical(command, exact)) if logical else exact
+    send = (lambda command: apdu.logical(command, exact)) if logical else exact
+    send.exact = exact  # Credential verification must never be automatically retried.
+    return send

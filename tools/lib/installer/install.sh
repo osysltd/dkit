@@ -131,14 +131,21 @@ icon_names() { # the tools that have an icon of this installer
 		n="${f##*/dkit-}"; n="${n%.desktop}"
 		command="$n"
 		[ "$n" != doctor-usb ] || command="doctor usb --wait"
+		[ "$n" != doctor-crash ] || command="doctor crash --wait"
 		[ ! -f "$f" ] || [ -L "$f" ] || ! grep -qxF "Exec=kgx -- $BIN/dkit $command" "$f" || echo "$n"
 	done
 }
 
 doctor_usb_icon() {
-	icon doctor-usb "USB ports" "Which devices are plugged into USB" "#3d3846" \
+	icon doctor-usb "USB ports" "List USB device identities and port paths" "#3d3846" \
 		'<rect x="44" y="24" width="40" height="30" rx="4"/><path d="M56 34v8M72 34v8M36 54h56v14a28 28 0 0 1-56 0zM64 96v14"/>' \
 		"$BIN/dkit doctor usb --wait"
+}
+
+doctor_crash_icon() {
+	icon doctor-crash "Crash logs" "Read saved kernel crash logs" "#a51d2d" \
+		'<path d="M64 30L102 96H26z"/><path d="M64 54v18M64 84v1"/>' \
+		"$BIN/dkit doctor crash --wait"
 }
 close_data() { # only the user can look into the folder for recordings. The files in it stay as they are
 	local data

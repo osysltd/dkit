@@ -10,7 +10,7 @@ is "unknown phone" "$(loaded 6.1.0-nobody-unknown)" generic
 is "kernel without a name" "$(loaded 6.1.0)" generic
 is "path in the name" "$(loaded 6.1.0-../lib/common)" generic
 
-names() { grep -oE '^([A-Z_]+=|[a-z_]+\(\))' "$1" | sort -u; }
+names() { grep -oE '^([A-Z_][A-Z_0-9]*=|[a-z_]+\(\))' "$1" | sort -u; }
 for f in tools/devices/*.sh; do is "${f##*/} sets all names" "$(names "$f")" "$(names tools/devices/vidofnir.sh)"; done
 
 (K=6.1.0-nobody-unknown; uname() { echo "$K"; }; stop() { echo "$*"; exit 1; }; systemctl() { echo "touched $*"; }
@@ -36,7 +36,8 @@ is "with sudo" "$(dkit root "a b") $(U=0 dkit root)" "sudo $D/dkit.sh root a b r
 1"
 list="mon on [channel] | mon off
 dkit update | dkit update lists | dkit update wordlists | dkit update keys
-dkit <tool>, the tools are (pm = proxmark, ch = chameleon, sc = smart-card, km = kismet, bt = bluetooth, bcap = bettercap, bcap-sw = bettercap-switch):
+dkit keys update = dkit update keys | dkit keys flipper
+dkit <tool>, the tools are (pm = proxmark, ch = chameleon, sc = smart-card, km = kismet, bcap = bettercap, bcap-sw = bettercap-switch):
   place             the place
   args              the args
   fails             the fails

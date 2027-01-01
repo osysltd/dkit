@@ -161,7 +161,7 @@ r = results.read(one); f = facts(r); ok('report', f['gatt.services']['value'] ==
 c = results.compare(r, results.read(two)); ok('two of the same service', c.changed == ['announced: Name'] and c.first == ['service Own', 'rights of Own / x'] and ('value of Battery Service (2) / Battery Level', 'no value in the second') in c.open and 'value of Battery Service / Battery Level' in c.unchanged, vars(c))
 cut = put('bt-20260102-050405.txt', HEAD + SVC % '87 %' + '\nNot complete: the connection broke off.\n'); t = flat(said(reports.compare, one, cut)); ok('a partial one', 'what is missing there may still exist' in t and 'Only in the first' in t and 'same card or device' in t, t); t = flat(said(reports.compare, one, two)); ok('two whole ones', 'may still exist' not in t)
 r = results.read(put('bt-20260102-060405.txt', HEAD + '\nService without a kind\n  name: Serial\n  over: RFCOMM channel 1\n\nHeadset\n  over: RFCOMM channel 2\n\nServices: 2\n')); ok('classic services', not r.partial and r.items['Headset / over'] == ('observed', 'RFCOMM channel 2') and facts(r)['gatt.services']['value'] == 2, r.items)
-r = results.read(put('ble-20260102-030405.txt', HEAD.replace('device c', 'LE device c').replace('(LE, public)', '(random)') + '\nNo result: it did not answer (x).\n')); ok('no services', r.partial and r.source == 'nrf52840' and facts(r)['gatt.services']['value'] == 0)
+r = results.read(put('ble-20260102-030405.txt', HEAD.replace('device c', 'LE device c').replace('(LE, public)', '(random)') + '\nNo result: it did not answer (x).\n')); ok('no services', r.partial and r.source == 'ble-radio' and facts(r)['gatt.services']['value'] == 0)
 from lib.bluetooth import ble
 class C:
     def __init__(s, **kw): s.__dict__.update(kw)
@@ -261,6 +261,26 @@ outside = T + '/out.bin'; open(outside, 'wb').write(classic()); said(reports.mai
 ok('unknown is not imported', 'not supported' in raises(reports.add, D + '/proxmark3/u-text.json')); ok('nothing old was changed', {p: h for p, h in sums().items() if p in before} == before)
 
 # --- the menu, and as a program with only this tool installed, without root
+menu_text = said(reports.menu, answers=[''])
+t = flat(menu_text)
+menu_labels = ['Number: Session results', 'Two numbers: Compare results',
+               'e NUMBER: Export report', 'f: Saved captures and dumps', 't: NFC capabilities']
+ok('menu describes results before file utilities and capabilities',
+   all(label in t for label in menu_labels) and
+   [t.find(label) for label in menu_labels] == sorted(t.find(label) for label in menu_labels), t)
+ok('menu labels fit a narrow phone terminal',
+   all(len(line) <= 32 for line in menu_text.splitlines()
+       if line.startswith(('Number:', 'Two numbers:', 'e NUMBER:', 'f:', 't:', 'Enter:'))))
+# Capture argparse help without changing its normal successful exit.
+def help_output():
+    try:
+        reports.main(['--help'])
+    except SystemExit as error:
+        if error.code:
+            raise
+t = flat(said(help_output))
+ok('help describes artifact verification and capability limits',
+   'verify saved artifact checksums' in t and 'inspect NFC backend evidence and software formats' in t, t)
 t = said(reports.menu, answers=['1', '1 2', 'x', '99', '1 2 3', 't', 'f', '', 'e 1', 'json', 'no', '']); ok('menu', t.count('Type one or two numbers') == 3 and 'Type 5' in t and 'Nothing was saved' in t, t[-300:])
 only = T + '/work/only'; os.mkdir(T + '/work') # the folder for the phone, as the installer makes it
 subprocess.run(['bash', '-c', 'die() { echo "$*" >&2; exit 1; }; . "$SRC/lib/apps.sh"; . "$SRC/lib/installer/deploy.sh"; WORK="$1"; stage "$1/only" reports', 'x', T + '/work'], env={**os.environ, 'SRC': os.path.abspath(ROOT + '/tools')}, check=True)

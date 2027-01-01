@@ -1,8 +1,8 @@
 # Needs a dongle with the firmware from the folder firmware/e104-bt5040u.
-# With arguments: dkit nrf52840 --help
+# With arguments: dkit ble-radio --help
 
-NAME="nRF52840"
-COMMENT="Bluetooth LE sniffer on a USB dongle"
+NAME="BLE Radio"
+COMMENT="BLE discovery, connection capture and GATT tests through WHAD"
 COLOR="#0e7490"
 ICON='<rect x="44" y="44" width="40" height="40" rx="4"/><path d="M54 44V32M74 44V32M54 96V84M74 96V84M44 54H32M44 74H32M96 54H84M96 74H84"/>'
 ORDER=150
@@ -41,43 +41,47 @@ run() {
 	export OUT
 	case "$1" in
 	'') ;;
-	scan) [ $# = 1 ] || { echo "use: dkit nrf52840 scan"; return 2; }
+	scan) [ $# = 1 ] || { echo "use: dkit ble-radio scan"; return 2; }
 	      need_whad || return
 	      trap : INT
-	      /opt/whad/bin/python "$APP_DIR/nrf52840.py" uart0 "$OUT"; return;;
-	analyze) [ $# -le 2 ] || { echo "use: dkit nrf52840 analyze [recording.pcap]"; return 2; }
+	      /opt/whad/bin/python "$APP_DIR/ble-radio.py" uart0 "$OUT"; return;;
+	analyze) [ $# -le 2 ] || { echo "use: dkit ble-radio analyze [recording.pcap]"; return 2; }
 	      python3 "$DIR/lib/bluetooth/ble_record.py" "${2:-$OUT}"; return;;
 	capabilities|recover|help|-*) # these also work without WHAD
-	      if [ -x /opt/whad/bin/python ]; then /opt/whad/bin/python "$APP_DIR/nrf52840.py" "$@"; else python3 "$APP_DIR/nrf52840.py" "$@"; fi
+	      if [ -x /opt/whad/bin/python ]; then /opt/whad/bin/python "$APP_DIR/ble-radio.py" "$@"; else python3 "$APP_DIR/ble-radio.py" "$@"; fi
 	      return;;
 	*) need_whad || return
-	      /opt/whad/bin/python "$APP_DIR/nrf52840.py" "$@"; return;;
+	      /opt/whad/bin/python "$APP_DIR/ble-radio.py" "$@"; return;;
 	esac
-	need_whad || return
-	echo "  1  table of the LE devices and who connects to whom, then read or find one"
-	echo "  2  wait for a new connection, follow and record it"
-	echo "  3  every packet of these devices, as it comes in"
-	echo "  4  trackers near you: AirTag, SmartTag, Tile and others"
-	echo "  5  earlier tables, compare two of them (needs no dongle)"
-	echo "  6  how safe was a recorded connection (needs no dongle)"
-	echo "  7  test a device or be one: access, operations, wrong data"
+	echo "  1  BLE scan + links"
+	echo "  2  GATT tests + emulation"
+	echo "  3  Capture new connection"
+	echo "  4  Live advertisements"
+	echo "  5  BLE trackers"
+	echo "  6  Inspect PCAP"
+	echo "  7  Saved scans"
+	echo "  8  Capabilities"
+	echo "  9  Recover"
 	m="$(ask "Enter = 1: ")"
 	case "$m" in
-	''|[1-4]|7) ;;
-	5) python3 "$DIR/lib/bluetooth/ble.py" "$OUT"; return;;
+	''|[1-5]) ;;
 	6) python3 "$DIR/lib/bluetooth/ble_record.py" "$OUT"; return;;
+	7) python3 "$DIR/lib/bluetooth/ble.py" "$OUT"; return;;
+	8) run capabilities; return;;
+	9) run recover; return;;
 	*) stop "There is no $m.";;
 	esac
+	need_whad || return
 	echo "Starting, the first time this takes up to half a minute. Ctrl+C ends it."
 	trap : INT
 	case "$m" in
-	''|1) /opt/whad/bin/python "$APP_DIR/nrf52840.py" uart0 "$OUT";;
-	2) tracked bluetooth; record ble; f="$F.pcap"
+	''|1) /opt/whad/bin/python "$APP_DIR/ble-radio.py" uart0 "$OUT";;
+	2) /opt/whad/bin/python "$APP_DIR/ble-radio.py" --menu "$OUT";;
+	3) tracked bluetooth; record ble; f="$F.pcap"
 	   python3 "$DIR/lib/bluetooth/radio.py" --sniff "$f" || return $?
 	   echo; echo "Saved: $f"
 	   python3 "$DIR/lib/bluetooth/ble_record.py" "$f";;
-	3) python3 "$DIR/lib/bluetooth/radio.py" --sniff;;
-	4) /opt/whad/bin/python "$APP_DIR/nrf52840.py" --trackers uart0 "$OUT";;
-	7) /opt/whad/bin/python "$APP_DIR/nrf52840.py" --menu "$OUT";;
+	4) python3 "$DIR/lib/bluetooth/radio.py" --sniff;;
+	5) /opt/whad/bin/python "$APP_DIR/ble-radio.py" --trackers uart0 "$OUT";;
 	esac
 }

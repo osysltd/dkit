@@ -1,6 +1,6 @@
-# Bluetooth tools
+# Bluetooth Lab
 
-See the [tool list](../../README.md#bluetooth) and the
+See the [tool list](../../README.md#bluetooth-lab) and the
 [command reference](../../../docs/commands.md#bluetooth).
 
 For a check of both X23 radios and a GATT exchange in both directions, use
@@ -13,21 +13,23 @@ for everything. The same as commands, `dkit <tool> <command> --help` shows the o
 
 | Tool | Command | What it does |
 |---|---|---|
-| `bluetooth` | `classic inventory`, `le inventory` | Lists services or values. A new pairing is not made |
-| `bluetooth` | `classic access`, `le access` | Compares who may read, write, subscribe or use a profile with what you expect: before pairing, paired, after a reconnection, after the bond is gone |
-| `bluetooth` | `classic transact`, `le transact` | Does operations in an order, also the same one twice, with a new connection in between if you want |
-| `bluetooth` | `pairing` | Pairs, connects again, and forgets the device |
-| `bluetooth` | `capture local` | Records what goes between this phone and its adapter. Asks for the password of `sudo` |
-| `bluetooth`, `nrf52840` | `robustness` | Sends a limited number of wrong messages, the same ones for the same `seed`, and checks that the device still answers |
-| `bt-grab` | `classic emulate`, `le emulate` | Offers a test device to the app under test |
-| `bt-grab` | `classic pose`, `classic collect`, `classic permissions` | The demonstration, the copy of your own phone, and whether a refused permission really refuses |
-| `nrf52840` | `capture radio`, `le inventory`, `le access`, `le transact`, `le emulate` | The same over the dongle. It cannot pair |
+| `bt-audit` | `classic inventory`, `le inventory` | Lists services or values. A new pairing is not made |
+| `bt-audit` | `classic access`, `le access` | Compares who may read, write, subscribe or use a profile with what you expect: before pairing, paired, after a reconnection, after the bond is gone |
+| `bt-audit` | `classic transact`, `le transact` | Does operations in an order, also the same one twice, with a new connection in between if you want |
+| `bt-audit` | `pairing` | Pairs, connects again, and forgets the device |
+| `bt-audit` | `capture local` | Records what goes between this phone and its adapter. Asks for the password of `sudo` |
+| `bt-audit`, `ble-radio` | `robustness` | Sends a limited number of wrong messages, the same ones for the same `seed`, and checks that the device still answers |
+| `bt-emulate` | `classic emulate`, `le emulate` | Offers a test device to the app under test |
+| `bt-emulate` | `classic pose` | Name/class impersonation, then PBAP/MAP record counts or permitted export |
+| `bt-audit` | `classic collect`, `classic permissions` | Direct PBAP/MAP export and deny/allow checks |
+| `bt-emulate` | `le advertise` | One fixed, nonconnectable advertisement for 1-30 seconds |
+| `ble-radio` | `capture radio`, `le inventory`, `le access`, `le transact`, `le emulate` | The same over the dongle. It cannot pair |
 | all | `capabilities` | What works with this adapter, and why something does not |
 | all | `recover` | Takes back what an interrupted run has left |
 
 ```sh
-dkit bluetooth le inventory --target 00:00:5E:00:53:01 --address-type random
-dkit bluetooth le access --plan plan.json --allow pairing --json > result.json
+dkit bt-audit le inventory --target 00:00:5E:00:53:01 --address-type random
+dkit bt-audit le access --plan plan.json --allow pairing --json > result.json
 ```
 
 **Consent.** What writes, pairs, copies personal data, records contents, shows this phone as another device or sends
@@ -48,7 +50,7 @@ result says `satisfied`, `violated` or `inconclusive` for each rule. No answer i
  "recovery": {"fixture_reset": "switch the test device off and on"}}
 ```
 
-- `scenario`, `transport`, `backend` and `role` have to fit the command: `whad` for `nrf52840`, `bluez` for the others.
+- `scenario`, `transport`, `backend` and `role` have to fit the command: `whad` for `ble-radio`, `bluez` for the others.
   `role` is `client`, for `emulate` and `pose` it is `server`, for `capture` `observer`.
 - `state` is `unpaired`, `paired`, `denied`, `authorized`, `reconnected` or `bond_removed`; `access` of LE is `read`,
   `write`, `write_command` or `subscribe`, and a write needs a `value` in hex. For classic devices a rule has a
@@ -69,7 +71,7 @@ back; 2 wrong options or no consent; 3 something is missing; 4 another tool uses
 
 **What is changed and taken back.** Name, kind of device, visibility, pairing and new bonds of the adapter are noted
 in `/run/user/<your number>/dkit-bluetooth` first, and are taken back at the end, also after Ctrl+C or a closed window. After a
-crash: `dkit bluetooth recover`. The service obexd, which would also offer contacts and files of this phone to paired devices, is ended again if a
+crash: `dkit bt-audit recover`. The service obexd, which would also offer contacts and files of this phone to paired devices, is ended again if a
 test has started it. Doctor warns until then. Bonds that were there before are never removed, and a
 device that is paired already cannot be used for a test of pairing.
 
@@ -77,6 +79,108 @@ device that is paired already cannot be used for a test of pairing.
 and this phone as a keyboard or headset, because BlueZ and PulseAudio hold those services. Nothing here looks for keys,
 weakens a pairing or changes messages of the encryption. What was tried on hardware is in
 [`docs/qualification.md`](../../../docs/qualification.md#bluetooth).
+
+### Applications and phone menus
+
+The commands are `bt-audit` (**Bluetooth Audit**), `bt-emulate` (**Bluetooth
+Emulation**) and `ble-radio` (**BLE Radio**, WHAD/nRF52840). Numbered labels fit
+a 32-column phone terminal; detailed command help explains protocols and limits.
+
+| Application | Numbered entries, in order |
+|---|---|
+| Bluetooth Audit | Scan + services; Access + transactions; HCI capture; BLE trackers; PBAP/MAP permissions; PBAP/MAP export; Saved scans; BlueZ console; Capabilities; Recover |
+| Bluetooth Emulation | BLE GATT device; BLE test adverts; Classic pose + export; Classic pose + counts; Classic SPP/OPP device; JSON test plan; Capabilities; Recover |
+| BLE Radio | BLE scan + links; GATT tests + emulation; Capture new connection; Live advertisements; BLE trackers; Inspect PCAP; Saved scans; Capabilities; Recover |
+
+Audit uses the built-in adapter for BLE/Classic client tests and local HCI capture.
+Its test submenu offers services, access policy, transactions, malformed BLE GATT
+writes, pairing/reconnection/unpairing, and a JSON plan. The interactive malformed
+write wizard is BLE only; additional supported channels use JSON plans.
+
+Emulation offers synthetic GATT services, advertisement fixtures and Classic
+SPP/OPP services with A2DP transport observation. For **Classic pose**, first
+select your test phone, then select the name/class to copy. It requires a new
+pairing confirmation; names/classes do not copy addresses, keys or existing
+trust. Export saves permitted record contents; counts mode does not.
+
+With a dongle the identity picker also shows **Observed BLE peers** as
+`central ADDRESS -> peripheral ADDRESS`. These are observed connection starts,
+not a list of currently active links. Existing connections may be missed;
+Classic links are not observed. Correlated RSSI changes are only an unconfirmed
+hint. The observed peer addresses never select the test phone automatically.
+
+Radio uses WHAD for BLE observation, unpaired GATT tests and peripheral emulation;
+it cannot pair or observe Classic links. Its test submenu offers services, access
+policy, transactions, GATT emulation, malformed GATT writes, bounded connection
+capture, a JSON plan, capabilities and recovery. PCAP inspection and saved-scan
+comparison work without WHAD or a dongle; radio-dependent choices report missing
+prerequisites. PCAP metadata is evidence, not a complete security assessment.
+
+### Passive advertisement formats
+
+Both discovery tables and device reports use the same original classifier:
+
+- Fast Pair service announcements, including the three-byte discovery Model ID.
+- Microsoft Swift Pair headers, with subtype-specific minimum lengths.
+- Flipper-compatible service UUIDs, without claiming sender identity.
+- Apple Continuity-compatible TLV framing, without decoding personal fields.
+- The project-specific synthetic advertisement fixture.
+
+A name does not hide the format label. Saved scan information is retained in its
+existing form. A recognized format alone is neither authentication nor proof of
+spam. Unknown vendor payloads, including unclassified Samsung data, remain raw
+manufacturer/service data. No automatic spam verdict or cross-address identity
+correlation is made.
+
+### Controlled advertisement fixtures
+
+Use **Bluetooth Emulation**, entry 2, or:
+
+```sh
+dkit bt-emulate le advertise --profile synthetic --timeout 5 --allow emulation
+```
+
+This sends one fixed **nonconnectable broadcast**, without a GATT service,
+pairing, address rotation or a user-selectable raw payload. The built-in BlueZ
+adapter is used; WHAD transmission is not offered by this command. Duration is
+1-30 seconds, default 10. BlueZ also receives the lifetime limit and removes the
+advertisement when its client disconnects. This is not a hardware watchdog:
+the X23 controller reports an unlimited advertising duration while BlueZ manages
+the timer. Ctrl+C unregisters the advertisement and reports cleanup failures.
+
+Each invocation adds an eight-hex-digit run marker to its test name and payload.
+They remain fixed throughout that invocation. This distinguishes test sessions
+and refreshes the X23 controller buffers: after removing a set, its kernel can
+otherwise reuse a stale payload cache without reloading controller data.
+No advertising address or payload rotation is performed by this command.
+
+The default `synthetic` profile advertises the project test UUID, a four-byte run
+marker under test manufacturer ID `0xffff`, and the name `DKITTEST-<marker>`.
+Its name prefix is limited to 8 UTF-8 bytes. `swift-pair` provides a normal LE-only
+Microsoft advertisement header and its display name in the manufacturer section;
+the name prefix allows at most 12 UTF-8 bytes before the run suffix, including
+legacy packet overhead. It is a **format fixture**, not a complete Swift Pair
+pairing peripheral; no receiver notification or successful pairing is promised.
+Use it only in an isolated setup with your test receivers. Payload facts follow
+[Microsoft's Swift Pair structures](https://learn.microsoft.com/en-us/windows-hardware/design/component-guidelines/bluetooth-swift-pair);
+passive Fast Pair recognition follows [Google's discovery advertisement](https://developers.google.com/nearby/fast-pair/specifications/service/provider).
+No third-party application code or payload catalogue is included.
+
+The assessment records registration/end and the profile, not a guessed packet
+count or successful reception. Coverage stays partial until receiver evidence is
+checked separately. Plans and results use the existing private Bluetooth record
+directory and normal consent/cleanup machinery.
+
+### Updating command names
+
+The normal installer replaces the former Bluetooth application names and
+shortcuts in one transaction, including radio setup ownership. The old commands
+and the old top-level `bt` alias are removed. Direct PBAP/MAP export and permission
+checks now belong to Audit; pose-based workflows remain in Emulation.
+Saved scans, assessments and personal data are not renamed, converted or deleted.
+Reports retains recorded tool labels as metadata; historical text reports remain
+readable. Radio's last-scan selector uses new `ble-radio` scans, so make a new scan
+before selecting a device there after the update.
 
 ### Dongle and serial port
 
@@ -111,7 +215,7 @@ the optional listener gets time to stop and release the port before forced exit.
 
 ## More about the Bluetooth tables
 
-`bluetooth` and `nrf52840` share these functions:
+`bt-audit` and `ble-radio` share these functions:
 
 - **Who is it?** A device without a name is shown by its kind, maker or service. Beacons
   and sensors that send their values to everybody (iBeacon, Eddystone, BTHome, RuuviTag)
@@ -131,12 +235,12 @@ The files can hold personal data, so only your user can read them.
 
 ## nRF52840 dongle
 
-Use the **nRF52840** icon or `dkit nrf52840` with the
+Use the **BLE Radio** icon or `dkit ble-radio` with the
 [E104-BT5040U firmware](../../../firmware/e104-bt5040u/README.md). Its scan table
 can also show connection activity and trackers. The dongle supports ordinary
 Bluetooth LE advertising, with extended advertising and Classic outside its
 coverage. Connect only to devices you own or have permission to test.
-Run `dkit nrf52840 scan` to open the scan table directly.
+Run `dkit ble-radio scan` to open the scan table directly.
 
 After Ctrl+C, select a numbered row to list the device's services and values
 available without pairing. The report in `~/dkit-data/ble-<time>.txt` keeps
@@ -144,7 +248,7 @@ the full values and summarizes visible identity and battery details. An
 explicit notification subscription is released at the end. Beacons, sleeping
 devices and devices already connected elsewhere may fail to answer.
 
-Use `dkit nrf52840 analyze [recording.pcap]` to summarize encryption, pairing
+Use `dkit ble-radio analyze [recording.pcap]` to summarize encryption, pairing
 and readable traffic from a capture. This command works offline with no dongle
 or WHAD environment. From a checkout, the analyzer is
 `python3 tools/lib/bluetooth/ble_record.py file.pcap`.

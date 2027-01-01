@@ -21,6 +21,7 @@
 #   PACKAGES                            Debian packages it needs, can be empty
 #   ROOT                                yes: with sudo, no: without, never: refuses sudo
 #   run()                               what the icon starts, with the help of lib
+#   app_help()                          optional passive help for -h/--help, before sudo
 #   setup()                             more work for the installer, only if needed
 #   MANAGED, EXTERNAL                   managed config files and retained package trees
 #   SETTINGS, SERVICES                  user schema|key settings and scope:unit service state
@@ -121,6 +122,12 @@ if [ -e "$DEST" ]; then
 	THERE="$(app_list "$DEST")" && [ -n "$THERE" ] ||
 		die "the tools in $DEST are not in the folders this version uses, so it is not known which to keep. Nothing was changed. See \"An installation that cannot be updated\" in tools/README.md"
 fi
+# Crash diagnostics now belong to Doctor, including on an installation that only
+# had the former Crash logs tool. Its service and saved logs must remain available.
+for replacement in crash:doctor bluetooth:bt-audit bt-grab:bt-emulate nrf52840:ble-radio; do
+	old="${replacement%%:*}"; new="${replacement#*:}"
+	if among "$old" "$THERE" && ! among "$new" "$TOOLS"; then TOOLS="$TOOLS $new"; fi
+done
 for t in $THERE; do
 	if ! among "$t" "$ALL"; then GONE="$GONE $t"
 	elif ! among "$t" "$TOOLS"; then KEPT="$KEPT $t"
@@ -136,7 +143,7 @@ among nfc "$THERE" && die "this installation still has the old \"nfc\" tool, whi
 prepare_deploy "$TOOLS" "$KEPT" "$GONE"
 say "Installing the packages"
 apt-get -q update || say "the package lists were not updated, trying with the old ones"
-install_packages bash-completion iw $(for t in $TOOLS; do (app_load "$SRC" "$t" && echo "$PACKAGES"); done) || die "the packages were not installed"
+install_packages bash-completion iw qflipper $(for t in $TOOLS; do (app_load "$SRC" "$t" && echo "$PACKAGES"); done) || die "the packages were not installed"
 
 # --- commands and icons
 
@@ -164,7 +171,7 @@ close_data || die "the recording directory could not be made private"
 FOLDER_OK=no
 FOLDER_ICONS="$TOOLS"
 if among doctor "$TOOLS" || { among doctor "$DEPLOYED" && among usb-ports "$STALE"; }; then
-	FOLDER_ICONS="$FOLDER_ICONS doctor-usb"
+	FOLDER_ICONS="$FOLDER_ICONS doctor-usb doctor-crash"
 fi
 app_folder add $FOLDER_ICONS && FOLDER_OK=yes
 commit_deploy

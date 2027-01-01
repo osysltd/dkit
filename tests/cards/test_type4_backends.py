@@ -96,11 +96,12 @@ class Backends(unittest.TestCase):
             item.start()
             self.addCleanup(item.stop)
 
-    def run_cli(self, backend='pcsc', operation='read', extra=(), profile='type4'):
+    def run_cli(self, backend='pcsc', operation='read', extra=(), profile='type4', json_output=True):
         selector = ['--reader', 'exact fixture reader'] if backend == 'pcsc' else ['--port', '/dev/fixture']
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
-            code = nfc.entry([operation, '--backend', backend, '--profile', profile, *selector, *extra])
+            code = nfc.entry([operation, '--backend', backend, '--profile', profile, *selector, *extra] +
+                             (['--json'] if json_output else []))
         return code, output.getvalue()
 
     def test_application_profiles_share_owned_pcsc_lifetime(self):
@@ -234,6 +235,47 @@ class Backends(unittest.TestCase):
         self.assertEqual(summary['cleanup'], 'failed')
         self.assertTrue(pathlib.Path(summary['capture']).is_file())
 
+    def test_full_emv_terminal_output_follows_reader_cleanup(self):
+        from test_emv_details import card, PAN
+        self.application_send = card()
+        original = card_read.emit
+        def emitted(summary, **kwargs):
+            self.assertFalse(self.awake)
+            self.assertIn(('disconnect',), self.events)
+            self.assertIn(('release',), self.events)
+            return original(summary, **kwargs)
+        with patch.object(card_read, 'emit', side_effect=emitted):
+            code, output = self.run_cli(profile='emv', extra=['--allow-state-change'], json_output=False)
+        self.assertEqual(code, 0, output)
+        self.assertIn(PAN, output)
+        self.assertIn('SHOP', output)
+        self.assertIn('deadbeef', output)
+        self.assertEqual(json.loads(output.splitlines()[-1])['status'], 'completed')
+
+    def test_partial_emv_terminal_output_survives_cleanup_failure(self):
+        from test_emv_details import card, PAN
+        self.application_send, self.fail_close = card(fail_at=2), True
+        code, output = self.run_cli(profile='emv', extra=['--allow-state-change'], json_output=False)
+        self.assertEqual(code, 1, output)
+        self.assertIn(PAN, output)
+        self.assertIn('SHOP', output)
+        self.assertEqual(json.loads(output.splitlines()[-1])['cleanup'], 'failed')
+
+    def test_contact_emv_pin_dispatch_displays_only_additional_data(self):
+        from test_emv_pin import protected, PIN
+        from lib.cards import private_input
+        self.application_send = protected()
+        with patch('sys.stdin.isatty', return_value=True), patch.object(private_input, 'line', return_value=PIN):
+            code, output = self.run_cli(profile='emv', extra=['--allow-state-change', '--contact', '--full'],
+                                        json_output=False)
+        self.assertEqual(code, 0, output)
+        self.assertIn('Additional data obtained after PIN', output)
+        self.assertIn('SHOP', output)
+        self.assertNotIn('"1.1"', output.split('Additional data obtained after PIN')[-1])
+        journals = list(self.root.glob('*-apdu-*.jsonl'))
+        self.assertEqual(len(journals), 1)
+        self.assertNotIn('241234ffff', journals[0].read_text().lower())
+
     def test_application_interrupt_retains_capture_and_primary_outcome(self):
         from test_application_read import payment
         wire = payment()
@@ -292,12 +334,12 @@ class Backends(unittest.TestCase):
 
     def test_final_result_is_emitted_after_reader_screen_and_record_cleanup(self):
         original = card_read.emit
-        def emitted(summary):
+        def emitted(summary, **kwargs):
             self.assertFalse(self.awake)
             self.assertIn(('disconnect',), self.events)
             self.assertIn(('release',), self.events)
             self.assertEqual(session.summaries(str(self.root))[0]['cleanup'], 'restored')
-            return original(summary)
+            return original(summary, **kwargs)
         with patch.object(card_read, 'emit', side_effect=emitted):
             code, output = self.run_cli()
         self.assertEqual(code, 0, output)

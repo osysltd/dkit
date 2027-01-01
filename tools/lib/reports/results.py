@@ -14,7 +14,7 @@ import datetime, json, os, re
 from lib.bluetooth import assessment, btreport
 from lib.cards import apdu, carddump, origins, passport, capture as card_capture, profile, capabilities as card_capabilities
 from lib.reports import capture, card_summary
-from lib.session import SMALL, Damaged, observation
+from lib.session import CODE, SMALL, Damaged, observation
 
 LF = {'t55x7': 'T55x7', 't5555': 'T5555 (Q5)', 'EM4205/EM4305': 'EM4205 or EM4305', 'EM4469/EM4569': 'EM4469 or EM4569',
       'EM4X50': 'EM4x50', 'hitag2': 'Hitag 2', 'hitags': 'Hitag S', 'hitagu': 'Hitag u'}
@@ -22,7 +22,6 @@ HF = {'mfc v2': 'MIFARE Classic', 'mfc v3': 'MIFARE Classic', 'mfu': 'MIFARE Ult
       'mfdes v1': 'MIFARE DESFire', 'mfdes v2': 'MIFARE DESFire'}
 WHEN = re.compile(r'(?<!\d)(20\d\d)([01]\d)([0-3]\d)-([0-2]\d)([0-5]\d)([0-5]\d)(?!\d)') # a serial number before it can look like a date
 BLUETOOTH_LINKS = (187, 201, 251, 254, 256)
-BLUETOOTH = ('bluetooth', 'bt-grab', 'nrf52840') # the tools that make tests
 GIVEN = {'read', 'observed', 'advertised'} # states that say what the card or device has given
 # Software format catalog only. Runtime advertisements and qualification are separate.
 NFC_TYPES = (
@@ -61,7 +60,7 @@ def local_time(utc): # the same form for a file that says it itself
 
 def source_of(path): # the tool, from where its files are
     name, folder = os.path.basename(path), os.path.basename(os.path.dirname(path))
-    for start, tool in (('bt-', 'bluetooth'), ('ble-', 'nrf52840'), ('nfc-', 'nfc'), ('bank-card-', 'nfc'), ('passport-', 'nfc'), ('channel-', 'airodump'),
+    for start, tool in (('bt-', 'bt-audit'), ('ble-', 'ble-radio'), ('nfc-', 'nfc'), ('bank-card-', 'nfc'), ('passport-', 'nfc'), ('channel-', 'airodump'),
                         ('pmkid-', 'hcxdumptool'), ('kismet-', 'kismet'), ('MF_', 'chameleon'), ('smart-card-', 'smart-card')):
         if name.startswith(start) and WHEN.search(name):
             return tool
@@ -133,8 +132,9 @@ def identify(path, *, metadata_only): # (Result without contents, the contents a
                 made = 'proxmark' if isinstance(value, dict) and value.get('Created') == 'proxmark3' else source
                 r = Result(path, *kind, made)
                 if r.format in ('bluetooth_assessment', 'apdu_result'):
-                    allowed = BLUETOOTH if r.format == 'bluetooth_assessment' else apdu.BACKENDS.values()
-                    r.source = value.get('tool') if value.get('tool') in allowed else None
+                    tool = value.get('tool')
+                    valid = isinstance(tool, str) and CODE.fullmatch(tool) if r.format == 'bluetooth_assessment' else tool in apdu.BACKENDS.values()
+                    r.source = tool if valid else None
                     r.when = local_time(value.get('start_utc'))
                 return r, value
         elif data[:10] == b'Bluetooth ':

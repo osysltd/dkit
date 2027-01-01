@@ -1,5 +1,6 @@
 # Public EMV inspection. GPO can change card state even when the amount is zero.
 # This module sends no PIN, GENERATE AC, issuer script or payment authorization.
+import json
 import os
 import time
 
@@ -222,45 +223,63 @@ def afl_records(files):
             raise ValueError('AFL exceeds record limit')
     return list(dict.fromkeys(records))
 
-def payments(apdu, entry, issues=None):
+def payments(apdu, entry, issues=None, *, observed=None, entries=None):
     issues = issues if issues is not None else []
+    state = observed if observed is not None else {}
+    state.update(status='not_advertised', entry=entry.hex(), records={})
     if not entry:
         return None
-    if len(entry) != 2 or not 1 <= entry[0] <= 30:
+    if len(entry) != 2 or not 11 <= entry[0] <= 30:
+        state['status'] = 'malformed_entry'
         issues.append({'reason': 'malformed_log_entry'})
         return None
+    out = entries if entries is not None else []
+    state['status'] = 'reading'
+    if not entry[1]:
+        state['status'] = 'complete'
+        return out
     layout, status = response(apdu, bytes.fromhex('80CA9F4F00'))
+    state.update(format=layout.hex(), format_status=status)
     if status != '9000' or not layout:
+        state['status'] = 'format_refused' if status != '9000' else 'malformed_format'
+        issues.append({'reason': 'log_format_unavailable', 'status': status})
         return None
     try:
         layout = dict(tlv(layout, strict=True)).get(0x9F4F)
         fields = list(lengths(layout)) if layout else []
     except ValueError:
+        state['status'] = 'malformed_format'
         issues.append({'reason': 'malformed_log_format'})
         return None
     if not fields:
+        state['status'] = 'malformed_format'
+        issues.append({'reason': 'malformed_log_format'})
         return None
-    out = []
-    for number in range(1, min(entry[1], 50) + 1):
+    for number in range(1, entry[1] + 1):
         record, status = response(apdu, record_command(entry[0], number))
+        state['records'][str(number)] = {'data': record.hex(), 'status': status}
         if status != '9000' or len(record) < sum(size for _, size in fields):
+            state['status'] = 'partial'
             issues.append({'reason': 'log_record_unread', 'status': status, 'record': number})
-            break
-        i, line = 0, {}
-        for tag, size in fields:
-            value, i = record[i:i + size], i + size
-            if tag == 0x9F4E:
-                line[NAMES[tag]] = value.decode('latin-1').strip(' \0')
-            else:
-                line[NAMES.get(tag, '%X' % tag)] = value.hex()
-        out.append(line)
-    if entry[1] > 50:
-        issues.append({'reason': 'log_record_limit'})
+            continue
+        out.append(payment_fields(record, fields))
+    if state['status'] == 'reading':
+        state['status'] = 'complete'
     return out
+
+
+def payment_fields(record, fields):
+    i, line = 0, {}
+    for tag, size in fields:
+        value, i = record[i:i + size], i + size
+        line[NAMES.get(tag, '%X' % tag)] = (value.decode('latin-1').strip(' \0')
+                                         if tag == 0x9F4E else value.hex())
+    return line
 
 def read_application(apdu, name, *, auxiliary=True, observed=None):
     out = observed if observed is not None else {}
     out.update(aid=name.hex().upper(), answer='', options='', records={}, unread_records={},
+               label='', number='', expiry='', tags={}, payments=None, auxiliary={}, history={'status': 'not_requested'},
                coverage='unavailable', issues=[], read_phase={'select_status': None, 'gpo_status': None,
                                                             'gpo_command': None, 'record_status': {}})
     answer, status = response(apdu, select_command(name))
@@ -283,6 +302,14 @@ def read_application(apdu, name, *, auxiliary=True, observed=None):
             issues.append({'reason': 'malformed_' + context})
             return {}
     tags = parse(answer, 'fci')
+    def refresh():
+        track = tags.get(0x57, b'').hex().split('d')
+        out.update(label=tags.get(0x50, b'').decode('latin-1').strip(),
+                   number=tags[0x5A].hex().rstrip('f') if 0x5A in tags else track[0],
+                   expiry=tags[0x5F24].hex()[:4] if 0x5F24 in tags else (track[1][:4] if len(track) > 1 else ''),
+                   tags={'%X' % t: v.hex() for t, v in tags.items()
+                         if not t & 0x20 << 8 * ((t.bit_length() - 1) // 8)})
+    refresh()
     first = b''
     command = None
     try:
@@ -307,6 +334,7 @@ def read_application(apdu, name, *, auxiliary=True, observed=None):
             if 0x82 not in found or len(found[0x82]) != 2 or 0x94 not in found:
                 issues.append({'reason': 'incomplete_gpo'})
             tags.update(found)
+            refresh()
     try:
         addresses = afl_records(tags.get(0x94, b''))
     except ValueError:
@@ -323,18 +351,25 @@ def read_application(apdu, name, *, auxiliary=True, observed=None):
         records['%d.%d' % (sfi, number)] = record.hex()
         for tag, value in parse(record, 'record').items():
             tags.setdefault(tag, value)
-    for tag in ((0x9F36, 0x9F13, 0x9F17) if auxiliary else ()):
+        refresh()
+    for tag in ((0x9F36, 0x9F13, 0x9F17, 0x9F4D) if auxiliary else ()):
+        if tag == 0x9F4D and (tag in tags or 0xDF60 in tags):
+            continue
         value, status = response(apdu, bytes((0x80, 0xCA, tag >> 8, tag & 255, 0)))
+        out['auxiliary']['%X' % tag] = {'data': value.hex(), 'status': status}
         if status == '9000' and value:
             tags.update(parse(value, 'get_data'))
-    history = payments(apdu, tags.get(0x9F4D) or tags.get(0xDF60) or b'', issues) if auxiliary else None
-    track = tags.get(0x57, b'').hex().split('d')
-    out.update({'aid': name.hex().upper(), 'label': tags.get(0x50, b'').decode('latin-1').strip(),
-            'number': tags[0x5A].hex().rstrip('f') if 0x5A in tags else track[0],
-            'expiry': tags[0x5F24].hex()[:4] if 0x5F24 in tags else (track[1][:4] if len(track) > 1 else ''),
-            'answer': answer.hex(), 'options': first.hex(), 'records': records, 'unread_records': unread,
-            'tags': {'%X' % t: v.hex() for t, v in tags.items() if not t & 0x20 << 8 * ((t.bit_length() - 1) // 8)},
-            'payments': history, 'coverage': 'partial' if issues else 'complete', 'issues': issues,
+            refresh()
+    if auxiliary:
+        entry = tags.get(0x9F4D) or tags.get(0xDF60) or b''
+        out['payments'] = [] if entry else None
+        try:
+            history = payments(apdu, entry, issues, observed=out['history'], entries=out['payments'])
+        except BaseException:
+            out['history']['status'] = 'partial'
+            raise
+        out['payments'] = history
+    out.update({'coverage': 'partial' if issues else 'complete', 'issues': issues,
             'read_phase': read_phase,
             'wallet': {'origin': 'origin_unknown', 'origin_evidence': None, 'account_number_kind': 'unknown',
                        'production_integration': 'not_implemented'},
@@ -343,14 +378,41 @@ def read_application(apdu, name, *, auxiliary=True, observed=None):
                           'parameters': {'%X' % t: v for t, v in terminal.items()}}})
     return out
 
-def read_card(apdu): # only the directory and bounded configured application list
-    apps, discovery = [], discover(apdu)
+def read_card(apdu, *, observed=None, after=None): # only the directory and bounded configured application list
+    apps, discovery = observed if observed is not None else [], discover(apdu)
     for name in discovery['names']:
-        app = read_application(apdu, name)
-        if app:
-            app['discovery'] = {key: value for key, value in discovery.items() if key != 'names'}
-            apps.append(app)
+        app = {}
+        apps.append(app)
+        read_application(apdu, name, observed=app)
+        if after is not None:
+            after(app)
+        app['discovery'] = {key: value for key, value in discovery.items() if key != 'names'}
     return apps
 
 def masked(number): # for the screen and the log
     return number[:6] + '*' * (len(number) - 10) + number[-4:] if len(number) > 10 else number or '-'
+
+
+def show(apps):
+    """Explicit full terminal view; escape card-controlled text, never truncate data."""
+    print('EMV card data (sensitive; includes the full card number):')
+    for app in apps:
+        from lib.cards import emv_pin
+        if app.get('pin_read', {}).get('initial_displayed'):
+            emv_pin.show_new(app)
+            continue
+        if app.get('pin_read'):
+            print(emv_pin.explanation(app['pin_read']))
+        history = app.get('history', {})
+        meanings = {'complete': 'all advertised records read', 'not_advertised': 'the card exposes no log entry',
+                    'format_refused': 'the card refused the log format', 'malformed_format': 'invalid log format',
+                    'malformed_entry': 'invalid log entry', 'partial': 'incomplete; see record statuses below',
+                    'not_requested': 'not requested'}
+        print('Transaction history: %s.' % meanings.get(history.get('status'), 'unknown'))
+        refusals = {item['status'] for item in history.get('records', {}).values() if item['status'] != '9000'}
+        for status in sorted(refusals):
+            description = {'6982': 'security status not satisfied', '6985': 'conditions of use not satisfied',
+                           '6A83': 'record not found'}.get(status, 'record unavailable')
+            print('  Log read: %s (SW %s).' % (description, json.dumps(status)))
+        # Key diagnostics are derived separately, rather than read from the card.
+        print(json.dumps({key: value for key, value in app.items() if key != 'rsa_keys'}, indent=2, ensure_ascii=True))

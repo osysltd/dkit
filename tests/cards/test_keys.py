@@ -4,6 +4,7 @@ import io
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -55,7 +56,7 @@ class Download(unittest.TestCase):
         try:
             with patch('urllib.request.urlopen', answer), patch.dict(os.environ, {'OUT': str(self.folder.parent)}), \
                     patch.object(sys, 'argv', ['-', *(arguments or ('update',))]), contextlib.redirect_stdout(output):
-                exec(CODE, {'__name__': '__main__'})
+                exec(CODE, {'__name__': '__main__', '__file__': str(SOURCE)})
         except SystemExit as error:
             return output.getvalue() + str(error.code)
         finally:
@@ -130,6 +131,71 @@ class Download(unittest.TestCase):
         (self.folder / 'my_mfc.dic').write_bytes(b'000000000001\n')
         self.run_it()
         self.assertEqual(self.files()['my_mfc.dic'], b'000000000001\n')
+
+    def flipper_lists(self):
+        self.folder.mkdir()
+        for name, data in {
+                'mfc_a.dic': b'# a comment\nffffffffffff # default\nA0A1A2A3A4A5\r\n', 'mfc_more.dic': b'FFFFFFFFFFFF\nB0B1B2B3B4B5\n',
+                'my_mfc.dic': b'000000000001\na0a1a2a3a4a5\n', 'mfulc_a.dic': b'C1' * 16 + b'\n' + b'c1' * 16 + b'\n',
+                'mfulaes_a.dic': b'A1' * 16 + b'\n', 'mfulaes_segment.dic': b'A2' * 4 + b'\n', 'mfp_a.dic': b'F1' * 16 + b'\n',
+                'mfdes_a.dic': b'D1' * 8 + b'\n' + b'D2' * 16 + b'\n' + b'D3' * 24 + b'\n', 'my_mfdes.dic': b'D4' * 16 + b'\n',
+                'iclass_a.dic': b'EE' * 8 + b'\n'}.items():
+            (self.folder / name).write_bytes(data)
+
+    def dictionaries(self): # without the first line, which Flipper Zero takes as a comment
+        found = {}
+        for path in (self.folder / 'flipper').iterdir():
+            first, *lines = path.read_bytes().split(b'\n')
+            self.assertTrue(first.startswith(b'# '), path)
+            self.assertEqual(lines.pop(), b'', path)
+            found[path.name] = [line.decode() for line in lines]
+        return found
+
+    def test_flipper_dictionaries_have_each_key_once(self):
+        self.flipper_lists()
+        before = {path.name: path.read_bytes() for path in self.folder.iterdir()}
+        text = self.run_it('flipper')
+        found = self.dictionaries()
+        self.assertEqual(sorted(found.pop('mf_classic_dict_user.nfc')), ['000000000001', 'A0A1A2A3A4A5', 'B0B1B2B3B4B5', 'F' * 12])
+        self.assertEqual(found, {'mf_ultralight_c_dict_user.nfc': ['C1' * 16], 'mf_ultralight_aes_dict_user.nfc': ['A1' * 16],
+                                 'mf_plus_dict_user.nfc': ['F1' * 16], 'mf_desfire_dict_user.nfc': ['D2' * 16, 'D4' * 16]})
+        self.assertRegex(text, r'mf_classic_dict_user\.nfc +4 keys\n')
+        self.assertRegex(text, r'mf_desfire_dict_user\.nfc +2 keys, 2 of another length left out\n')
+        self.assertEqual({path.name: path.read_bytes() for path in self.folder.iterdir() if path.is_file()}, before)
+
+    def test_flipper_dictionaries_follow_the_lists(self):
+        self.flipper_lists()
+        self.run_it('flipper')
+        (self.folder / 'mfp_a.dic').write_bytes(b'F2' * 16 + b'\n')
+        (self.folder / 'mfulc_a.dic').unlink()
+        self.run_it('flipper')
+        found = self.dictionaries()
+        self.assertEqual((found['mf_plus_dict_user.nfc'], found['mf_ultralight_c_dict_user.nfc']), (['F2' * 16], []))
+        self.assertNotIn('flipper', self.run_it('show').replace(str(self.folder), ''))
+
+    def test_flipper_needs_lists_and_replaces_any_file_with_its_name(self):
+        self.assertIn('dkit keys update', self.run_it('flipper'))
+        self.assertFalse(self.folder.exists())
+        self.flipper_lists()
+        other = self.folder / 'flipper/mf_plus_dict_user.nfc'
+        other.parent.mkdir()
+        other.write_bytes(b'AB' * 16 + b'\n')
+        self.assertNotIn('not written', self.run_it('flipper'))
+        self.assertEqual(self.dictionaries()['mf_plus_dict_user.nfc'], ['F1' * 16])
+        self.assertEqual(len(self.dictionaries()), 5)
+
+    def test_the_command_writes_them_without_a_question(self):
+        self.flipper_lists()
+        def dkit(*arguments): # without lib/common.sh, which takes the real folder of the user
+            return subprocess.run(['bash', '-c', 'owned() { "$@"; }; . "$APP_DIR/keys.sh"; run "$@"', 'keys', *arguments],
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  env={**os.environ, 'OUT': str(self.folder.parent), 'APP_DIR': str(SOURCE.parent)})
+        for arguments in (('flipper', 'x'), ('flippers',)):
+            self.assertEqual(dkit(*arguments).returncode, 2)
+        self.assertFalse((self.folder / 'flipper').exists())
+        result = dkit('flipper')
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertEqual(len(self.dictionaries()), 5)
 
     def test_missing_or_changed_root_list_leaves_all_lists_as_they_are(self):
         self.run_it()

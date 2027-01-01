@@ -120,11 +120,11 @@ class Applications(unittest.TestCase):
         self.assertEqual(apps[0]['read_phase']['gpo_status'], '9000')
         self.assertNotIn('private detail', json.dumps(summary))
 
-    def test_emv_read_has_no_optional_getdata_or_history(self):
+    def test_emv_read_requests_optional_getdata(self):
         summary, record = self.execute('emv', 'read', payment())
         self.assertEqual(summary['status'], 'completed')
         self.assertTrue(any(command[1] == 0xa8 for command in self.calls))
-        self.assertFalse(any(command[1] == 0xca for command in self.calls))
+        self.assertTrue(any(command[1] == 0xca for command in self.calls))
         self.assertEqual(record['backend']['id'], 'nfcd')
 
     def test_backend_identity_is_preserved(self):

@@ -18,13 +18,14 @@ SCENARIOS = {
     'pairing': (('classic', 'le'), 'client', ('pairing',)), 'capture': (('classic', 'le'), 'observer', ('payload',)),
     'robustness': (('classic', 'le'), 'client', ('robustness',)), 'emulate': (('classic', 'le'), 'server', ('emulation',)),
     'permissions': (('classic',), 'client', ()), 'collect': (('classic',), 'client', ('personal_data',)),
-    'pose': (('classic',), 'server', ('emulation', 'pairing'))}
+    'pose': (('classic',), 'server', ('emulation', 'pairing')), 'advertise': (('le',), 'server', ('emulation',))}
 CONSENTS = {'write': 'write to the device', 'pairing': 'pair with the device', 'emulation': 'show itself as another device',
             'payload': 'save what is transferred, which can hold personal data and keys', 'robustness': 'send wrong data to the device on purpose',
             'personal_data': 'copy contacts, calls or messages from the device'}
 LIMITS = { # name: (default, most)
     'request_seconds': (15, 60), 'pairing_seconds': (150, 600), 'emulation_seconds': (60, 3600), 'cases': (100, 1000), 'per_second': (5, 20),
-    'campaign_seconds': (300, 1800), 'capture_seconds': (600, 7200), 'capture_bytes': (100 << 20, 1 << 30), 'records': (50, 5000)}
+    'campaign_seconds': (300, 1800), 'capture_seconds': (600, 7200), 'capture_bytes': (100 << 20, 1 << 30), 'records': (50, 5000),
+    'advertisement_seconds': (10, 30)}
 STATES = ('unpaired', 'paired', 'denied', 'authorized', 'reconnected', 'bond_removed') # in the order they are tested
 PROFILES = ('spp', 'opp', 'pbap', 'map', 'hid', 'hfp', 'a2dp', 'pan')
 METHODS = (*NEEDS, 'reconnect')
@@ -206,7 +207,7 @@ def identity(value):
 
 
 NEEDED = ('format', 'schema_version', 'scenario', 'transport', 'backend', 'role', 'adapter', 'peers', 'policy', 'operations', 'limits', 'consent', 'recovery')
-OPTIONAL = ('fixture', 'campaign', 'identity', 'pairing', 'profiles', 'capture')
+OPTIONAL = ('fixture', 'campaign', 'identity', 'pairing', 'profiles', 'capture', 'advertisement')
 
 
 def checked(value):
@@ -218,7 +219,7 @@ def checked(value):
     name = out['scenario']
     transports, role, consents = SCENARIOS[name]
     transport = out['transport'] = choice(value['transport'], transports, 'transport')
-    out['backend'] = choice(value['backend'], BACKENDS if transport == 'le' and name != 'pairing' else BACKENDS[:1], 'backend')
+    out['backend'] = choice(value['backend'], BACKENDS if transport == 'le' and name not in ('pairing', 'advertise') else BACKENDS[:1], 'backend')
     out['role'] = choice(value['role'], (role,), 'role')
     if value['adapter'] is not None and not (isinstance(value['adapter'], str) and re.fullmatch('hci[0-9]{1,3}|uart[0-9]{1,3}|([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', value['adapter'])):
         raise Invalid('adapter is a name like hci0, an address, or null.')
@@ -230,7 +231,9 @@ def checked(value):
         out['peers'].append({'address': address(peer['address']), 'address_type': kind})
     if len({p['address'] for p in out['peers']}) != len(out['peers']):
         raise Invalid('A peer is there twice.')
-    if name == 'capture' and len(out['peers']) > 1 or name not in ('capture', 'emulate') and len(out['peers']) != 1 or name == 'emulate' and not out['peers']:
+    if name == 'advertise' and out['peers']:
+        raise Invalid('Advertisements are broadcasts, not addressed to peers; peers must be empty.')
+    if name == 'capture' and len(out['peers']) > 1 or name not in ('capture', 'emulate', 'advertise') and len(out['peers']) != 1 or name == 'emulate' and not out['peers']:
         raise Invalid('This scenario needs %s.' % ('at least one peer' if name == 'emulate' else 'exactly one peer, the device under test' if name != 'capture' else 'no more than one peer'))
     out['policy'] = [rule(r, transport, i) for i, r in enumerate(several(value['policy'], 200, 'policy'), 1)]
     out['operations'] = [operation(o, transport, name, i) for i, o in enumerate(several(value['operations'], 200, 'operations'), 1)]
@@ -242,6 +245,11 @@ def checked(value):
     out['consent'] = sorted({choice(c, CONSENTS, 'consent') for c in several(value['consent'], len(CONSENTS), 'consent')})
     r = fields(value['recovery'], 'recovery', ('fixture_reset',))
     out['recovery'] = {'fixture_reset': text(r['fixture_reset'], 300, 'fixture_reset')}
+    if name == 'advertise':
+        from lib.bluetooth import advertising
+        out['advertisement'] = advertising.checked(value.get('advertisement'))
+    elif 'advertisement' in value:
+        raise Invalid('advertisement belongs only to the advertise scenario.')
     for key, scenarios, check in (('campaign', ('robustness',), lambda v: campaign(v, transport)), ('identity', ('pose',), identity)):
         if (key in value) != (name in scenarios) and not (key == 'identity' and name == 'emulate' and transport == 'classic'):
             raise Invalid('%s belongs to %s, and is needed there.' % (key, ' and '.join(scenarios)))

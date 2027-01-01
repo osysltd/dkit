@@ -28,7 +28,7 @@ operations.LIMITS['emulation_seconds'] = (1, 3600); operations.LIMITS['pairing_s
 def execute(value, bus, answers=(), user=None):
     bluez_backend.Bus = lambda session=False: bus
     p = Place(); p.answers = list(answers); p.bus = bus
-    code, v = scenarios.execute(scenarios.Context('bt-grab', operations.checked(value), p.data, p.say, p.question, bus, user or bus, p.runtime)); return code, v, p
+    code, v = scenarios.execute(scenarios.Context('bt-emulate', operations.checked(value), p.data, p.say, p.question, bus, user or bus, p.runtime)); return code, v, p
 LE = lambda **more: plan('emulate', fixture=peripheral.DEMO, consent=['emulation'], **more)
 bus = FakeBus(); C = gatt_server.ROOT + '/service0/char'; seen = {}
 def life():

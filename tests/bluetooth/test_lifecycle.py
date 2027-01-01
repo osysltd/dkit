@@ -25,7 +25,7 @@ raises(Unavailable, lifecycle.Runtime(p.top + '/not/there').lock, ('hci', 'contr
 os.symlink('/etc/hostname', p.runtime.path + '/lock-bad-control'); raises(Unavailable, other.lock, ('bad', 'control'))
 
 # --- everything comes back, the kind of the device with its real bits (DEF-BT-02)
-class_of(bus); j = lifecycle.Journal(p.runtime, RUN, 'bt-grab', a); file = p.runtime.path + '/journal-%s.json' % RUN
+class_of(bus); j = lifecycle.Journal(p.runtime, RUN, 'bt-emulate', a); file = p.runtime.path + '/journal-%s.json' % RUN
 ok(os.stat(file).st_mode & 0o777 == 0o600)
 j.change_class(0x0708); ok(bus.adapter['Class'] == 0x6e0708 and json.load(open(file))['entries'][0]['before'] == 0x6e020c, 'the kind')
 j.change('Alias', 'Fake'); j.change('Discoverable', True); j.change('Discoverable', True); ok(len(j.entries) == 3, 'only changes')
@@ -35,20 +35,20 @@ ok(bus.bonds() == {OTHER} and not os.path.exists(file), 'only the bond of the ru
 ok([e['state'] for e in j.report()] == ['restored'] * 4 and PEER not in str(j.report()), j.report())
 
 # --- an old bond is never expected, so it can never be removed (DEF-BT-01)
-j = lifecycle.Journal(p.runtime, RUN, 'bt-grab', a); ok(raises(Unavailable, j.expect_bond, OTHER).reason == 'existing_bond'); ok(j.restore() == 'not_required' and OTHER in bus.bonds())
-j = lifecycle.Journal(p.runtime, RUN, 'bt-grab', a); j.expect_bond(PEER); j.expect_bond(PEER); bus.device(PEER, Paired=True); j.keep_bond(PEER); ok(j.restore() == 'not_required' and PEER in bus.bonds(), 'kept')
+j = lifecycle.Journal(p.runtime, RUN, 'bt-emulate', a); ok(raises(Unavailable, j.expect_bond, OTHER).reason == 'existing_bond'); ok(j.restore() == 'not_required' and OTHER in bus.bonds())
+j = lifecycle.Journal(p.runtime, RUN, 'bt-emulate', a); j.expect_bond(PEER); j.expect_bond(PEER); bus.device(PEER, Paired=True); j.keep_bond(PEER); ok(j.restore() == 'not_required' and PEER in bus.bonds(), 'kept')
 del bus.tree[path_of(PEER)]
 
 # --- a refused restoration is no success, and stays open (DEF-BT-03)
-j = lifecycle.Journal(p.runtime, RUN, 'bt-grab', a); j.change('Alias', 'Fake'); j.expect_bond(PEER); bus.device(PEER, Paired=True)
+j = lifecycle.Journal(p.runtime, RUN, 'bt-emulate', a); j.change('Alias', 'Fake'); j.expect_bond(PEER); bus.device(PEER, Paired=True)
 bus.refuse = {'Set Alias': 'Failed', 'RemoveDevice': 'NotReady'}
 ok(j.restore() == 'failed' and os.path.exists(file) and {e['state'] for e in j.report()} == {'failed'}, j.report())
 bus.refuse = {}; ok(j.restore() == 'restored' and bus.adapter['Alias'] == 'my phone' and PEER not in bus.bonds(), 'the second time')
 # somebody else has changed it since: it stays
-j = lifecycle.Journal(p.runtime, RUN, 'bt-grab', a); j.change('Alias', 'Fake'); bus.adapter['Alias'] = 'by the user'
+j = lifecycle.Journal(p.runtime, RUN, 'bt-emulate', a); j.change('Alias', 'Fake'); bus.adapter['Alias'] = 'by the user'
 ok(j.restore() == 'failed' and bus.adapter['Alias'] == 'by the user' and j.report()[0]['state'] == 'conflict'); bus.adapter['Alias'] = 'my phone'; os.unlink(file)
 # the adapter is gone
-j = lifecycle.Journal(p.runtime, RUN, 'bt-grab', a); j.change('Alias', 'Fake'); tree, bus.tree = bus.tree, {}
+j = lifecycle.Journal(p.runtime, RUN, 'bt-emulate', a); j.change('Alias', 'Fake'); tree, bus.tree = bus.tree, {}
 ok(j.restore() == 'unknown' and os.path.exists(file)); bus.tree = tree
 
 # --- recover: only runs that have ended, only with a journal that is right
@@ -69,7 +69,7 @@ for text in ('', '{', '[' * 5000, 'x' * (lifecycle.MOST + 5)):
     open(file, 'w').write(text); ok(not recover() and os.path.exists(file), 'damaged')
 left(); os.chmod(file, 0o644); ok(not recover(), 'open for others'); os.unlink(file); os.symlink('/etc/hostname', file); ok(not recover(), 'a link'); os.unlink(file)
 # a change that cannot be noted is not made
-j = lifecycle.Journal(p.runtime, RUN, 'bt-grab', a); bus.adapter['Alias'] = 'my phone'; real = lifecycle.store.replace
+j = lifecycle.Journal(p.runtime, RUN, 'bt-emulate', a); bus.adapter['Alias'] = 'my phone'; real = lifecycle.store.replace
 def full(*_): raise OSError(28, 'No space left')
 lifecycle.store.replace = full; raises(StorageFailed, j.change, 'Alias', 'Fake'); ok(bus.adapter['Alias'] == 'my phone' and not j.entries); lifecycle.store.replace = real; j.forget()
 

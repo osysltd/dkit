@@ -165,9 +165,9 @@ class Lifetime(unittest.TestCase):
                 with patch.object(whad_backend, 'abilities', capabilities):
                     if isinstance(result, Exception):
                         with self.assertRaises(OSError):
-                            cli.tell_capabilities('nrf52840', None)
+                            cli.tell_capabilities('ble-radio', None)
                     else:
-                        cli.tell_capabilities('nrf52840', None)
+                        cli.tell_capabilities('ble-radio', None)
         self.assertEqual(actions, ['lock', 'unlock', 'lock', 'unlock'])
 
     def test_scanner_cleanup_waits_for_worker(self):
@@ -194,6 +194,85 @@ class Lifetime(unittest.TestCase):
             radio.finish({}, 0)
             radio.finish({}, 7)
         self.assertEqual(results, [1, 7])
+
+    def test_idle_scanner_stops_without_another_packet(self):
+        escape = threading.Event()
+        owner = whad_lifetime.Owner()
+        device = types.SimpleNamespace(close=lambda: None)
+        scanner = types.SimpleNamespace(start=lambda: True, stop=lambda: True,
+                                        sniff=lambda: iter(lambda: escape.wait(), True), enable_synchronous=lambda _enabled: None)
+        state = {'owner': owner}
+        ble = types.ModuleType('whad.ble')
+        ble.Scanner = lambda _device: scanner
+        whad_device = types.ModuleType('whad.device')
+        whad_device.WhadDevice = types.SimpleNamespace(create=lambda _interface: device)
+        connector = types.ModuleType('whad.device.connector')
+        def poll(_scanner, messages, timeout):
+            self.assertEqual(len(messages), 2)
+            self.assertLessEqual(timeout, .5)
+            time.sleep(.01)
+            return iter(())
+        connector.Connector = types.SimpleNamespace(sniff=poll)
+        hub = types.ModuleType('whad.hub.ble.pdu')
+        hub.BleAdvPduReceived = type('BleAdvPduReceived', (), {})
+        hub.BleRawPduReceived = type('BleRawPduReceived', (), {})
+        scapy = types.ModuleType('scapy.layers.bluetooth4LE')
+        scapy.BTLE_ADV = object()
+        modules = {'whad.ble': ble, 'whad.device': whad_device, 'whad.device.connector': connector,
+                   'whad.hub.ble.pdu': hub, 'scapy.layers.bluetooth4LE': scapy}
+        worker = threading.Thread(target=radio.listen, args=('uart0', types.SimpleNamespace(), state), daemon=True)
+        state['worker'] = worker
+        with patch.dict(sys.modules, modules):
+            try:
+                worker.start()
+                deadline = time.monotonic() + 1
+                while not state.get('ready') and worker.is_alive() and time.monotonic() < deadline:
+                    worker.join(.01)
+                self.assertTrue(state.get('ready'), state)
+                with patch.object(owner, 'close', lambda *args: whad_lifetime.Owner.close(owner, *args, seconds=.2)):
+                    radio.close(state)
+                self.assertFalse(worker.is_alive())
+                self.assertTrue(owner.closed)
+                self.assertNotIn('error', state)
+            finally:
+                escape.set()
+                if 'stop' in state:
+                    state['stop'].set()
+                worker.join(1)
+                owner.close(seconds=1)
+
+    def test_scanner_accepts_both_message_types_and_checks_stop(self):
+        stopped = threading.Event()
+        layer = types.SimpleNamespace(TxAdd=0)
+        packet = types.SimpleNamespace(getlayer=lambda _kind: layer)
+        class Adv:
+            addr_type = 1
+            def to_packet(self):
+                return packet
+        class Raw:
+            def to_packet(self):
+                return 'raw-packet'
+        hub = types.ModuleType('whad.hub.ble.pdu')
+        hub.BleAdvPduReceived, hub.BleRawPduReceived = Adv, Raw
+        connector = types.ModuleType('whad.device.connector')
+        polls = []
+        def poll(_scanner, messages, timeout):
+            polls.append((messages, timeout))
+            yield Adv()
+            yield Raw()
+            stopped.set()
+            yield Raw()
+        connector.Connector = types.SimpleNamespace(sniff=poll)
+        scapy = types.ModuleType('scapy.layers.bluetooth4LE')
+        scapy.BTLE_ADV = object()
+        with patch.dict(sys.modules, {'whad.hub.ble.pdu': hub, 'whad.device.connector': connector,
+                                      'scapy.layers.bluetooth4LE': scapy}):
+            modes = []
+            scanner = types.SimpleNamespace(enable_synchronous=modes.append)
+            self.assertEqual(list(radio.scanner_packets(scanner, stopped)), [packet, 'raw-packet'])
+            self.assertEqual(modes, [False])
+        self.assertEqual(layer.TxAdd, 1)
+        self.assertEqual(polls, [((Adv, Raw), .25)])
 
 
 if __name__ == '__main__':

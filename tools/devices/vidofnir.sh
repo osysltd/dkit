@@ -15,6 +15,8 @@ NFC_EMULATION=yes                      # the packages of system/nfc are tested w
 # for Doctor and Crash logs
 KERNEL_PACKAGES='linux-*vidofnir*'     # have to be on hold, the drivers match only this kernel
 SYSTEM_DISK=mmcblk0                    # the SD card
+ABM_PARTITION=mmcblk0p1
+ABM_KERNEL_SHA256=b633d208354ad964cdf1fa98eb7c73c5cbc3beeae14b13049a94b92a862002f3
 CRASH_PARTITION=expdb                  # has a copy of the kernel log
 ALWAYS_FAILED="lxc-net.service systemd-modules-load.service" # at every start, nothing depends on them
 

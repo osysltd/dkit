@@ -113,9 +113,16 @@ RevG running this build.
 | Emulation | Select a saved card in slot **2–5** to emulate the data available in its image. |
 | Passive receive | The sniffer temporarily uses slot **1**. It supports ISO 14443-A and ISO 15693. AUTO can switch from reading to passive detection when it senses an external field. |
 
-Slot 1 is reserved for reading and passive receive. Standalone storage uses the
-first erased, unconfigured card slot and preserves occupied slots. Phone
-captures can be saved as files even when there is no compatible slot.
+Slot 1 (`HF_READER` / `CONFIG_ISO14443A_READER`) is permanently reserved for
+reading and passive receive, never a saved card slot. Reuse it for reader and
+sniffer checks instead of asking for an empty slot while available; never store
+card dumps in slot 1, and restore its reader configuration and the original
+active slot after each check. Preserve saved cards in slots 2–5. Slot 1 is
+always excluded from storage and rotation.
+
+Standalone storage uses the first erased, unconfigured card slot and preserves
+occupied slots. Phone captures can be saved as files even when there is no
+compatible slot.
 
 ### Power and USB
 
@@ -252,12 +259,19 @@ this card does not count wrong logins. With the right key the protected pages ar
 key is added to the dump. Passwords of Ultralight EV1 and NTAG are not tried, because such a card
 can lock itself after a few wrong ones. Pages that stay closed are reported as unread.
 
-A confirmed free slot 2 or above is preferred. Replacement is limited to an unchanged
-capture with a verified per-device commit history; unknown or externally changed cards
-are preserved. The ring advances only after write/readback verification. An incomplete
-DESFire remains a typed capture, rather than a complete emulator filled with guessed values.
-Unsupported or oversized captures keep their phone copy and an explicit pending second sink.
-These are phone-controlled guarantees, not a qualification of autonomous firmware rotation.
+The phone-controlled reader workflow saves available read data both on the
+phone and in slots 2 and above (slot 1 is always excluded from storage and
+rotation). It prefers a confirmed free slot 2 or above; once those slots are
+full, it replaces the oldest eligible slot in a ring, limited to an unchanged
+capture with a verified per-device commit history (unknown or externally changed
+cards are preserved). The ring advances only after write/readback verification.
+Preserve and report what was actually read, including partial readouts and
+card types without a dedicated emulator, and never claim that saved public data
+reproduce protected card functions. Unsupported, incomplete or oversized captures
+without a compatible native slot keep their phone copy and an explicit pending
+second sink; an incomplete DESFire remains a typed capture rather than a
+complete emulator filled with guessed values. These are phone-controlled
+guarantees, not a qualification of autonomous firmware rotation.
 
 A saved MIFARE Classic has a second file, `.meta.json`. It says which bytes the card gave, which
 were calculated, which come from the key search and which could not be read. **Card dumps**

@@ -5,7 +5,9 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path[:0] = [os.path.join(ROOT, "tools", "apps", "bluetooth"), os.path.join(ROOT, "tools")]
 sys.dont_write_bytecode = True
 sys.stdout.reconfigure(encoding='utf-8')
-import nrf52840 as n
+import importlib.util
+spec = importlib.util.spec_from_file_location('n_app', os.path.join(ROOT, 'tools', 'apps', 'bluetooth', 'ble-radio.py'))
+n = importlib.util.module_from_spec(spec); spec.loader.exec_module(n)
 from lib.bluetooth import ble, ble_record as rec
 k = 0
 def ok(c, t):
@@ -112,12 +114,12 @@ def table(*devices):
     t = n.Table(); now = time.monotonic(); t.start = now - 120
     for a, r, name in devices: t.add(pdu(0, a, ad((9, name.encode())) if name else b'', r), -60, now=now)
     return t
-o = quiet(ble.keep, table(('c0a1b2c3d401', 1, 'Watch'), ('7fa1b2c3d402', 1, 'Phone'), ('7fa1b2c3d403', 1, ''), ('00a1b2c3d404', 0, 'Printer\x1b[2J')), 'nrf52840', folder)
+o = quiet(ble.keep, table(('c0a1b2c3d401', 1, 'Watch'), ('7fa1b2c3d402', 1, 'Phone'), ('7fa1b2c3d403', 1, ''), ('00a1b2c3d404', 0, 'Printer\x1b[2J')), 'ble-radio', folder)
 path = o.split('Scan saved: ')[1].strip(); ok(stat.S_IMODE(os.stat(path).st_mode) == 0o600 and 'Compared' not in o, o)
 os.rename(path, path.replace(time.strftime('%Y'), '2020'))
-o = quiet(ble.keep, table(('c0a1b2c3d401', 1, 'Watch'), ('7fa1b2c3d412', 1, 'Phone'), ('7fa1b2c3d413', 1, ''), ('00a1b2c3d405', 0, 'Lamp')), 'nrf52840', folder)
+o = quiet(ble.keep, table(('c0a1b2c3d401', 1, 'Watch'), ('7fa1b2c3d412', 1, 'Phone'), ('7fa1b2c3d413', 1, ''), ('00a1b2c3d405', 0, 'Lamp')), 'ble-radio', folder)
 ok('New: 1\n  00:a1:b2:c3:d4:05  -60 dBm  Lamp' in o and 'Not here any more: 1\n  00:a1:b2:c3:d4:04' in o and 'In both: 2' in o and '1 then, 1 now' in o and '2 min:' in o and '\x1b' not in o, o)
-for bad in ('{', '[]', '{"source":"nrf52840","start":1,"end":2,"devices":[{"address":"x"}]}', '{"source":"nrf52840","start":1,"end":2,"devices":[1]}', ''):
+for bad in ('{', '[]', '{"source":"ble-radio","start":1,"end":2,"devices":[{"address":"x"}]}', '{"source":"ble-radio","start":1,"end":2,"devices":[1]}', ''):
     open(os.path.join(folder, 'scans', 'nrf52840-99990101-000000.json'), 'w').write(bad); ok(len(ble.earlier_scans(folder)) == 2, 'damaged')
 ok(ble.earlier_scans(folder, 'bluetooth') == [] and ble.earlier_scans('/does/not/exist') == [], 'other source')
 import builtins

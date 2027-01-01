@@ -6,10 +6,10 @@ source_copy "$T/src"
 installer reports
 is "initial Reports installation" "$?" 0
 before="$(state)"
-(export FAULT='systemctl enable -q dkit-crash.service'; installer crash)
+(export FAULT='systemctl enable -q dkit-crash.service'; installer doctor)
 is "failed required setup returns failure" "$?" 1
 is "failed setup restores the installation" "$(state)" "$before"
-has "failed setup names its component" 'crash.*not set up|crash.*setup' "$T/out"
+has "failed setup names its component" 'doctor.*not set up|doctor.*setup' "$T/out"
 
 installer --remove
 is "Reports-only removal" "$?" 0
@@ -19,7 +19,7 @@ is "records remain" "$(cat "$T/home/dkit-data/card.bin")" secret
 
 installer reports
 before="$(state)"
-(export FAULT='systemctl daemon-reload'; installer crash)
+(export FAULT='systemctl daemon-reload'; installer doctor)
 is "failed rollback remains unsuccessful" "$?" 1
 pending="$(find "$T/sys/usr/local/lib" -path '*/pending' -print)"
 is "one recovery record remains" "$(wc -w <<< "$pending")" 1

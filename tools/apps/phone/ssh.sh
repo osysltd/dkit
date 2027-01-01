@@ -2,7 +2,7 @@
 # icon SSH autostart, who can reach SSH by the icon SSH network.
 
 NAME="SSH"
-COMMENT="Switch SSH on or off now"
+COMMENT="Start or stop the SSH server now; report the resulting service state"
 COLOR="#3d3846"
 ICON='<path d="M34 46l20 18-20 18M64 84h30"/>'
 ORDER=180
@@ -12,7 +12,14 @@ EXTERNAL=/usr/local/bin/ssh-switch
 
 setup() { rm -f /usr/local/bin/ssh-switch; } # from ssh-icon.sh, which this tool replaces
 
+app_help() {
+	echo "Use: dkit ssh"
+	echo "Start or stop the SSH server now and report its state and available IPv4 addresses."
+	echo "Existing SSH connections stay open. Boot autostart and network access policy stay unchanged."
+}
+
 run() {
+	case "$#:$1" in 1:--help|1:-h) app_help; return;; esac
 	local active expected code
 	systemctl is-active -q ssh.service; active=$?
 	case "$active" in 0|3) ;; *) echo "Cannot determine whether SSH is running." >&2; return 1;; esac

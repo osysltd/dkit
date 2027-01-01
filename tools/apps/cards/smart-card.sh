@@ -45,6 +45,19 @@ remove() {
 	systemctl daemon-reload && systemctl try-restart pcscd.service
 }
 
+app_help() {
+	cat <<'HELP'
+Usage: dkit smart-card [--reader NAME] [--list-readers] [--seconds N]
+Read PC/SC card identity, applications and certificates into a private capture.
+For bank cards, inspect the EMV directory only, without GPO or record reads.
+--reader selects an exact PC/SC name; --list-readers lists names without a card
+connection. --seconds bounds the operation, including PIN input (1..3600; 120 default).
+Without arguments, choose a card read or monitor insertion/removal with pcsc_scan.
+PIN entry is optional and hidden; existing attempt limits and confirmations apply.
+Usage: dkit smart-card fido --help
+HELP
+}
+
 run() {
 	if [ "${1:-}" = fido ]; then
 		shift
@@ -55,8 +68,10 @@ run() {
 		OUT="$OUT" python3 "$APP_DIR/smart-card.py" "$@"
 		return
 	fi
-	echo "1  read the card and save a report"
-	echo "2  watch the reader: cards going in and out (Ctrl+C stops it)"
+	echo "PC/SC reads save identity, applications and certificates in a private capture."
+	echo "EMV cards expose the directory only here; monitoring stops with Ctrl+C."
+	echo "1  read PC/SC card; save private capture"
+	echo "2  monitor card insertion/removal (pcsc_scan)"
 	case "$(ask "Number, Enter = 1: ")" in
 	''|1) OUT="$OUT" python3 "$APP_DIR/smart-card.py";;
 	2) trap : INT; pcsc_scan;;

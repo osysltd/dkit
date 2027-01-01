@@ -128,6 +128,19 @@ pm3_bank_card() { # --incognito: the client would keep the card number in its lo
 	"${pm3[@]}" "emv scan --qvsdc" && echo "Files are in $PWD"
 }
 
+app_help() {
+	cat <<'HELP'
+Usage: dkit proxmark
+Open the Proxmark3 USB menu for 13.56 MHz and 125 kHz card operations.
+The menu also provides the client console, version display and firmware writing.
+Firmware writing requires its existing explicit confirmation.
+
+Usage: dkit proxmark plus --help
+Inspect public MIFARE Plus version metadata or read selected SL3 blocks with
+supplied sector credentials; save acquired data in a private capture.
+HELP
+}
+
 run() {
 	local port m f before="" result=0
 	if [ "${1:-}" = plus ]; then

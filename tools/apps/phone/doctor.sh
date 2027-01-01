@@ -2,25 +2,172 @@
 # wrong. The default check changes nothing. What only one phone has is in the folder devices.
 
 NAME="Doctor"
-COMMENT="Checks kernel, drivers, radios, tools and the SD card"
+COMMENT="Diagnose kernel, drivers, radios and SD boot files; report faults and incomplete checks"
 COLOR="#26a269"
 ICON='<path d="M64 34v60M34 64h60"/>'
-ORDER=190
-PACKAGES=""
+ORDER=171
+PACKAGES="less e2fsprogs python3-gi"
 ROOT=yes
 
 MODULES=/var/lib/dkit/modules.sha256
-MANAGED="$MODULES"
+UNIT=/etc/systemd/system/dkit-crash.service
+CHECK_UNIT=/etc/systemd/system/dkit-doctor-check@.service
+QUICK_TIMER=/etc/systemd/system/dkit-doctor-quick.timer
+FULL_TIMER=/etc/systemd/system/dkit-doctor-full.timer
+NOTIFY_UNIT=/etc/systemd/user/dkit-doctor-notify.service
+NOTIFY_LOGIN=/etc/xdg/autostart/dkit-doctor-notify.desktop
+MANAGED="$MODULES $UNIT $CHECK_UNIT $QUICK_TIMER $FULL_TIMER $NOTIFY_UNIT $NOTIFY_LOGIN"
+SERVICES="system:dkit-crash.service system:dkit-doctor-quick.timer system:dkit-doctor-full.timer"
+ABM_UNIT=/etc/systemd/system/dkit-abm-backup.service
+ABM_TIMER=/etc/systemd/system/dkit-abm-backup.timer
+if [ -n "${ABM_PARTITION:-}" ]; then
+	MANAGED="$MANAGED $ABM_UNIT $ABM_TIMER"
+	SERVICES="$SERVICES system:dkit-abm-backup.timer"
+fi
+
+integrate() {
+	local monitor="${APP_DEST%/apps/*}/lib/reports/doctor_monitor.py"
+	[ -f "$APP_DEST/doctor.py" ] && cat > "$UNIT" <<END || return 1
+# Added by tools/install.sh
+[Unit]
+Description=Save the traces of kernel crashes
+After=local-fs.target systemd-pstore.service
+
+[Service]
+Type=exec
+Environment=CRASH_PARTITION=$CRASH_PARTITION
+ExecStart=/usr/bin/python3 $APP_DEST/doctor.py crash save
+Nice=19
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target
+END
+	if [ -n "${ABM_PARTITION:-}" ]; then
+		cat > "$ABM_UNIT" <<END || return 1
+[Unit]
+Description=Back up Droidian Boot Manager settings when boot assets change
+After=android-mount.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B $APP_DEST/doctor.py sd $ABM_PARTITION $ABM_KERNEL_SHA256 --auto-backup
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=20min
+END
+		cat > "$ABM_TIMER" <<END || return 1
+[Unit]
+Description=Check for a fresh Boot Manager backup after boot
+
+[Timer]
+OnBootSec=90s
+
+[Install]
+WantedBy=timers.target
+END
+		chmod 644 "$ABM_UNIT" "$ABM_TIMER" || return 1
+	fi
+	mkdir -p "${NOTIFY_UNIT%/*}" "${NOTIFY_LOGIN%/*}" || return 1
+	cat > "$CHECK_UNIT" <<END || return 1
+[Unit]
+Description=Run the %i Doctor checks
+After=android-mount.service
+
+[Service]
+Type=oneshot
+Environment=SUDO_USER=$OWNER
+ExecStart=/usr/bin/python3 -I -B $monitor run %i
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=15min
+END
+	cat > "$QUICK_TIMER" <<END || return 1
+[Unit]
+Description=Run quick Doctor checks after boot and periodically
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=6h
+Unit=dkit-doctor-check@quick.service
+
+[Install]
+WantedBy=timers.target
+END
+	cat > "$FULL_TIMER" <<END || return 1
+[Unit]
+Description=Run the full Doctor checks each day
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=dkit-doctor-check@full.service
+
+[Install]
+WantedBy=timers.target
+END
+	cat > "$NOTIFY_UNIT" <<END || return 1
+[Unit]
+Description=Show Doctor notifications in the graphical session
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B $monitor notify
+END
+	cat > "$NOTIFY_LOGIN" <<END || return 1
+[Desktop Entry]
+Type=Application
+Name=Doctor notifications
+Exec=/usr/bin/systemctl --user start dkit-doctor-notify.service
+OnlyShowIn=Phosh;
+NoDisplay=true
+END
+	chmod 644 "$UNIT" "$CHECK_UNIT" "$QUICK_TIMER" "$FULL_TIMER" "$NOTIFY_UNIT" "$NOTIFY_LOGIN" && reload &&
+		systemctl show -p ExecStart dkit-crash.service | grep -qF " $APP_DEST/doctor.py crash save"
+}
+reload() {
+	systemctl daemon-reload || return 1
+	if [ -S "/run/user/$OWNER_ID/bus" ]; then as_owner systemctl --user daemon-reload; fi
+}
 
 setup() { # the checksums of the drivers in the repository, to recognize them later
 	local d f
+	systemctl enable -q dkit-crash.service || return 1
+	systemctl enable -q dkit-doctor-quick.timer dkit-doctor-full.timer || return 1
+	if [ -n "${ABM_PARTITION:-}" ]; then systemctl enable -q dkit-abm-backup.timer || return 1; fi
+	CRASH_PARTITION="$CRASH_PARTITION" python3 "$APP_DIR/doctor.py" crash save || return 1
 	d="$(folder drivers)" || return 0
 	mkdir -p "${MODULES%/*}" || return 1
 	for f in "$d"/wlan_*/*.ko; do
 		[ -f "$f" ] && echo "$(sha256sum < "$f" | cut -d ' ' -f 1) ${f##*/}"
 	done > "$MODULES.new" && mv "$MODULES.new" "$MODULES"
 }
-remove() { rm -f "$MODULES"; }
+remove() { # saved crashes stay
+	systemctl disable -q dkit-crash.service 2>/dev/null
+	rm -f "$MODULES" "$UNIT"
+	systemctl disable -q --now dkit-doctor-quick.timer dkit-doctor-full.timer 2>/dev/null
+	rm -f "$CHECK_UNIT" "$QUICK_TIMER" "$FULL_TIMER" "$NOTIFY_UNIT" "$NOTIFY_LOGIN"
+	if [ -n "${ABM_PARTITION:-}" ]; then
+		systemctl disable -q --now dkit-abm-backup.timer 2>/dev/null
+		rm -f "$ABM_UNIT" "$ABM_TIMER"
+	fi
+	systemctl daemon-reload
+}
+
+remove_runtime() {
+	local active fragment command dropins monitor="$DEST/lib/reports/doctor_monitor.py"
+	[ -S "/run/user/$OWNER_ID/bus" ] || return 0
+	as_owner systemctl --user is-active -q dkit-doctor-notify.service; active=$?
+	case "$active" in 3|4) return 0;; 0) ;; *) return 1;; esac
+	fragment="$(as_owner systemctl --user show -p FragmentPath --value dkit-doctor-notify.service)" &&
+	command="$(as_owner systemctl --user show -p ExecStart --value dkit-doctor-notify.service)" &&
+	dropins="$(as_owner systemctl --user show -p DropInPaths --value dkit-doctor-notify.service)" || return 1
+	if [ "$fragment" != "$NOTIFY_UNIT" ] || [ -n "$dropins" ] || ! grep -qF " $monitor notify ;" <<< "$command"; then
+		echo "Doctor notification service was customized; it was left running." >&2
+		return 0
+	fi
+	as_owner systemctl --user stop dkit-doctor-notify.service && as_owner systemctl --user daemon-reload
+}
 
 doctor_bluetooth() {
 	local packages python=python3
@@ -28,7 +175,7 @@ doctor_bluetooth() {
 		echo "Bluetooth self-test: FAIL (requires a Volla Phone X23)"
 		return 1
 	fi
-	if ! packages="$(app_load "$DIR" bluetooth && printf '%s' "$PACKAGES")"; then
+	if ! packages="$(app_load "$DIR" bt-audit && printf '%s' "$PACKAGES")"; then
 		echo "Bluetooth self-test: FAIL (dkit Bluetooth is missing or damaged)"
 		return 1
 	fi
@@ -38,11 +185,44 @@ doctor_bluetooth() {
 	"$python" "$DIR/lib/bluetooth/self_test.py" "$packages"
 }
 
+app_help() {
+	cat <<'END'
+Use: dkit doctor [status|crash|bluetooth|bt|nfc|info|usb|sd|backup|cleanup]
+  (no command)    diagnose kernel, drivers, radios and SD boot files; report check results
+  status         show the latest scheduled diagnostic reports
+  crash          list and read saved kernel crash logs
+  bluetooth, bt  test BLE GATT read/write in both adapter roles
+  nfc            inspect NFC stack and adapter inventory; use nfc --help for RF checks
+  info           show system resources, NFC controller and USB inventory
+  usb            list USB device identities and port paths
+  sd             check SD Boot Manager files and backup integrity without repair
+  backup         create or verify calibration backup and save a Boot Manager snapshot
+  sd --backup    save a verified abm_settings partition snapshot
+  sd --restore   replace abm_settings from a verified snapshot; requires RESTORE ABM
+  cleanup        delete all contents of this user's dkit-data; requires DELETE
+Use status, crash or usb with --wait to wait for Enter after showing results.
+END
+}
+
 run() {
-	local usage="Use: dkit doctor [info|usb|backup|bluetooth|bt|nfc]" status
+	local usage="Use: dkit doctor [status|crash|bluetooth|bt|nfc|info|usb|sd|backup|cleanup]" status rb
 	case "$#:$1" in
 	0:) ;;
+	*:status)
+		case "$#:${2:-}" in 1:|2:--wait) ;; *) echo "Use: dkit doctor status [--wait]" >&2; return 2;; esac
+		python3 -I -B "$DIR/lib/reports/doctor_monitor.py" status
+		status=$?
+		[ "${2:-}" != --wait ] || pause
+		return "$status";;
 	1:info|1:usb) python3 -I -B "$APP_DIR/doctor.py" "$1" "$DEVICE"; return;;
+	1:crash|1:cleanup) python3 -I -B "$APP_DIR/doctor.py" "$1"; return;;
+	2:crash)
+		[ "$2" = --wait ] || { echo "Use: dkit doctor crash [--wait]" >&2; return 2; }
+		python3 -I -B "$APP_DIR/doctor.py" crash
+		status=$?
+		pause
+		return "$status";;
+	*:crash|*:cleanup) echo "Use: dkit doctor $1" >&2; return 2;;
 	2:usb)
 		[ "$2" = --wait ] || { echo "Use: dkit doctor usb [--wait]" >&2; return 2; }
 		python3 -I -B "$APP_DIR/doctor.py" usb "$DEVICE"
@@ -50,11 +230,28 @@ run() {
 		pause
 		return "$status";;
 	*:usb) echo "Use: dkit doctor usb [--wait]" >&2; return 2;;
-	1:backup) ;;
+	1:backup)
+		if [ -z "${ABM_PARTITION:-}" ]; then echo "Backup creation requires a Volla Phone X23."; return 2; fi
+		local helper="${DKIT_TEST_ROOT:-}/usr/local/sbin/dkit-backup"
+		status=0; rb=0
+		if [ -x "$helper" ]; then "$helper" capture "${DKIT_TEST_ROOT:-/}" || status=$?
+		else echo "Calibration backup helper is unavailable."; status=2; fi
+		python3 -I -B "$APP_DIR/doctor.py" sd "$ABM_PARTITION" "$ABM_KERNEL_SHA256" --backup || rb=$?
+		if [ "$status" = 1 ] || [ "$rb" = 1 ]; then return 1; fi
+		if [ "$status" != 0 ] || [ "$rb" != 0 ]; then return 2; fi
+		return 0;;
 	*:backup) echo "Use: dkit doctor backup" >&2; return 2;;
+	*:sd)
+		case "$#:${2:-}" in
+		1:|2:--backup|2:--restore) ;;
+		*) echo "Use: dkit doctor sd [--backup|--restore]" >&2; return 2;;
+		esac
+		if [ -z "${ABM_PARTITION:-}" ]; then echo "SD boot checks are unavailable on this phone."; return 2; fi
+		python3 -I -B "$APP_DIR/doctor.py" sd "$ABM_PARTITION" "$ABM_KERNEL_SHA256" "${2:-check}"
+		return;;
 	1:bluetooth|1:bt) doctor_bluetooth; return;;
 	*:nfc) shift; python3 -I -B "$DIR/lib/cards/nfc_doctor.py" "$@"; return;;
-	1:--help|1:-h) echo "$usage"; return;;
+	1:--help|1:-h) app_help; return;;
 	*) echo "$usage" >&2; return 2;;
 	esac
 	local T="${DKIT_TEST_ROOT:-}" OKS=0 WARNS=0 FAILS=0 INCOMPLETE=0 KREL M
@@ -65,12 +262,6 @@ run() {
 	warn() { WARNS=$((WARNS + 1)); echo "WARN  $*"; }
 	bad() { FAILS=$((FAILS + 1)); echo "FAIL  $*"; }
 	incomplete() { INCOMPLETE=$((INCOMPLETE + 1)); echo "UNKNOWN $*"; }
-	if [ "$1" = backup ]; then
-		device_doctor_backup "$T"
-		[ "$FAILS" = 0 ] || return 1
-		[ "$INCOMPLETE" = 0 ] || return 2
-		return 0
-	fi
 
 	KREL="$(uname -r)"
 	M="$T/usr/lib/modules/$KREL"
@@ -157,7 +348,7 @@ run() {
 		live*) info "Wi-Fi: dkit ${state#live } is using it";;
 		*) warn "Wi-Fi: dkit ${state#stale } did not end properly and has left changes"; fix "mon off";;
 		esac
-		app_exists "$DIR" bluetooth || return 0
+		app_exists "$DIR" bt-audit || return 0
 		if ! compgen -G "$T/sys/class/bluetooth/hci*" > /dev/null; then
 			warn "Bluetooth: there is no controller"
 			fix "Switch Bluetooth on in the settings, or restart the phone"
@@ -170,7 +361,7 @@ run() {
 		done
 		if compgen -G "$folder/journal-*.json" > /dev/null; then
 			warn "Bluetooth: a test did not end properly and has left changes"
-			fix "dkit bluetooth recover"
+			fix "dkit bt-audit recover"
 		fi
 	}
 	venv() { # tool, folder in /opt, package: compares the installed version with the one the tool is made for
@@ -204,7 +395,7 @@ run() {
 			bad "Missing packages:$(printf '%s\n' $missing | sort -u | paste -sd ' ' | sed 's/^/ /')"
 			fix "sudo bash tools/install.sh $(printf '%s\n' $found | sort -u | paste -sd ' ')"
 		fi
-		venv nrf52840 whad whad
+		venv ble-radio whad whad
 		venv mitmproxy mitmproxy mitmproxy
 		app_exists "$DIR" proxmark || return 0
 		if [ ! -x "$T/opt/proxmark3/bin/proxmark3" ]; then
@@ -312,15 +503,14 @@ run() {
 			oops="$(count 'Unable to handle kernel|Internal error: |kernel BUG at|CFI failure' "$KLOG")"
 			[ "$oops" = 0 ] || { bad "The kernel reported $oops serious errors since the start"; fix "sudo dmesg | grep -A 40 'Unable to handle'"; }
 		fi
-		app_exists "$DIR" crash || return 0
-		program="$(app_dir "$DIR" crash)/crash.py"
+		program="$APP_DIR/doctor.py"
 		if ! systemctl -q is-enabled dkit-crash.service 2>/dev/null ||
-			! grep -qxF "ExecStart=/usr/bin/python3 $program save" "$T/etc/systemd/system/dkit-crash.service" 2>/dev/null; then
-			warn "Kernel crashes are not saved"; fix "sudo bash tools/install.sh crash"
+			! grep -qxF "ExecStart=/usr/bin/python3 $program crash save" "$T/etc/systemd/system/dkit-crash.service" 2>/dev/null; then
+			warn "Kernel crashes are not saved"; fix "sudo bash tools/install.sh doctor"
 		fi
-		if ! new="$(python3 "$program" new)" || ! [[ "$new" =~ ^[0-9]{1,9}$ ]]; then incomplete "New kernel-crash count could not be read"; return 0; fi
+		if ! new="$(python3 "$program" crash new)" || ! [[ "$new" =~ ^[0-9]{1,9}$ ]]; then incomplete "New kernel-crash count could not be read"; return 0; fi
 		if [ "$new" = 0 ]; then good "No new kernel crashes"
-		else warn "$new kernel crashes you have not looked at"; fix "dkit crash"
+		else warn "$new kernel crashes you have not looked at"; fix "dkit doctor crash"
 		fi
 	}
 
@@ -328,16 +518,26 @@ run() {
 	if ! KLOG="$(dmesg 2>/dev/null)"; then KLOG_VALID=no; KLOG=""; incomplete "Kernel log could not be read"; fi
 	echo "$DEVICE, $(date '+%Y-%m-%d %H:%M'), up $(($(cut -d . -f 1 /proc/uptime) / 60)) minutes"
 	echo
-	check_kernel
-	check_wifi
-	check_usb
-	check_radios
-	check_modem
-	check_cards
-	check_tools
+	if [ "${DKIT_DOCTOR_MONITOR:-}" != quick ]; then
+		check_kernel
+		check_wifi
+		check_usb
+		check_radios
+		check_modem
+		check_cards
+		check_tools
+		check_data
+		device_doctor "$T"
+		if [ -n "${ABM_PARTITION:-}" ]; then
+			local action
+			for action in check --backup-status; do
+				status=0
+				python3 -I -B "$APP_DIR/doctor.py" sd "$ABM_PARTITION" "$ABM_KERNEL_SHA256" "$action" || status=$?
+				case "$status" in 0) OKS=$((OKS + 1));; 1) FAILS=$((FAILS + 1));; *) INCOMPLETE=$((INCOMPLETE + 1));; esac
+			done
+		fi
+	fi
 	check_storage
-	check_data
-	device_doctor "$T"
 	check_system
 	echo
 	echo "$OKS fine, $WARNS warnings, $FAILS failures, $INCOMPLETE incomplete"

@@ -1,4 +1,4 @@
-# Who connects to whom: nrf52840.py --links with made-up packets
+# Who connects to whom: ble-radio.py --links with made-up packets
 import os, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path[:0] = [os.path.join(ROOT, "tools", "apps", "bluetooth"), os.path.join(ROOT, "tools")]

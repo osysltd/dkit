@@ -9,7 +9,10 @@ _dkit() {
 	case "${COMP_WORDS[0]##*/}:$COMP_CWORD:${COMP_WORDS[1]}" in
 	mon:1:*|dkit:2:mon) words="on off";;
 	dkit:2:update) words="keys lists wordlists";;
-	dkit:2:doctor) words="info usb backup bluetooth nfc";;
+	dkit:2:keys) words="flipper update";;
+	dkit:2:doctor) words="info usb backup sd status crash cleanup bluetooth nfc";;
+	dkit:3:doctor)
+		case "${COMP_WORDS[2]}" in sd) words="--backup --restore";; status) words="--wait";; *) return;; esac;;
 	dkit:1:*) # only the names, because reading every tool would take too long for a key
 		words="mon update"
 		for file in "$_dkit_dir"/apps/*/*.sh; do

@@ -23,20 +23,20 @@ class WifiWrappers(unittest.TestCase):
         path.write_text('#!/bin/bash\n' + body + '\n')
         path.chmod(0o700)
 
-    def run_app(self, name, code, extra=''):
+    def run_app(self, name, code, extra='', argument=''):
         source = ROOT / 'tools/apps/wifi' / (name + '.sh')
         wrapper = self.root / 'wrapper.sh'
         wrapper.write_text('''. "$1"
 OWNER=$(id -un); OUT=$T; WIFI=wlan-test
 external() { return 1; }
-ask() { printf '%s' "$CHANNEL"; }
+ask() { printf '%s' "$*" >&2; printf '%s' "$CHANNEL"; }
 number() { :; }
 mon_on() { :; }
 record() { F=$T/capture; }
 restore() { local code=$?; trap - EXIT; echo "$code" > "$T/cleanup"; exit "$code"; }
 guard() { trap restore EXIT; trap 'exit 143' TERM HUP; }
 stop() { echo "$*" >&2; exit 1; }
-''' + extra + '\nrun\nexit $?\n')
+''' + extra + '\nrun ' + argument + '\nexit $?\n')
         process = subprocess.Popen(['bash', str(wrapper), str(source)],
                                    env=dict(self.env, CODE=str(code)), stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, start_new_session=True)
@@ -49,6 +49,61 @@ stop() { echo "$*" >&2; exit 1; }
             process.communicate(timeout=5)
             raise
         return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+
+    def test_passive_channel_prompts_match_capture_and_display(self):
+        for name, executable, label in (
+                ('airodump', 'airodump-ng', 'Survey IEEE 802.11 APs and stations'),
+                ('horst', 'horst', 'Inspect IEEE 802.11 radio traffic')):
+            self.program(executable, 'printf "%s\\n" "$*" > "$T/calls"')
+            for channel in ('6', ''):
+                with self.subTest(name=name, channel=channel):
+                    self.env['CHANNEL'] = channel
+                    result = self.run_app(name, 0)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(label, result.stdout)
+                    self.assertIn('802.11 channel', result.stderr)
+                    call = (self.root / 'calls').read_text()
+                    expected = ('-c 6 -w' if channel else '--band abg') if name == 'airodump' else ('-i wlan-test' if channel else '-i wlan-test -s')
+                    self.assertIn(expected, call)
+
+    def test_termshark_labels_match_saved_and_live_packet_handlers(self):
+        capture = self.root / 'sample.pcapng'
+        capture.touch()
+        self.program('termshark', 'printf "%s\\n" "$*" > "$T/calls"')
+        self.program('sudo', 'printf "sudo " > "$T/calls"; printf "%s\\n" "$*" >> "$T/calls"')
+        for choice in ('1', '0', ''):
+            with self.subTest(choice=choice):
+                self.env['CHANNEL'] = choice
+                result = self.run_app('termshark', 0,
+                                      'wifi_net() { echo "192.0.2.0/24 wlan-test"; }')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('Inspect live Wi-Fi packets', result.stdout)
+                self.assertIn('Inspect packets - sample.pcapng', result.stdout)
+                self.assertLess(result.stdout.index('Inspect packets - sample.pcapng'),
+                                result.stdout.index('Inspect live Wi-Fi packets'))
+                call = (self.root / 'calls').read_text()
+                if choice == '1':
+                    self.assertEqual(call, '-r ' + str(capture) + '\n')
+                else:
+                    self.assertEqual(call, 'sudo termshark -i wlan-test\n')
+
+    def test_help_returns_without_monitor_capture_or_browser_actions(self):
+        guards = '''
+ask() { echo unexpected-prompt >&2; exit 93; }
+external() { echo unexpected-adapter-query >&2; exit 93; }
+guard() { echo unexpected-radio-guard >&2; exit 93; }
+wifi_net() { echo unexpected-network-query >&2; exit 93; }
+record() { echo unexpected-record >&2; exit 93; }
+'''
+        for executable in ('airodump-ng', 'horst', 'kismet', 'termshark', 'sudo'):
+            self.program(executable, 'echo unexpected-child >&2; exit 93')
+        for name in ('airodump', 'horst', 'kismet', 'termshark'):
+            for flag in ('--help', '-h'):
+                with self.subTest(name=name, flag=flag):
+                    result = self.run_app(name, 0, guards, flag)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('Usage: dkit ' + name, result.stdout)
+                    self.assertNotIn('unexpected-', result.stderr)
 
     def stop_group(self, group):
         # Every member was started solely by this inert fixture.

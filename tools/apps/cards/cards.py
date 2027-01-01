@@ -6,7 +6,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) # the folde
 from lib import store
 from lib.cards import apdu, capture, chameleon_import, chameleon_transport, desfire, document_auth, document_chip, emv, emv_image, emv_keys, emv_replay, key_lists, ndef, capabilities as card_capabilities, acquisition, nfc_host, nfcd_transport, nfc_lifecycle, menu as card_menu, type4_profiles, reader as card_reader, apdu_commands, commands as card_commands, passport, plus, profile as profiles, type4, read as card_read, type4_reader, type4_relay, type4_relay_runtime
 from lib.cards.apdu import parse
-from lib.cards import phone_tags
+from lib.cards import emv_pin, phone_tags
 from lib.cards.nfcd_transport import Gio, GLib, DBusError
 from lib.session import Session, closed
 
@@ -151,16 +151,16 @@ def write_ndef(tag, pages, record):
             raise ValueError('the tag has other data than written, it may be locked')
 
 def ask_record():
-    print('  1  link\n  2  text\n  3  Wi-Fi network')
-    n = input('Enter = back: ').strip()
+    print('  1  NDEF URI\n  2  NDEF text\n  3  NDEF Wi-Fi credentials')
+    n = input('NDEF record type, Enter = back: ').strip()
     if n == '1':
-        url = input('Link: ').strip()
+        url = input('URI (https:// added if no scheme): ').strip()
         return ndef.link(url if ':' in url or not url else 'https://' + url) if url else None
     if n == '2':
-        words = input('Text: ')
+        words = input('NDEF text: ')
         return ndef.text(words) if words else None
     if n == '3':
-        name = input('Name of the network: ')
+        name = input('Wi-Fi SSID: ')
         password = input('Password, Enter = open network: ') if name else ''
         if password and not 8 <= len(password) <= 63:
             raise ValueError('a Wi-Fi password has 8 to 63 characters')
@@ -204,7 +204,7 @@ def tag_menu(tag, s=None):
         raise lost
 
 def write_menu(tag):
-    while input('\nw = write a link, a text or Wi-Fi, Enter = next card: ').strip().lower() == 'w':
+    while input('\nw = replace Type 2 NDEF data and verify readback, Enter = next card: ').strip().lower() == 'w':
         try:
             record = ask_record()
             if not record or not yes('This replaces the NFC data on the tag. Hold it still. Continue?'):
@@ -218,23 +218,36 @@ def write_menu(tag):
 
 def bank_card(send, s=None, discovery=None):
     print(emv.INSPECTION_NOTICE, flush=True)
-    apps = emv.read_card(send) if discovery is None else [app for name in discovery['names']
-                                                        if (app := emv.read_application(send, name)) is not None]
+    apps = []
+    budget = apdu.CURRENT_BUDGET.get()
+    pin_options = SimpleNamespace(backend='nfcd', contact=False, json=False,
+                                  deadline=budget.deadline if budget else time.monotonic() + 120)
+    def follow_up(app):
+        emv_pin.follow_up(pin_options, send, app)
+    try:
+        if discovery is None:
+            apps = emv.read_card(send, observed=apps, after=follow_up)
+        else:
+            for name in discovery['names']:
+                app = {}
+                apps.append(app)
+                emv.read_application(send, name, observed=app)
+                follow_up(app)
+    except BaseException as error:
+        if apps:
+            try:
+                path = acquisition.payment(OUT, apps, discovery, s, scope_failure='read_interrupted')
+                emv.show(apps)
+                print('Partial EMV capture saved: ' + path)
+            except Exception as capture_error:
+                error.capture_failure = type(capture_error).__name__
+        raise
     if discovery is not None:
         for app in apps:
             app['discovery'] = {key: value for key, value in discovery.items() if key != 'names'}
     emv_keys.inspect(apps, OUT, s)
+    emv.show(apps)
     for app in apps:
-        print('%s, card %s, valid until %s, %d records' % (ndef.clean(app['label']) or app['aid'], emv.masked(app['number']),
-            app['expiry'][2:] + '/' + app['expiry'][:2] if app['expiry'] else '-', len(app['records'])))
-        if app.get('coverage') == 'partial':
-            print('  Partial read: ' + ', '.join(dict.fromkeys(x['reason'] for x in app['issues'])))
-        if app['payments'] is None:
-            print('  The card shows no list of payments.')
-        else:
-            print('  Payments: %d' % len(app['payments']))
-            for line in app['payments']:
-                print('    ' + ndef.clean(', '.join('%s %s' % x for x in line.items())))
         for line in emv_keys.lines(app['rsa_keys']):
             print('  ' + line)
     if s:
@@ -669,24 +682,30 @@ def execute(arguments):
     global power_owner
     if arguments in (['help'], ['-h'], ['--help']):
         print('dkit cards: interactive menu\n'
-              'dkit cards capabilities [--backend nfcd|pcsc|chameleon] [--json]\n'
+              'dkit cards capabilities [--backend nfcd|pcsc|chameleon] [--json]  (passive software and USB inventory)\n'
               'dkit cards read | captures\n'
               'dkit cards read|inspect --backend nfcd|pcsc|chameleon --profile type4|emv|desfire|document [--reader NAME|--port PORT] [--seconds N] [--max-exchanges N] [--full]\n'
               'dkit cards read|inspect --backend nfcd --profile felica|type5 [--seconds N] [--max-exchanges N] [--json]\n'
               'dkit cards inspect --backend nfcd --profile auto [--seconds N] [--json]\n'
               'EMV inspect reads only the directory; EMV read requires --allow-state-change and saves private data. [--directory ppse|pse]\n'
+              'Interactive EMV may offer one declared offline PIN attempt; Enter skips. PC/SC requires --contact; NFC requires explicit radio confirmation.\n'
               'Document inspect is public; read requires --allow-sensitive-read --access-file FILE [--groups 1,2,11,12] [--trust-store FILE]. Full logs include sensitive wire APDUs.\n'
               'Read/inspect save private captures; --full separately enables raw APDU diagnostics.\n'
               'dkit cards diagnose [--full]\n'
-              'dkit cards profiles list | show ID[@REV] | create OPTIONS | import FILE | export ID[@REV] FILE\n'
+              'dkit cards profiles list | show ID[@REV] | create OPTIONS | import FILE | export ID[@REV] FILE  (stored Type 4 NDEF profiles)\n'
               'dkit cards emulate --backend nfcd --profile ID[@REV] [--duration SECONDS] [--allow-write]\n'
               'dkit cards emulate --backend nfcd --url URL | --text TEXT | --vcard FILE | --ndef FILE\n'
               'dkit cards emulate --backend nfcd --emv-image FILE [--duration SECONDS]  (static read-phase replay; not a working payment card)\n'
-              'dkit cards relay --chameleon PORT --private-log [--duration SECONDS]\n'
+              'dkit cards relay --chameleon PORT --private-log [--duration SECONDS]  (forward public NDEF from Chameleon to phone NFC)\n'
               'dkit cards verify-document CAPTURE [--trust-store FILE] [--json]\n'
               'dkit cards recover --backend nfcd|pcsc|chameleon [--reader NAME|--port PORT] [--allow-state-change]\n'
               'dkit cards recover --backend pcsc --inventory [--allow-state-change]\n'
-              'dkit cards apdu --backend ID --allow-state-change [--reader NAME|--port PORT] [--logical] [--seconds N] [--max-exchanges N] [--full]')
+              'dkit cards apdu --backend ID --allow-state-change [--reader NAME|--port PORT] [--logical] [--seconds N] [--max-exchanges N] [--full]\n'
+              'Manual APDU commands come from private input; bounded exchanges report response status, byte counts and timing.\n'
+              'Public inspection saves metadata for the chosen reader and protocol to a private capture.\n'
+              'Type 2 writing replaces URL, text or Wi-Fi NDEF data on the phone reader and verifies readback.\n'
+              'captures lists application, coverage and read counts from private capture manifests.\n'
+              'recover inspects pending reader state; --allow-state-change permits the declared restoration or probe.')
         return 0
     if not arguments:
         arguments = menu()
@@ -733,7 +752,7 @@ def execute(arguments):
             prepared = card_reader.prepare(read_options, pathlib.Path(__file__).with_name('chameleon.py'))
             if Gio is None:
                 raise Unavailable('active NFC readers need python3-gi and an unlocked desktop')
-            return card_read.emit(card_read.external(read_options, prepared, OUT, Gio, GLib))
+            return card_read.emit(card_read.external(read_options, prepared, OUT, Gio, GLib), details=not read_options.json)
     if arguments == ['read']:
         arguments = []
     if arguments[:1] == ['verify-document']:
@@ -837,7 +856,7 @@ def execute(arguments):
                 error.nfc_result = summary
             raise
         if summary is not None:
-            return card_read.emit(summary)
+            return card_read.emit(summary, details=read_options is not None and not read_options.json)
     finally:
         if token is not None:
             apdu.CURRENT_BUDGET.reset(token)
@@ -899,7 +918,7 @@ def entry(arguments):
         final.update(status='failed' if code != 130 else 'interrupted', reason=reason)
         if getattr(failure, 'reader_cleanup', None) == 'failed':
             final['cleanup'] = 'failed'
-        print(json.dumps(final))
+        card_read.emit(final, details='--json' not in arguments)
     else:
         print('Cards: ' + detail, file=sys.stderr)
     return code

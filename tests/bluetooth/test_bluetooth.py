@@ -1,4 +1,4 @@
-# bluetooth.py with an imitation of an LE device, a classic device and BlueZ
+# bt-audit.py with an imitation of an LE device, a classic device and BlueZ
 import os, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path[:0] = [os.path.join(ROOT, "tools", "apps", "bluetooth"), os.path.join(ROOT, "tools")]
@@ -6,7 +6,9 @@ import types,socket,struct,random,io,contextlib,tempfile,os,signal
 sys.dont_write_bytecode=True; sys.stdout.reconfigure(encoding='utf-8')
 for n,v in dict(BDADDR_BREDR=0,BDADDR_LE_PUBLIC=1,BDADDR_LE_RANDOM=2,BDADDR_ANY='00:00:00:00:00:00',AF_BLUETOOTH=31,BTPROTO_L2CAP=0,SOCK_SEQPACKET=5).items():
     if not hasattr(socket,n): setattr(socket,n,v)
-import bluetooth as b
+import importlib.util
+spec = importlib.util.spec_from_file_location('b_app', os.path.join(ROOT, 'tools', 'apps', 'bluetooth', 'bt-audit.py'))
+b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
 from lib.bluetooth import att, ble, classic
 from lib.bluetooth.bluez_backend import BusError
 k=0

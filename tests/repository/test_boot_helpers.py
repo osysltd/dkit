@@ -40,6 +40,10 @@ with tempfile.TemporaryDirectory() as temporary:
     assert (run('status').returncode, run('status').stdout.strip()) == (0, 'verified')
     archive = root / 'var/lib/dkit/backup/AB12/backup.tar.gz'
     original = archive.read_bytes()
+    state = root / 'var/lib/dkit/first-boot'
+    state.mkdir()
+    assert run('boot').returncode == 0
+    assert run('boot').stdout.strip() == ''
     assert archive.stat().st_mode & 0o777 == 0o600
     with tarfile.open(archive) as tf:
         manifest = json.load(tf.extractfile('manifest.json'))
@@ -77,6 +81,7 @@ with tempfile.TemporaryDirectory() as temporary:
     damaged = original[:-10]
     archive.write_bytes(damaged)
     assert run('verify').returncode != 0
+    assert run('boot').returncode != 0 and archive.read_bytes() == damaged
     assert run().returncode != 0 and archive.read_bytes() == damaged
     archive.write_bytes(original)
     put(root / 'proc/cmdline', 'androidboot.serialno=CD34')
@@ -135,6 +140,7 @@ def setup_fixture(base, failure=''):
     actual = root / 'sys/devices/block/mmcblk0'
     put(actual / 'removable', '0')
     put(actual / 'device/type', 'SD\n')
+    put(actual / 'device/cid', 'test-card\n')
     put(actual / 'mmcblk0p9/partition', '9')
     (root / 'sys/class/block').mkdir(parents=True)
     (root / 'sys/class/block/mmcblk0').symlink_to(actual)
@@ -145,10 +151,12 @@ def setup_fixture(base, failure=''):
     put(root / 'usr/local/sbin/dkit-backup', helper('dkit-backup'))
     body = helper('dkit-setup')
     body = re.sub(r'/(?:var/lib/|usr/lib/|lib/systemd/|etc/|sys/|dev/droidian/|dev/mmcblk0p)', lambda m: str(root) + m[0], body)
-    body = body.replace('/usr/local/sbin/dkit-backup capture', str(root / 'usr/local/sbin/dkit-backup') + ' capture ' + str(root))
+    body = re.sub(r'/usr/local/sbin/dkit-backup (capture|boot)',
+                  lambda m: str(root / 'usr/local/sbin/dkit-backup') + ' ' + m[1] + ' ' + str(root), body)
     put(base / 'setup.sh', body)
     put(base / 'extents', '5')
     put(base / 'pvsize', '536870912' if failure == 'pvresize' else '1072693248')
+    put(base / 'physical', '1073741824')
     put(base / 'blocks', '1000')
     put(base / 'holds', '')
     put(root / 'var/lib/halium/requires-lvm-resize', '')
@@ -160,7 +168,7 @@ def setup_fixture(base, failure=''):
         'pvs': 'case "$*" in *pv_size*) cat "$STATE/pvsize";; *) echo "$ROOT/dev/mmcblk0p9";; esac\n',
         'lvs': 'echo droidian\n',
         'findmnt': 'echo "$ROOT/dev/droidian/droidian-rootfs"\n',
-        'blockdev': 'echo 1073741824\n',
+        'blockdev': 'case "$*" in *mmcblk0p*) cat "$STATE/physical";; *) echo 1073741824;; esac\n',
         'vgs': 'cat "$STATE/extents"\n',
         'lvextend': 'echo 0 > "$STATE/extents"\n',
         'pvresize': 'echo 1072693248 > "$STATE/pvsize"\n',
@@ -192,6 +200,22 @@ for failure in ('', 'pvs', 'lvs', 'findmnt', 'vgs', 'lvextend', 'systemd-growfs'
             later = (base / 'calls').read_text()[len(calls):]
             assert r.returncode == 0 and ready.exists()
             assert 'lvextend' not in later and 'systemd-growfs' not in later and 'apt-mark hold ' not in later, later
+            assert not any(line.startswith(('pvs ', 'lvs ', 'vgs ')) for line in later.splitlines()), later
+            assert later.count('apt-mark showhold') == 1, later
+            calls += later
+            r = subprocess.run(command, env=env, capture_output=True, text=True)
+            later = (base / 'calls').read_text()[len(calls):]
+            assert r.returncode == 0 and 'calibration backup verified' not in r.stdout
+            calls += later
+            (root / 'var/lib/halium/requires-lvm-resize').touch()
+            r = subprocess.run(command, env=env, capture_output=True, text=True)
+            later = (base / 'calls').read_text()[len(calls):]
+            assert r.returncode == 0 and 'pvs ' in later and 'vgs ' in later, later
+            calls += later
+            put(base / 'physical', '1074790400')
+            r = subprocess.run(command, env=env, capture_output=True, text=True)
+            later = (base / 'calls').read_text()[len(calls):]
+            assert r.returncode == 0 and 'pvs ' in later and 'vgs ' in later, later
 
 for card_type in ('MMC', None):
     with tempfile.TemporaryDirectory() as temporary:

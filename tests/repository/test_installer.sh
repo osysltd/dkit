@@ -26,6 +26,31 @@ is "dkit-backup is executable" "$([ -x "$W/dkit-backup" ] && echo yes)" yes
 is "first-boot hook is in the archive" "$([ -s "$T/dash/scripts/dkit-start" ] && echo yes)" yes
 is "ramdisk runs the dkit hook" "$(grep -Fc '/scripts/dkit-start' "$T/dash/scripts/halium-hooks")" 1
 is "boot image flashing is disabled" "$(cat "$T/dash/x23/etc/flash-bootimage/99-volla-multiboot.conf")" 'FLASH_BOOTIMAGE=no'
+phrosh_dropin=etc/systemd/user/xdg-desktop-portal-phrosh.service.d/90-x23-file-chooser-renderer.conf
+is "the first boot configures Cairo for the Phrosh user service" \
+	"$(cat "$T/dash/x23/$phrosh_dropin" 2>/dev/null)" "$(printf '[Service]\nEnvironment=GSK_RENDERER=cairo\n')"
+
+# Run the extracted boot hook with its archive and root redirected to the fixture.
+boot_fixture() {
+	OVERLAY="$T/dash/x23" rootmnt="$T/root" dash -c '
+		umask 077
+		mkdir() { [ "$*" = "-p /x23v" ] || command mkdir "$@"; }
+		mount() { [ "$*" = "-o remount,rw $rootmnt" ]; }
+		sync() { :; }
+		. "$1"
+	' fixture "$T/boot-hook.sh"
+}
+mkdir -p "$T/root/usr/lib/lxc-android"
+sed 's@cd /x23 \&\&@cd "$OVERLAY" \&\&@' "$T/dash/scripts/dkit-start" > "$T/boot-hook.sh"
+boot_fixture > "$T/boot.log" || FAILED=1
+is "the boot hook copies the Phrosh drop-in" "$(diff "$T/dash/x23/$phrosh_dropin" "$T/root/$phrosh_dropin" 2>&1)" ""
+for dir in etc/systemd/user "${phrosh_dropin%/*}"; do
+	is "the boot hook makes $dir traversable by the user service" "$(stat -c %a "$T/root/$dir" 2>/dev/null)" 755
+done
+printf '%s\n' '# Local settings' > "$T/root/$phrosh_dropin"
+boot_fixture > "$T/boot.log" || FAILED=1
+is "the boot hook preserves an existing Phrosh drop-in" "$(cat "$T/root/$phrosh_dropin")" '# Local settings'
+
 S="$T/dash/x23/etc/systemd/system"
 for spec in android-mount.service.d/10-dkit-setup.conf:ExecStartPre:dkit-setup \
 	ModemManager.service.d/dkit-wait-sim.conf:ExecStartPre:dkit-wait-sim \

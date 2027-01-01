@@ -142,7 +142,7 @@ class Startup(unittest.TestCase):
              mock.patch.object(cli.lifecycle, 'Runtime', return_value=runtime), \
              mock.patch.object(whad_backend, 'abilities', side_effect=error):
             with self.assertRaises(Unavailable) as raised:
-                cli.tell_capabilities('nrf52840', None)
+                cli.tell_capabilities('ble-radio', None)
         self.assertIs(raised.exception, error)
         self.check_error(raised.exception, 'central_init', 'timeout')
         runtime.unlock.assert_called_once_with()
@@ -217,7 +217,7 @@ class Startup(unittest.TestCase):
         self.assertNotIn('ready', finished[0][0])
 
     def selected_device(self, phase):
-        spec = importlib.util.spec_from_file_location('nrf_startup', ROOT / 'tools/apps/bluetooth/nrf52840.py')
+        spec = importlib.util.spec_from_file_location('nrf_startup', ROOT / 'tools/apps/bluetooth/ble-radio.py')
         nrf = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(nrf)
         raw = types.SimpleNamespace(close=mock.Mock())

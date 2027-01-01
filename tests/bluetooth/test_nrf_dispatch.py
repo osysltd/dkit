@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from lib.bluetooth import capture, cli, lifecycle, menus, radio
 from lib.bluetooth.problems import Busy, Problem
 
-spec = importlib.util.spec_from_file_location('nrf_dispatch', ROOT / 'tools/apps/bluetooth/nrf52840.py')
+spec = importlib.util.spec_from_file_location('nrf_dispatch', ROOT / 'tools/apps/bluetooth/ble-radio.py')
 nrf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nrf)
 
@@ -30,12 +30,12 @@ class Dispatch(unittest.TestCase):
         sniffer = self.root / 'wsniff'
         sniffer.write_text('#!/bin/sh\nexit %d\n' % status)
         sniffer.chmod(0o755)
-        source = (ROOT / 'tools/apps/bluetooth/nrf52840.sh').read_text()
+        source = (ROOT / 'tools/apps/bluetooth/ble-radio.sh').read_text()
         wrapper = self.root / 'nrf.sh'
         wrapper.write_text(source.replace('/opt/whad/bin/', str(self.root) + '/'))
         script = '''source "$1"
 OUT="$2"; DIR="$3/tools"; APP_DIR="$DIR/apps/bluetooth"
-ask() { echo 2; }
+ask() { echo 3; }
 need_whad() { return 0; }
 tracked() { trap 'printf "%s" "$?" > "$OUT/session-status"' EXIT; }
 record() { F="$OUT/capture"; }
@@ -78,7 +78,7 @@ run
 
     def test_capability_busy_never_probes_the_port(self):
         with patch.object(radio, 'dongle_there', return_value=True) as probe:
-            self.busy(cli.tell_capabilities, 'nrf52840', None)
+            self.busy(cli.tell_capabilities, 'ble-radio', None)
         probe.assert_not_called()
 
     def test_auxiliary_listener_busy_never_acquires_a_device(self):
@@ -196,9 +196,9 @@ run
                  patch.object(radio, 'dongle_there', side_effect=absent if isinstance(absent, Exception) else lambda: absent):
                 if isinstance(absent, Exception):
                     with self.assertRaises(OSError):
-                        cli.tell_capabilities('nrf52840', None)
+                        cli.tell_capabilities('ble-radio', None)
                 else:
-                    cli.tell_capabilities('nrf52840', None)
+                    cli.tell_capabilities('ble-radio', None)
             self.runtime.lock(('uart0', 'control'))
             self.runtime.unlock()
 

@@ -180,9 +180,9 @@ def ask_pin(pins, show): # the text for the report: what the card shows only wit
 
 def main():
     global SELECTED, READER_SNAPSHOT, LEASE, DEADLINE
-    parser = argparse.ArgumentParser(description='Read the explicitly selected PC/SC card.')
-    parser.add_argument('--reader')
-    parser.add_argument('--list-readers', action='store_true')
+    parser = argparse.ArgumentParser(description='Read PC/SC card identity, applications and certificates into a private capture. EMV cards: directory only, without GPO or record reads.')
+    parser.add_argument('--reader', help='exact PC/SC reader name; omission requires a single connected reader')
+    parser.add_argument('--list-readers', action='store_true', help='list PC/SC reader names without connecting to a card')
     parser.add_argument('--seconds', type=int, default=120, help='whole operation deadline, including PIN input, 1..3600 seconds')
     args = parser.parse_args()
     if not 1 <= args.seconds <= 3600:

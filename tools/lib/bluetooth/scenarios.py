@@ -5,7 +5,7 @@ import os
 import time
 import types
 
-from lib.bluetooth import access, assessment, att, bluez_backend, capture, classic, emulation, gatt, gatt_server, lifecycle, operations, profiles, robustness
+from lib.bluetooth import access, advertising, assessment, att, bluez_backend, capture, classic, emulation, gatt, gatt_server, lifecycle, operations, profiles, robustness
 from lib.bluetooth.ble import clean
 from lib.bluetooth.problems import Invalid, Problem, Unavailable
 
@@ -303,7 +303,7 @@ def collect(c):
     emulation.collect(c.run, c.session, c.adapter, address, c.plan, True)
 
 
-SCENARIOS = {'inventory': inventory, 'access': access_rules, 'permissions': access_rules, 'transact': transact, 'pairing': pairing, 'capture': record,
+SCENARIOS = {'advertise': advertising.serve, 'inventory': inventory, 'access': access_rules, 'permissions': access_rules, 'transact': transact, 'pairing': pairing, 'capture': record,
              'robustness': robust, 'emulate': emulate, 'pose': pose, 'collect': collect}
 
 

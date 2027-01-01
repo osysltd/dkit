@@ -100,6 +100,13 @@ class Interface(unittest.TestCase):
             with patch('builtins.input', side_effect=choices), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(nfc.menu(), expected)
 
+    def test_automatic_phone_read_is_first_without_more_prompts(self):
+        with patch('builtins.input', side_effect=['1', '1']) as ask, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(nfc.menu(), ['read'])
+        self.assertEqual(ask.call_count, 2)
+        self.assertTrue(ask.call_args.args[0].startswith('Profile: 1 automatic on the phone, 2 Type 4'))
+
     def test_menu_selects_inspection_profile_backend_and_exact_reader(self):
         with patch('builtins.input', side_effect=['2', '2', '2', 'Exact reader name', '1']), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -119,13 +126,14 @@ class Interface(unittest.TestCase):
         for operation, op in (('inspect', '2'), ('read', '1')):
             for profile, item in (('type4', '1'), ('emv', '2'), ('desfire', '3'), ('document', '4')):
                 for backend, choice in (('nfcd', '1'), ('pcsc', '2'), ('chameleon', '3')):
-                    answers = [op, item, choice]
+                    answers = [op, str(int(item) + 1) if operation == 'read' else item, choice]
                     selector = '  exact reader  ' if backend == 'pcsc' else '/dev/serial/by-id/exact'
                     if backend != 'nfcd':
                         answers.append(selector)
                     if profile == 'emv':
                         answers.append('2')
                         if operation == 'read': answers.append('yes')
+                        if operation == 'read' and backend == 'pcsc': answers.append('')
                     if profile == 'document' and operation == 'read':
                         answers += ['yes', self.document_access(), '', '']
                     with self.subTest(operation=operation, profile=profile, backend=backend), \
@@ -144,7 +152,7 @@ class Interface(unittest.TestCase):
             with self.subTest(answer=answer), \
                     patch.object(nfc.card_read, 'options', side_effect=AssertionError('dispatch must not start')), \
                     patch.object(nfc.card_reader, 'prepare', side_effect=AssertionError('reader must not open')):
-                result, output = self.execute([], ['1', '2', '1', '1', answer])
+                result, output = self.execute([], ['1', '3', '1', '1', answer])
             self.assertEqual(result, 0)
             self.assertIn('Cancelled before opening', output)
 
@@ -157,7 +165,7 @@ class Interface(unittest.TestCase):
     def test_declined_document_read_never_enters_dispatch(self):
         with patch.object(nfc.card_read, 'options', side_effect=AssertionError('dispatch must not start')), \
              patch.object(nfc.card_reader, 'prepare', side_effect=AssertionError('reader must not open')):
-            result, output = self.execute([], ['1', '4', '1', 'no'])
+            result, output = self.execute([], ['1', '5', '1', 'no'])
         self.assertEqual(result, 0)
         self.assertIn('Cancelled before opening', output)
 
@@ -165,7 +173,7 @@ class Interface(unittest.TestCase):
         prepared, path = {'fixture': True}, self.document_access()
         with patch.object(nfc, 'Gio', object()), patch.object(nfc.card_reader, 'prepare', return_value=prepared), \
              patch.object(nfc.card_read, 'external', return_value={'status': 'completed'}) as external:
-            result, output = self.execute([], ['1', '4', '2', 'exact', 'yes', path, '1,11', ''])
+            result, output = self.execute([], ['1', '5', '2', 'exact', 'yes', path, '1,11', ''])
         self.assertEqual(result, 0)
         options = external.call_args.args[0]
         self.assertEqual((options.operation, options.backend, options.profile), ('read', 'pcsc', 'document'))
@@ -224,7 +232,7 @@ class Interface(unittest.TestCase):
         prepared = {'fixture': True}
         with patch.object(nfc, 'Gio', object()), patch.object(nfc.card_reader, 'prepare', return_value=prepared) as prepare, \
                 patch.object(nfc.card_read, 'external', return_value={'status': 'completed'}) as external:
-            result, _ = self.execute([], ['1', '2', '2', 'exact', '1', 'YES'])
+            result, _ = self.execute([], ['1', '3', '2', 'exact', '1', 'YES', ''])
         self.assertEqual(result, 0)
         options = external.call_args.args[0]
         self.assertEqual((options.operation, options.backend, options.profile, options.reader), ('read', 'pcsc', 'emv', 'exact'))
@@ -249,7 +257,7 @@ class Interface(unittest.TestCase):
         self.assertGreaterEqual(output.count('Read a card'), 2)
 
     def test_write_tag_and_automatic_read_reach_the_one_phone_loop(self):
-        for answers in (['3'], ['1', '5']):
+        for answers in (['3'], ['1', '1']):
             with patch('builtins.input', side_effect=answers), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(nfc.menu(), ['read'])
 

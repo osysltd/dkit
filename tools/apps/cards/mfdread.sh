@@ -9,4 +9,14 @@ ORDER=169
 PACKAGES=""
 ROOT=no
 
+app_help() {
+	cat <<'HELP'
+Usage: dkit mfdread [-n] [-1] [FILE ...]
+Inspect saved MIFARE Classic or Type 2 images: blocks and access conditions.
+Without files, choose a saved image from the local list. No reader is opened.
+  -n  disable colors
+  -1  display only the first 1024 bytes of a larger MIFARE Classic image
+HELP
+}
+
 run() { OUT="$OUT" python3 "$APP_DIR/mfdread.py" "$@"; }

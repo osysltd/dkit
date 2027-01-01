@@ -10,7 +10,7 @@ has() { if printf '%s' "$2" | grep -qE -- "$3"; then echo "ok   $1"; else echo "
 
 # load only the definitions; nothing at the top level runs setup or the device commands
 # shellcheck disable=SC1091
-. tools/apps/bluetooth/nrf52840.sh > /dev/null 2>&1
+. tools/apps/bluetooth/ble-radio.sh > /dev/null 2>&1
 is "RULE is the nrf52840 ignore rule" "$RULE" "/etc/udev/rules.d/70-dkit-nrf52840.rules"
 S="$(declare -f setup | tr '\n' ' ')"
 R="$(declare -f remove | tr '\n' ' ')"

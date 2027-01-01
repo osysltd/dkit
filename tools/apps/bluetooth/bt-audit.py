@@ -1,9 +1,9 @@
 """The Bluetooth devices around, LE and classic, and tests of single ones, for the tool bluetooth.
 
-  python3 bluetooth.py --table FOLDER      table of the devices, then look at one or find it
-  python3 bluetooth.py --trackers FOLDER   only tags made to be found
-  python3 bluetooth.py --menu FOLDER [entry]   the tests, with questions
-  python3 bluetooth.py COMMAND ...         the tests, see lib/bluetooth/cli.py
+  python3 bt-audit.py --table FOLDER      table of the devices, then look at one or find it
+  python3 bt-audit.py --trackers FOLDER   only tags made to be found
+  python3 bt-audit.py --menu FOLDER [entry]   the tests, with questions
+  python3 bt-audit.py COMMAND ...         the tests, see lib/bluetooth/cli.py
 
 The table and the look at one device never pair: that talks to the device itself, because BlueZ would
 pair on its own when a value needs it. It lists the services of an LE device and reads every value it
@@ -64,7 +64,7 @@ class Devices:
         gets an error for every question, and that means no."""
         try:
             self.runtime.lock((self.unit.radio, 'control'))
-            self.journal = lifecycle.Journal(self.runtime, secrets.token_hex(16), 'bluetooth', self.unit)
+            self.journal = lifecycle.Journal(self.runtime, secrets.token_hex(16), 'bt-audit', self.unit)
         except Unavailable as e: # without a place for them it still can look around
             print('%s\nSo other tools are not kept away from the adapter meanwhile.' % e)
         if self.journal:
@@ -119,7 +119,7 @@ class Devices:
         if self.journal:
             with lifecycle.undisturbed():
                 if self.journal.restore() not in ('restored', 'not_required'):
-                    print('Pairing could not be allowed again. Try it with: dkit bluetooth recover')
+                    print('Pairing could not be allowed again. Try it with: dkit bt-audit recover')
         self.runtime.unlock()
 
     def message(self, path, arguments):
@@ -227,7 +227,7 @@ def look(devices, key, folder):
             return
     report = ble.Report(folder, 'Bluetooth device %s (%s, %s)' % (
         key[0], ' and '.join(sorted(kinds)), 'random' if key[1] else 'public'), 'bt')
-    s = Session('bluetooth', 'bluetooth', folder)
+    s = Session('bluetooth', 'bt-audit', folder)
     try:
         info = information(device)
         more = [('Address', ble.address_kind(key))]
@@ -286,9 +286,9 @@ def table_of(folder, trackers):
     try:
         devices.start()
         table = ble.Trackers(ble.seen_trackers(folder)) if trackers else ble.Table('type', GONE)
-        with Session('bluetooth', 'bluetooth', folder) as s:
+        with Session('bluetooth', 'bt-audit', folder) as s:
             there = search(table, 'Trackers of this run:' if trackers else 'All devices of this run:')
-            ble.note_scan(s, table, ble.keep(table, 'bluetooth-tags' if trackers else 'bluetooth', folder, not trackers))
+            ble.note_scan(s, table, ble.keep(table, 'bt-audit-tags' if trackers else 'bt-audit', folder, not trackers))
         if not there:
             sys.exit('\nBluetooth was switched off.')
         if trackers:
@@ -305,8 +305,8 @@ def main(args):
     if args[:1] in (['--table'], ['--trackers']) and len(args) == 2:
         return cli.guarded(table_of, args[1], args[0] == '--trackers')
     if args[:1] == ['--menu'] and len(args) in (2, 3):
-        return cli.guarded(menus.main, 'bluetooth', *args[1:])
-    return cli.guarded(cli.command, 'bluetooth', args)
+        return cli.guarded(menus.main, 'bt-audit', *args[1:])
+    return cli.guarded(cli.command, 'bt-audit', args)
 
 
 if __name__ == '__main__':

@@ -7,6 +7,8 @@
 #                      Bluetooth tools take commands. The exit code is that of the tool
 #   dkit update        updates dkit from GitHub
 #   dkit update lists  runs both list updates; keys or wordlists selects one
+#   dkit keys update   alias for dkit update keys
+#   dkit keys flipper  writes the user dictionaries of Flipper Zero from the key lists
 #   mon on [channel]   monitor mode
 #   mon off            normal Wi-Fi again, only what "mon on" or a tool has changed
 
@@ -19,7 +21,6 @@ pm) set -- proxmark "${@:2}";;
 ch) set -- chameleon "${@:2}";;
 sc) set -- smart-card "${@:2}";;
 km) set -- kismet "${@:2}";;
-bt) set -- bluetooth "${@:2}";;
 bcap) set -- bettercap "${@:2}";;
 bcap-sw) set -- bettercap-switch "${@:2}";;
 esac
@@ -32,7 +33,8 @@ usage() {
 	names="$(app_list "$DIR")" || { echo "The tools in $DIR are damaged, install them again." >&2; exit 1; }
 	echo "mon on [channel] | mon off"
 	echo "dkit update | dkit update lists | dkit update wordlists | dkit update keys"
-	echo "dkit <tool>, the tools are (pm = proxmark, ch = chameleon, sc = smart-card, km = kismet, bt = bluetooth, bcap = bettercap, bcap-sw = bettercap-switch):"
+	echo "dkit keys update = dkit update keys | dkit keys flipper"
+	echo "dkit <tool>, the tools are (pm = proxmark, ch = chameleon, sc = smart-card, km = kismet, bcap = bettercap, bcap-sw = bettercap-switch):"
 	for name in $names; do
 		(app_load "$DIR" "$name" && printf '  %-17s %s\n' "$name" "$COMMENT")
 	done
@@ -61,7 +63,7 @@ update_dkit() (
 TOOL="$1"
 UPDATE_LIST=no
 case "$1:$2" in
-keys:update|wordlists:update) app_error "Use dkit update $1."; exit 1;;
+wordlists:update) app_error "Use dkit update $1."; exit 1;;
 esac
 if [ "$1" = update ]; then
 	case "$#:$2" in
@@ -84,9 +86,14 @@ mon) ROOT=yes;;
 *) app_load "$DIR" "$TOOL"
    case $? in 0) ;; 1) usage;; *) exit 1;; esac;;
 esac
+if [ "$TOOL" != mon ] && [ "$UPDATE_LIST" = no ] && [ "$#" = 2 ] &&
+	{ [ "$2" = --help ] || [ "$2" = -h ]; } && [ "$(type -t app_help)" = function ]; then
+	app_help
+	exit $?
+fi
 case "$TOOL:$2" in
-doctor:info|doctor:usb|doctor:--help|doctor:-h) ROOT=no;;
-doctor:bluetooth|doctor:bt|doctor:nfc) ROOT=never;; # radio tests use the user's runtime and serial access
+doctor:info|doctor:usb|doctor:status|doctor:--help|doctor:-h) ROOT=no;;
+doctor:bluetooth|doctor:bt|doctor:nfc|doctor:cleanup) ROOT=never;; # use the user's runtime and data
 esac
 case "$ROOT" in
 yes) [ "$(id -u)" = 0 ] || exec sudo "$SELF" "$@";;

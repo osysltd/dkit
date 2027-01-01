@@ -22,7 +22,7 @@ phone() { # everything in order
 	echo 950000 > "$T/proc/sys/kernel/sched_rt_runtime_us"
 	printf '#!/bin/sh\n' > "$T/usr/local/sbin/dkit-wait-sim"; chmod +x "$T/usr/local/sbin/dkit-wait-sim"
 	TOOLS="$PWD/tools"; echo "Environment=LD_PRELOAD=$TOOLS/apps/cards/smart-card.so" > "$T/etc/systemd/system/pcscd.service.d/dkit.conf"
-	echo "ExecStart=/usr/bin/python3 $TOOLS/apps/phone/crash.py save" > "$T/etc/systemd/system/dkit-crash.service"
+	echo "ExecStart=/usr/bin/python3 $TOOLS/apps/phone/doctor.py crash save" > "$T/etc/systemd/system/dkit-crash.service"
 	echo SD32G > "$T/sys/block/mmcblk0/device/name"; echo 11/2013 > "$T/sys/block/mmcblk0/device/date"
 	echo 'androidboot.serialno = "SERIAL123"' > "$T/proc/bootconfig"
 	echo FLASH_BOOTIMAGE=no > "$T/etc/flash-bootimage/99-volla-multiboot.conf"
@@ -32,7 +32,7 @@ phone() { # everything in order
 	HOLD="linux-image-$K linux-headers-$K"; SAVER=false; VERMAGIC=$K; STATE=connected; GSM="gsm:Orange"; NFC="(<false>,)"
 	mkdir -p "$T/sys/class/bluetooth/hci0" "$T/opt/proxmark3/bin" "$T/home/dkit-data" "$T/sys/bus/usb/devices"; chmod 700 "$T/home/dkit-data"
 	printf '#!/bin/sh\n' > "$T/opt/proxmark3/bin/proxmark3"; chmod +x "$T/opt/proxmark3/bin/proxmark3"
-	for p in whad mitmproxy; do t=network/$p; [ $p = mitmproxy ] || t=bluetooth/nrf52840; mkdir -p "$T/opt/$p/lib/python3.14/site-packages/$p-$(. "tools/apps/$t.sh"; echo "$VERSION").dist-info"; done
+	for p in whad mitmproxy; do t=network/$p; [ $p = mitmproxy ] || t=bluetooth/ble-radio; mkdir -p "$T/opt/$p/lib/python3.14/site-packages/$p-$(. "tools/apps/$t.sh"; echo "$VERSION").dist-info"; done
 	DATA=""; BLUE=0; GONE=""; ACCESS=0
 	LOG="usb 1-1: new device"; FREE=9000; SOCKET=0; UNITS=""; CRASHES=0; CRASHUNIT=0; DIAGFAIL=""
 }
@@ -58,10 +58,18 @@ doctor() (
 			printf 'NFC doctor: %s\n' "$*"
 			return 2
 		fi
+		if [[ "$1:$2:$3:$4" == -I:-B:*/phone/doctor.py:sd ]]; then
+			case "$7" in
+			--backup) echo 'OK: ABM fixture archive saved';;
+			--backup-status) echo 'OK: ABM fixture archive verified';;
+			check) echo 'OK: ABM fixture SD check completed';;
+			esac
+			return "${ABM_STATUS:-0}"
+		fi
 		echo "$CRASHES"; [ "$DIAGFAIL" != crash ];
 	}
 	. tools/lib/device.sh; load_device tools/devices
-	app_load "$PWD/tools" doctor; run "$@"
+	app_load "$TOOLS" doctor; run "$@"
 )
 touch "$W" # what would change something
 expect() { # name, line that must be there, line with the numbers of warnings and failures
@@ -113,13 +121,13 @@ phone; echo 'androidboot.serialno = "OTHER"' > "$T/proc/bootconfig"; expect "the
 phone; if doctor 2>&1 | grep -q SERIAL123; then echo "FAILED: the serial number is shown"; FAILED=1; else echo "ok   the serial number is not shown"; fi
 phone; UNITS=foo.service; expect "failed service" 'failed: foo.service$' '0 warnings, 1 failures'
 phone; LOG="Unable to handle kernel paging request"; expect "kernel error" 'serious errors' '0 warnings, 1 failures'
-phone; CRASHES=2; expect "new crashes" '-> dkit crash' '1 warnings, 0 failures'
+phone; CRASHES=2; expect "new crashes" '-> dkit doctor crash' '1 warnings, 0 failures'
 phone; CRASHUNIT=1; expect "crash service off" 'crashes are not saved' '1 warnings, 0 failures'
 phone; sed -i 's/apps\/phone/apps/' "$T/etc/systemd/system/dkit-crash.service"; expect "crash service at a former place" 'crashes are not saved' '1 warnings, 0 failures'
-phone; rm "$T/etc/systemd/system/dkit-crash.service"; expect "no crash service" 'install.sh crash$' '1 warnings, 0 failures'
+phone; rm "$T/etc/systemd/system/dkit-crash.service"; expect "no crash service" 'install.sh doctor$' '1 warnings, 0 failures'
 phone; BLUE=3; expect "Bluetooth service off" 'start bluetooth$' '1 warnings, 0 failures'
 phone; J="$T/run/user/1000/dkit-bluetooth"; mkdir -p "$J"; touch "$J/lock-1-control"; expect "nothing of Bluetooth is open" 'controller and its service' ' 0 warnings, 0 failures'
-touch "$J/journal-1.json"; expect "changes of a Bluetooth test are left" '-> dkit bluetooth recover' '1 warnings, 0 failures'
+touch "$J/journal-1.json"; expect "changes of a Bluetooth test are left" '-> dkit bt-audit recover' '1 warnings, 0 failures'
 exec 9< "$J/lock-1-control"; flock 9; expect "a Bluetooth test is running" 'a dkit tool is using it' ' 0 warnings, 0 failures'; exec 9<&-
 phone; rm -r "$T/sys/class/bluetooth"; expect "no Bluetooth controller" 'there is no controller' '1 warnings, 0 failures'
 phone; GONE="nmap pcscd"; expect "missing packages" 'install.sh nmap smart-card zenmap$' '0 warnings, 1 failures'
@@ -139,8 +147,9 @@ phone; record manual; expect "monitor mode by hand" 'Back to normal: mon off' '0
 # sudo on Droidian does not look into /usr/local/bin, and both commands ask for it themselves
 if grep -nE 'sudo (mon|dkit)( |$)' -r tools --include='*.sh' --include='*.py' --include='*.md'; then echo "FAILED: advice that sudo does not find"; FAILED=1; else echo "ok   no advice with sudo mon or sudo dkit"; fi
 phone; record "$$"$'\t'"$(sed 's/.*) //' /proc/$$/stat | cut -d ' ' -f 20)"$'\thorst'; expect "a tool that runs" 'dkit horst is using it' '0 warnings, 0 failures'
-phone; some() { mkdir -p "$T/dkit/apps/phone" "$T/dkit/apps/network"; cp tools/apps/phone/doctor.sh "$T/dkit/apps/phone/"; cp tools/apps/network/nmap.sh "$T/dkit/apps/network/"; TOOLS="$T/dkit"
-	rm -r "${T:?}/opt" "${T:?}/sys/class/bluetooth"; rm "$T/etc/systemd/system/pcscd.service.d/dkit.conf" "$T/etc/systemd/system/dkit-crash.service"; }
+phone; some() { mkdir -p "$T/dkit/apps/phone" "$T/dkit/apps/network"; cp tools/apps/phone/doctor.* "$T/dkit/apps/phone/"; cp tools/apps/network/nmap.sh "$T/dkit/apps/network/"; TOOLS="$T/dkit"
+	echo "ExecStart=/usr/bin/python3 $TOOLS/apps/phone/doctor.py crash save" > "$T/etc/systemd/system/dkit-crash.service"
+	rm -r "${T:?}/opt" "${T:?}/sys/class/bluetooth"; rm "$T/etc/systemd/system/pcscd.service.d/dkit.conf"; }
 some; expect "only some tools" 'have all their packages' ' 0 warnings, 0 failures'
 phone; some; cp tools/apps/network/nmap.sh "$T/dkit/apps/"; expect "a tool at a former place" '^      .*/dkit/apps/nmap.sh is not in a category' ' 0 warnings, 1 failures'
 phone; some; mkdir "$T/dkit/apps/wifi"; cp tools/apps/network/nmap.sh "$T/dkit/apps/wifi/"; expect "a tool that is there twice" '^FAIL  The files of the tools in ' ' 0 warnings, 1 failures'

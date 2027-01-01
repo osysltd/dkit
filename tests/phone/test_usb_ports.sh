@@ -76,7 +76,7 @@ is "a root on internal MMC is not labelled as SD" \
 is "info shares USB discovery and omits USB serial numbers and disk partitions" \
 	"$(grep -Ec 'Chameleon-Mini .* /dev/ttyACM10|USB Flash Drive .* /dev/sda$|^USB devices:' <<< "$info") $(grep -Ec 'PRIVATE-FIXTURE|/dev/sda1' <<< "$info")" "3 0"
 is "Doctor advertises its subcommands" \
-	"$(dkit doctor --help)" "Use: dkit doctor [info|usb|backup|bluetooth|bt|nfc]"
+	"$(dkit doctor --help | head -n 1)" "Use: dkit doctor [status|crash|bluetooth|bt|nfc|info|usb|sd|backup|cleanup]"
 legacy_output="$(dkit usb-ports)"; legacy_status=$?
 is "the obsolete command is absent from discovery" "$legacy_status $(grep -c usb-ports <<< "$legacy_output")" "1 0"
 mv "$T/sys/bus/usb/devices" "$T/unavailable"

@@ -1,7 +1,9 @@
 """The common dispatcher's EMV and open DESFire read scopes, never emulation."""
 import copy
+import hashlib
 import json
-from lib.cards import apdu, capture, chameleon_capture, desfire, emv, emv_keys, acquisition
+import os
+from lib.cards import apdu, capture, chameleon_capture, desfire, emv, emv_keys, acquisition, emv_pin
 
 
 class Refused(RuntimeError):
@@ -96,9 +98,26 @@ def read_emv(options, send, state):
     for aid in directory['names']:
         current = {}
         state.setdefault('apps', []).append(current)
-        emv.read_application(send, aid, auxiliary=False, observed=current)
+        emv.read_application(send, aid, observed=current)
+        emv_pin.follow_up(options, send, current)
     complete = directory['coverage'] == 'complete' and all(app['coverage'] == 'complete' for app in state['apps'])
     return ('completed', None) if complete else ('partial', 'application_read_incomplete')
+
+
+def show_emv(summary):
+    """Render the saved evidence after reader cleanup, without putting it in summaries."""
+    if summary.get('profile') != 'emv' or summary.get('operation') != 'read' or not summary.get('capture'):
+        return
+    record = capture.load(summary['capture'])
+    for artifact in record['artifacts']:
+        if artifact['role'] != 'application_data':
+            continue
+        path = os.path.join(os.path.dirname(summary['capture']), artifact['path'])
+        with capture.private_file(path) as file:
+            raw = file.read(artifact['byte_length'] + 1)
+        capture.need(len(raw) == artifact['byte_length'] and hashlib.sha256(raw).hexdigest() == artifact['sha256'],
+                     'artifact integrity check failed')
+        emv.show(json.loads(raw))
 
 
 def read_desfire(options, send, state):

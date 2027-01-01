@@ -70,7 +70,7 @@ def octets(text, empty=False):
 class Menu:
     def __init__(self, tool, folder=None):
         self.tool, self.folder, self.bus, self.adapter = tool, folder or session.data_root(), None, None
-        self.backend = 'whad' if tool == 'nrf52840' else 'bluez'
+        self.backend = 'whad' if tool == 'ble-radio' else 'bluez'
 
     def open(self):
         if not self.bus:
@@ -114,7 +114,7 @@ class Menu:
     def device(self, transport, text='Which of your own devices? A number or an address, Enter = end: '):
         """[(address, type)]"""
         if self.backend == 'whad':
-            scans = earlier_scans(self.folder, 'nrf52840', 1)
+            scans = earlier_scans(self.folder, 'ble-radio', 1)
             found = [(d['address'].upper(), 'random' if d['random'] else 'public', label(d), 0) for d in scans[0][1]['devices'][:20]] if scans else []
             print('From the last table, make a new one if your device is missing:' if found else 'There is no table yet, so type the address.')
         else:
@@ -262,28 +262,39 @@ class Menu:
     # --- being a device
 
     def identity(self):
-        """The name and the kind to show: a device from a search, or a name typed by hand. With a dongle the list also
-        marks the devices that something connects to, so the right one is easy to spot"""
-        if ask('Search for a device to look like? Enter = yes, n = type a name: ').lower() in ('n', 'no'):
-            return {'name': (ask('Name to show, Enter = %s: ' % NAME) or NAME)[:60]}
+        """Select a name/class to copy; BLE connection starts are observations, RSSI correlations only hints."""
+        if ask('Scan for a device whose name/class to copy? Enter = yes, n = enter a name: ').lower() in ('n', 'no'):
+            return {'name': (ask('Advertised name, Enter = %s: ' % NAME) or NAME)[:60]}
         listener = radio.start_links(8)
         try:
             if listener:
-                print('A dongle is here too, so this also catches who connects to whom.')
+                print('Observing BLE connection starts with the dongle; current connection state is unknown. Classic links are not observed.')
+            else:
+                print('BLE peer observation unavailable; name/class selection is still available.')
             found = [f for f in self.nearby('auto') if f[2]]
         except BaseException:
             radio.stop_listener(listener)
             raise
         links, near = radio.read_links(listener)
         together = {a for group in near for a in group}
-        found.sort(key=lambda f: (f[0].lower() not in links, f[0].lower() not in together))
+        linked = set(links) | {client for clients in links.values() for client in clients}
+        found.sort(key=lambda f: (f[0].lower() not in linked, f[0].lower() not in together))
+        if listener and not links:
+            print('No BLE connection starts observed; existing connections may be missed.')
         for i, (address, _, name, kind) in enumerate(found, 1):
-            mark = '  <- something connects to it' if address.lower() in links else '  ~ moves with another one' if address.lower() in together else ''
+            mark = '  [BLE connection initiation observed]' if address.lower() in linked else '  [Correlated RSSI changes; connection unconfirmed]' if address.lower() in together else ''
             print('%3d  %-24s %s  %s%s' % (i, name[:24], address, '0x%06x' % kind if kind else '', mark))
+            if address.lower() in linked:
+                print('     Observed BLE peers (central -> peripheral):')
+                for client in sorted(set(links.get(address.lower(), []))):
+                    print('       central %s -> peripheral %s' % (client.upper(), address))
+                for host, clients in sorted(links.items()):
+                    if address.lower() in clients:
+                        print('       central %s -> peripheral %s' % (address, host.upper()))
         if not found:
             print('Nothing with a name was found nearby.')
         while True:
-            answer = ask('Number, or a name to type one, Enter = %s: ' % NAME)
+            answer = ask('Select a device whose name/class to copy (number), or enter a name; Enter = %s: ' % NAME)
             if not answer:
                 return {'name': NAME}
             if not (answer.isascii() and answer.isdecimal()):
@@ -294,25 +305,38 @@ class Menu:
             print('There is no %s in the list.' % answer)
 
     def pose(self, copies=False):
-        print('\nThis phone looks like another device, and your OWN phone pairs with it. Open the Bluetooth settings on that phone now, so that it can be found.')
-        peers = self.device('bredr', 'Which is your phone? A number or its address, Enter = end: ')
+        print('\nCopies the advertised name and device class. Requires new pairing confirmation on the test phone.')
+        print('PBAP: contacts and call history. MAP: messages.')
+        print('Mode: data export; saves permitted record contents.' if copies else 'Mode: record counts; does not save record contents.')
+        print('Open Bluetooth settings on your own test phone so it can be discovered.')
+        peers = self.device('bredr', 'Select the test phone (pairing and data access target): number or address, Enter = end: ')
         more = {'consent': ['personal_data']} if copies else {}
         return self.run('pose', 'classic', peers, identity=self.identity(), **more)[0]
 
     def emulate_classic(self):
-        peers = self.device('bredr', 'Which device may use it? A number or its address, Enter = end: ')
+        peers = self.device('bredr', 'Select the test client allowed to use the emulated Classic services: number or address, Enter = end: ')
         return self.run('emulate', 'classic', peers, identity=self.identity(), profiles=['spp', 'opp', 'a2dp'])[0]
 
     def emulate_le(self):
-        print('\nA lamp with made-up values. Its commands have a counter in the first byte, and an old one is refused.')
-        peers = self.device('le', 'Which device may use it? A number or its address, Enter = end: ')
+        print('\nGATT peripheral fixture: a test lamp with synthetic values. Commands use a first-byte counter; stale counters are refused.')
+        peers = self.device('le', 'Select the test GATT client: number or address, Enter = end: ')
         return self.run('emulate', 'le', peers, fixture=demo(peers[0][0] if self.backend == 'bluez' else None))[0]
 
     def permissions(self):
         return self.classic_access('permissions', ('pbap', 'map'))
 
+    def advertise(self):
+        self.open()
+        print('\nOne broadcast, not addressed to a peer. Use your isolated test setup.')
+        print('No pairing or GATT service is offered. Receiver observations must be checked separately.')
+        profile = ('synthetic', 'swift-pair')[number('  1  Synthetic (DKIT)\n  2  Swift Pair format\nProfile, Enter = 1: ', 2, 0)]
+        seconds = number('Duration in seconds (1-30), Enter = 10: ', 30, 9) + 1
+        return self.run('advertise', 'le', [], advertisement={'profile': profile, 'name': 'DKITTEST'},
+                        limits={'advertisement_seconds': seconds})[0]
+
     def collect(self):
-        return self.run('collect', 'classic', self.device('bredr', 'Which is your own phone? A number or its address, Enter = end: '))[0]
+        print('\nPBAP/MAP data export: contacts, call history and messages permitted by your test phone.')
+        return self.run('collect', 'classic', self.device('bredr', 'Select the test phone (data export target): number or address, Enter = end: '))[0]
 
 
 def demo(peer=None):
@@ -325,17 +349,17 @@ def demo(peer=None):
 
 def main(tool, folder=None, which=None):
     m = Menu(tool, folder)
-    test = [('what a device offers', m.inventory), ('who may do what, against what you expect', m.access), ('operations in an order, also repeated', m.transact)]
-    recover = ('take back what an interrupted run has left', cli.recover)
+    transport = 'BLE' if tool == 'ble-radio' else 'BLE/Classic'
+    test = [('Services (' + transport + ')', m.inventory), ('Access policy', m.access), ('Transactions', m.transact)]
+    recover = ('Recover', cli.recover)
     entries = {
-        'bluetooth': test + [('pair, reconnect and forget again', m.pairing), ('wrong data for a test device', m.robustness), ('a plan from a file', m.plan)],
-        'bt-grab': [
-            ('look like another device, and count what your own phone gives to it', m.pose), ('the same, and copy it: contacts, calls, messages', lambda: m.pose(True)),
-            ('test the permissions for contacts and messages', m.permissions), ('copy contacts, calls and messages of your own phone', m.collect),
-            ('be a test device over Bluetooth LE', m.emulate_le), ('be a test device over classic Bluetooth', m.emulate_classic), ('a plan from a file', m.plan),
-            ('what works here', m.able), recover],
-        'nrf52840': test + [('wrong data for a test device', m.robustness), ('be a test device over Bluetooth LE', m.emulate_le), ('follow a new connection, with a limit and a result', m.capture),
-                            ('a plan from a file', m.plan), ('what works here', m.able), recover]}[tool]
+        'bt-audit': test + [('Malformed GATT writes', m.robustness), ('Pair + reconnect + unpair', m.pairing), ('JSON test plan', m.plan)],
+        'bt-emulate': [
+            ('BLE GATT device', m.emulate_le), ('BLE test adverts', m.advertise),
+            ('Classic pose + export', lambda: m.pose(True)), ('Classic pose + counts', m.pose),
+            ('Classic SPP/OPP device', m.emulate_classic), ('JSON test plan', m.plan), ('Capabilities', m.able), recover],
+        'ble-radio': test + [('BLE GATT device', m.emulate_le), ('Malformed GATT writes', m.robustness),
+                            ('Capture connection', m.capture), ('JSON test plan', m.plan), ('Capabilities', m.able), recover]}[tool]
     try:
         return getattr(m, which)() if which else choose(entries)
     except End:

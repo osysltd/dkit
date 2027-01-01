@@ -24,12 +24,15 @@ def options(arguments, operation):
     parser.add_argument('--access-file', help='private JSON file containing document access data')
     parser.add_argument('--groups', help='document groups from 1,2,11,12; default 1,2')
     parser.add_argument('--trust-store', help='optional document issuer trust file')
-    parser.add_argument('--full', action='store_true', help='save private raw APDU diagnostics')
+    parser.add_argument('--full', action='store_true', help='save private raw APDU diagnostics; optional PIN verification is omitted')
     parser.add_argument('--json', action='store_true')
+    parser.add_argument('--contact', action='store_true', help='confirm an inserted contact EMV card for optional local PIN verification')
     result = parser.parse_args(arguments)
     result.operation = operation
+    if result.contact and (result.backend != 'pcsc' or result.profile != 'emv' or operation != 'read' or result.json):
+        raise ValueError('--contact requires an interactive PC/SC EMV read without --json')
     if result.max_exchanges is None:
-        result.max_exchanges = 512 if result.profile == 'type5' else 64
+        result.max_exchanges = 512 if result.profile in ('type5', 'emv') else 64
     if not 1 <= result.seconds <= 120:
         raise ValueError('read duration must be 1..120 seconds')
     if not 1 <= result.max_exchanges <= apdu.HARD_EXCHANGES:
@@ -91,8 +94,10 @@ def finish(options, folder, result, message=None, problem=None, *, selected=Fals
     return summary
 
 
-def emit(summary):
+def emit(summary, *, details=False):
     """Publish the single CLI result after every owned resource has unwound."""
+    if details:
+        application_read.show_emv(summary)
     print(json.dumps(summary))
     return 0 if summary['status'] == 'completed' else 1
 

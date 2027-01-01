@@ -29,4 +29,15 @@ setup() { # ModemManager would send modem commands to it
 
 remove() { rm -f "${RULE:?}" && udevadm control --reload; }
 
+app_help() {
+	cat <<'HELP'
+Usage: dkit chameleon
+Open the Chameleon USB menu. Entries depend on the connected firmware.
+Read with supplied MIFARE Classic credentials, export slot memory, import native
+card images, capture ISO 14443-A frames or download the device log.
+Slot and card configuration changes apply to the selected slot. Import requires
+confirmation; interrupted slot updates have a separate recovery action.
+HELP
+}
+
 run() { OUT="$OUT" python3 "$APP_DIR/chameleon.py"; }

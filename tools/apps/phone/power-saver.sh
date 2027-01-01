@@ -4,10 +4,10 @@
 # icon switches it. The service notices a changed setting only after a restart.
 
 NAME="Power saver"
-COMMENT="Screen off power saver: on for battery life, off for USB devices"
+COMMENT="Toggle screen-off power saving for USB adapter use"
 COLOR="#3d3846"
 ICON='<rect x="28" y="46" width="64" height="36" rx="6"/><path d="M102 58v12M42 58v12M56 58v12"/>'
-ORDER=170
+ORDER=190
 PACKAGES=""
 ROOT=never
 
@@ -28,7 +28,14 @@ remove() { # back to the default
 	as_owner gsettings reset $KEY && as_owner systemctl --user try-restart mobile-power-saver.service
 }
 
+app_help() {
+	echo "Use: dkit power-saver"
+	echo "Toggle Droidian screen-off power saving, restart its user service and report the saved setting."
+	echo "On limits real-time CPU time while the screen is off; USB adapters may time out. Off removes that limit."
+}
+
 run() {
+	case "$#:$1" in 1:--help|1:-h) app_help; return;; esac
 	case "$(gsettings get $KEY 2>/dev/null)" in
 	true) new=false; echo "The screen off power saver is on. Switching it off.";;
 	false) new=true; echo "The screen off power saver is off. Switching it on.";;

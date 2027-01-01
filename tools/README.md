@@ -22,6 +22,7 @@ sudo bash tools/install.sh --remove     # removes the icons and commands
 
 Package installation uses APT with `-y`, automatically accepting its dependency
 plan, including package removals.
+The common packages include `qflipper`, the graphical Flipper Zero manager.
 
 The names are those in the [tables below](#use). The installer also adds the USB Wi-Fi
 drivers from the folder `drivers` and copies the firmware from the folder `firmware` to `/opt`.
@@ -137,6 +138,10 @@ shows the command that brings the former version back.
 
 Find the application and its icon in the catalog below. The [command
 reference](../docs/commands.md) explains terminal usage, aliases and subcommands.
+Menus use short action labels; nearby hints and `--help` explain scope and output.
+Analysis actions come first, followed by file utilities, capabilities, settings
+and recovery. A capability inventory is evidence of available software and
+backends; it does not establish that a device or card supports every operation.
 
 ### Wi-Fi
 
@@ -144,10 +149,10 @@ reference](../docs/commands.md) explains terminal usage, aliases and subcommands
 
 | Icon | Name | What it does | sudo | Requires USB Wi-Fi |
 |---|---|---|---|---|
-| Airodump | `airodump` | Networks and clients. On one channel it also records, for example a handshake. | yes | no |
-| Horst | `horst` | Live view of one channel or of all | yes | no |
-| Kismet | `kismet` | Records Wi-Fi and Bluetooth devices, also with a [CC2540 dongle](apps/wifi/README.md#cc2540-dongle). It comes from its project's package source, and its web page opens only on the phone. | yes | no |
-| Termshark | `termshark` | [Opens a recording or shows live packets](apps/wifi/README.md#open-a-capture-with-termshark) | live capture only | no |
+| Airodump | `airodump` | Survey 802.11 APs and stations; selecting a channel saves PCAP frames and CSV tables | yes | no |
+| Horst | `horst` | Inspect live 802.11 traffic on one channel or while hopping channels | yes | no |
+| Kismet | `kismet` | Save Wi-Fi and available Bluetooth-source captures with a local web view. The [CC2540 source](apps/wifi/README.md#cc2540-dongle) captures BLE advertisements only. | yes | no |
+| Termshark | `termshark` | [Inspect protocol fields in saved captures or live Wi-Fi packets](apps/wifi/README.md#open-a-capture-with-termshark) | live capture only | no |
 | hcxdumptool | `hcxdumptool` | PMKID or handshake of your router | yes | yes |
 | OneShot | `oneshot` | WPS test without monitor mode, also with the built-in Wi-Fi | yes | no |
 | Reaver | `reaver` | WPS test | yes | yes |
@@ -160,21 +165,21 @@ reference](../docs/commands.md) explains terminal usage, aliases and subcommands
 
 | Icon | Name | What it does | sudo |
 |---|---|---|---|
-| Nmap | `nmap` | Devices, ports and services in your network | yes |
-| Zenmap | `zenmap` | Nmap with windows | yes |
-| mitmproxy | `mitmproxy` | Web traffic of your own apps and devices | no |
-| Bettercap | `bettercap` | Devices in the network and Bluetooth LE, in a terminal | yes |
-| Bcap on/off | `bettercap-switch` | Runs Bettercap in the background until you tap it again | yes |
+| Nmap | `nmap` | Inspect TCP services, all TCP ports with OS detection and scripts, or local IPv4 hosts; save a text report | yes |
+| Zenmap | `zenmap` | Configure Nmap scans and inspect their results in a graphical window | yes |
+| mitmproxy | `mitmproxy` | Inspect HTTP(S) proxy requests and responses; save flows | no |
+| Bettercap | `bettercap` | Discover LAN hosts or BLE advertisements in live tables; open a command console | yes |
+| Bcap on/off | `bettercap-switch` | Toggle background LAN host discovery and save its log | yes |
 
-### Bluetooth
+### Bluetooth Lab
 
 [Usage and troubleshooting](apps/bluetooth/README.md)
 
 | Icon | Name | What it does |
 |---|---|---|
-| Bluetooth | `bluetooth` | A table of the devices around, LE and classic, with the built-in adapter. Choose one and the phone lists its services, reads the values an LE device gives away, says what a stranger could learn from it, waits for its notifications if you want that, and saves a report. The table never pairs. It also shows [more](apps/bluetooth/README.md#more-about-the-bluetooth-tables), and [tests a device of yours](apps/bluetooth/README.md#bluetooth-tests): who may use it, repeated requests, pairing, wrong data. |
-| BT grab | `bt-grab` | This phone as another device, for [tests](apps/bluetooth/README.md#bluetooth-tests) of your own phones and apps: a test device with made-up values, or the demonstration of a wrong pairing. For that it takes a harmless name, and when you confirm the pairing on another phone of yours, it copies that phone's contacts, calls and messages over PBAP and MAP. Then the name and the bond are taken back. |
-| nRF52840 | `nrf52840` | The table for Bluetooth LE with a USB dongle and WHAD. It also shows who connects to whom, records new connections, says how safe a recorded one was, and does the [tests](apps/bluetooth/README.md#bluetooth-tests) without pairing. The dongle needs [this firmware](../firmware/e104-bt5040u/README.md). |
+| Bluetooth Audit | `bt-audit` | Built-in BLE/Classic discovery, advertisement format hints, GATT/profile access tests, transactions, HCI capture and direct PBAP/MAP permission checks or export. Discovery creates no new bond. [Guide](apps/bluetooth/README.md). |
+| Bluetooth Emulation | `bt-emulate` | Synthetic GATT devices, bounded nonconnectable advertisement fixtures and Classic device emulation for your test clients. Pose workflows can count or export PBAP/MAP records after a new pairing confirmation. [Guide](apps/bluetooth/README.md). |
+| BLE Radio | `ble-radio` | WHAD/nRF52840 BLE discovery and format hints, observed connection starts, PCAP capture/inspection and unpaired GATT tests or emulation. Requires the [dongle firmware](../firmware/e104-bt5040u/README.md) for radio operations. |
 
 ### Cards
 
@@ -185,7 +190,7 @@ reference](../docs/commands.md) explains terminal usage, aliases and subcommands
 | Cards | `cards` | Uses the NFC chip of the phone. Reads and writes [NFC tags, reads bank cards and passports](apps/cards/README.md#more-about-cards), sends APDUs and checks a MIFARE DESFire card for known keys. Also offers passive capability inspection and explicit Type 4 emulation. |
 | Chameleon | `chameleon` | Card slots of a [ChameleonMini RevG](../firmware/chameleon-mini/README.md) or ChameleonTiny on USB: saves and loads cards, checks a MIFARE Classic card for known keys, [changes the UID of a magic card](../firmware/chameleon-mini/README.md#a-new-uid-for-a-magic-card), sends commands |
 | Proxmark3 | `proxmark` | Recognizes cards with a [Proxmark3](../firmware/proxmark3/README.md) on USB, finds the keys of a MIFARE Classic, saves the card, [reads bank cards](../firmware/proxmark3/README.md#bank-cards-emv), opens the console and writes the firmware |
-| Key lists | `keys` | Shows the lists of known keys. `dkit update keys` downloads the newest ones from the project Proxmark3, for Cards, Chameleon and Proxmark3. Keys that only MifareClassicTool, Flipper Zero, Unleashed, Momentum or the collection of UberGuidoZ have go to `mfc_more.dic`, `mfulc_more.dic`, `mfulaes_more.dic` and `mfp_more.dic`. It also gets the list of the public root keys of payment systems for the [check of bank cards](apps/cards/README.md#rsa-keys-of-bank-cards) |
+| Key lists | `keys` | Shows the lists of known keys. `dkit update keys` downloads the newest ones from the project Proxmark3, for Cards, Chameleon and Proxmark3. Keys that only MifareClassicTool, Flipper Zero, Unleashed, Momentum or the collection of UberGuidoZ have go to `mfc_more.dic`, `mfulc_more.dic`, `mfulaes_more.dic` and `mfp_more.dic`. It also gets the list of the public root keys of payment systems for the [check of bank cards](apps/cards/README.md#rsa-keys-of-bank-cards). `dkit keys flipper` writes [dictionaries for Flipper Zero](apps/cards/README.md#dictionaries-for-flipper-zero) from the lists |
 | Smart card | `smart-card` | Reads a chip card in a USB reader (CCID): the kind of card and the certificates of a card for signing in. For a bank card it lists the payment directory only; it sends no GPO and reads no records. An explicit read uses `dkit cards read --backend pcsc --profile emv --reader "exact PC/SC reader name" --allow-state-change`; GPO may change card counters. If a sign-in card has a PIN, you can type it to see what the card shows only then; the tries that are left are shown, and it is not saved. It also works over SSH: `dkit smart-card`. |
 | Card dumps | `mfdread` | Shows a saved card without a reader: UID, SAK, keys, the rights of each block, values and text. It lists what NFC, Chameleon and Proxmark3 saved in `~/dkit-data`; `dkit mfdread file.bin` shows any other file. |
 
@@ -195,14 +200,16 @@ reference](../docs/commands.md) explains terminal usage, aliases and subcommands
 
 | Icon | Name | What it does | sudo |
 |---|---|---|---|
-| Reports | `reports` | Shows the [records of earlier runs](apps/phone/README.md#records-of-earlier-runs) and what is in the saved files, compares two of them and exports a record without personal data. It needs no device, no network and no other tool. | no |
-| Doctor | `doctor` | The default check reports problems with the kernel, drivers, radios, readers, installed tools, SD card and recordings folder. See [Doctor commands](../docs/commands.md#phone) for individual checks. | yes |
+| Reports | `reports` | Inspect [saved session observations and artifacts](apps/phone/README.md#records-of-earlier-runs), compare results and export redacted HTML/JSON reports | no |
+| Doctor | `doctor` | Diagnose kernel, drivers, radios, tools and SD boot files; report faults and incomplete checks. See [Doctor commands](../docs/commands.md#phone). | yes |
 | USB ports | `doctor usb` | Lists external USB devices by name and USB ID, with serial ports such as `/dev/ttyACM0` and storage paths when known. | no |
-| Crash logs | `crash` | Kernel crashes: when, what and where. A service looks for them at each start and keeps the last 10 in `/var/lib/dkit/crash`, readable only for root. | yes |
-| Power saver | `power-saver` | Switches the screen off power saver. The installer turns it off, because it breaks USB devices while the screen is off. On means longer battery life. | refused |
-| SSH | `ssh` | SSH on or off until the next restart | yes |
-| SSH autostart | `ssh-autostart` | Whether SSH starts with Droidian | yes |
-| SSH network | `ssh-network` | Whether SSH can be reached from every network or only over the USB cable | yes |
+| Crash logs | `doctor crash` | Read saved kernel crash logs. Doctor's collector retains the last 10 in `/var/lib/dkit/crash`, readable only for root. | yes |
+| SSH | `ssh` | Toggle the current SSH service state | yes |
+| SSH autostart | `ssh-autostart` | Toggle SSH startup with Droidian | yes |
+| SSH network | `ssh-network` | Toggle SSH exposure between USB-only and all networks | yes |
+| Power saver | `power-saver` | Toggle the screen-off CPU limit that can cause USB adapter timeouts | refused |
+| — | `doctor backup` | Creates or verifies the calibration backup and saves a verified Boot Manager snapshot on the X23 | yes |
+| — | `doctor cleanup` | Deletes all contents of `~/dkit-data`, including hidden files and session records, after confirmation. Stop all tools first. The directory itself stays. | refused |
 
 ## Another phone
 
@@ -234,8 +241,11 @@ has to be changed: [`lib/apps.sh`](lib/apps.sh) finds the tool. The header of
 [`install.sh`](install.sh) describes what goes into the file. More files of the same tool
 have the same name with the ending `.py`, `.c` or `.so` and are beside it. The tool finds them
 with `$APP_DIR`, and another tool with `app_dir "$DIR" <name>`.
+An optional `app_help()` prints passive wrapper help. For a sole `-h` or
+`--help` argument the launcher calls it before privilege escalation or runtime
+setup. Keep a direct `run()` help guard too when the wrapper can run in isolation.
 
-Launcher commands `mon`, `lists` and `update`, and aliases `pm`, `ch`, `sc`, `km`, `bt`,
+Launcher commands `mon`, `lists` and `update`, and aliases `pm`, `ch`, `sc`, `km`,
 `bcap` and `bcap-sw`, are reserved and cannot name an application.
 
 Setup declares managed configuration paths in `MANAGED`, retained external package

@@ -100,6 +100,24 @@ class Effects(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'another owner'):
             effects.remember(second, 'two', 'path', str(target))
 
+    def test_retired_owner_transfers_baseline_without_retiring_shared_resource(self):
+        target = self.root / 'setting'
+        target.write_text('original')
+        effects.begin(self.work, self.installed)
+        effects.remember(self.work, 'one', 'path', str(target))
+        target.write_text('installed')
+        self.installed.mkdir()
+        effects.commit(self.work, self.installed)
+        second = self.root / 'second'
+        effects.begin(second, self.installed)
+        effects.remember(second, 'two', 'path', str(target), retired_owners=['one'])
+        target.write_text('updated')
+        effects.remove(second, ['one'])
+        self.assertEqual(target.read_text(), 'updated')
+        effects.commit(second, self.installed)
+        effects.remove(self.installed / '.install-state')
+        self.assertEqual(target.read_text(), 'original')
+
     def test_settings_and_services_restore_original_state(self):
         current = {'setting': 'true', 'active': 'active', 'enabled': 'enabled'}
         def fake(args, **kwargs):

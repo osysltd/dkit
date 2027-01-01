@@ -335,7 +335,8 @@ class Readers(unittest.TestCase):
         self.assertIn('RSA root key, 1408 bits: no known weakness', text)
         self.assertIn('RSA key of the issuer, 1152 bits: no known weakness', text)
         self.assertIn('RSA key of the card, 1024 bits: no known weakness', text)
-        self.assertNotIn(NUMBER, text)
+        key_lines = '\n'.join(line for line in text.splitlines() if line.strip().startswith('RSA '))
+        self.assertNotIn(NUMBER, key_lines)
         self.assertEqual(self.results(), [('payment.keys_checked', 3, 'complete', None), ('payment.keys_weak', 0, 'complete', None)])
 
     def test_chip_of_the_phone(self):
@@ -344,6 +345,7 @@ class Readers(unittest.TestCase):
             space['yes'] = lambda question: True
             space['bank_card'](answers(), self.session)
         self.all_three_keys(output.getvalue())
+        self.assertIn(NUMBER, output.getvalue())
         self.assertIn(CARD.modulus.hex(), self.saved())
 
     def test_chameleon(self):
@@ -352,6 +354,7 @@ class Readers(unittest.TestCase):
             space['command'] = lambda text: 'NONE'
             space['bank_card'](answers(), '04112233445566', [2], 1, shown.append, self.session)
         self.all_three_keys('\n'.join(getattr(line, 'log', line) for line in shown)) # the log hides the rest
+        self.assertNotIn(NUMBER, '\n'.join(getattr(line, 'log', line) for line in shown))
         self.assertIn(CARD.modulus.hex(), self.saved())
         record = json.loads(next(pathlib.Path(self.folder).glob('**/capture.json')).read_text())
         origins = {item['origin'] for item in record['objects'] if '.rsa_keys.' in item['id']}

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from lib import session
 from lib.bluetooth import port, radio, whad_lifetime
 
-spec = importlib.util.spec_from_file_location('nrf_records', ROOT / 'tools/apps/bluetooth/nrf52840.py')
+spec = importlib.util.spec_from_file_location('nrf_records', ROOT / 'tools/apps/bluetooth/ble-radio.py')
 nrf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nrf)
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The Bluetooth LE devices around, heard by a dongle, and tests of single ones, for the tool nrf52840.
+"""Bluetooth LE observation and single-device tests through a WHAD dongle, for BLE Radio.
 
-Runs with the Python of WHAD: /opt/whad/bin/python nrf52840.py uart0 [folder]. The table
+Runs with the Python of WHAD: /opt/whad/bin/python ble-radio.py uart0 [folder]. The table
 only listens. After it a device can be chosen: the dongle connects to it, shows its services
 and reads every value it gives away, also into a file in the folder (~/dkit-data), or it is
 searched by its signal. The dongle cannot pair, and there it writes to a device only if you ask
@@ -77,12 +77,12 @@ def links(interface, folder):
 def trackers(interface, folder):
     """Shows only tags made to be found, until Ctrl+C."""
     table = Trackers(ble.seen_trackers(folder))
-    with Session('bluetooth', 'nrf52840', folder, required=True) as s:
+    with Session('bluetooth', 'ble-radio', folder, required=True) as s:
         state, lost = watch(interface, table)
         with release_on_error(state):
             if state.get('ready'):
                 ble.result(table, sys.stdout.isatty(), 'Trackers of this run:')
-                ble.note_scan(s, table, ble.keep(table, 'nrf52840-tags', folder, False))
+                ble.note_scan(s, table, ble.keep(table, 'ble-radio-tags', folder, False))
             s.end('failed' if lost else 'completed')
     leave(state, lost)
 
@@ -100,12 +100,12 @@ def find(interface, host, random, name):
 def scan(interface, result, folder):
     """Shows the table until Ctrl+C and writes the devices to the file number result."""
     table = Table()
-    with Session('bluetooth', 'nrf52840', folder, required=True) as s:
+    with Session('bluetooth', 'ble-radio', folder, required=True) as s:
         state, lost = watch(interface, table)
         with release_on_error(state):
             if state.get('ready'):
                 ble.result(table, sys.stdout.isatty())
-                ble.note_scan(s, table, ble.keep(table, 'nrf52840', folder))
+                ble.note_scan(s, table, ble.keep(table, 'ble-radio', folder))
             with table.lock:
                 devices = [{'address': key[0], 'random': key[1], 'name': ble.label(d), 'opens': d['open'], 'rssi': d['rssi'],
                             'info': ble.pack(d['info'])} for key, d in sorted(table.devices.items(), key=ble.order)]
@@ -116,7 +116,7 @@ def scan(interface, result, folder):
 
 
 class Peer:
-    """The device as WHAD shows it, with the same questions as LowEnergy in bluetooth.py"""
+    """The device as WHAD shows it, with the same questions as LowEnergy in bt-audit.py"""
     def __init__(self, device, state):
         self.device, self.state, self.news = device, state, queue.Queue()
         self.services, self.read = device.services, device.read
@@ -188,7 +188,7 @@ def look(interface, device, seconds, folder):
             else:
                 state['error'] = type(e).__name__
 
-    with Session('bluetooth', 'nrf52840', folder, required=True) as s:
+    with Session('bluetooth', 'ble-radio', folder, required=True) as s:
         state['owner'] = Owner()
         reason = None
         with release_on_error(state):
@@ -220,9 +220,9 @@ def child(*args, **more):
 def tests(args):
     """The tests end without waiting for the threads of WHAD"""
     if args[:1] == ['--menu'] and len(args) in (2, 3):
-        code = cli.guarded(menus.main, 'nrf52840', *args[1:])
+        code = cli.guarded(menus.main, 'ble-radio', *args[1:])
     else:
-        code = cli.guarded(cli.command, 'nrf52840', args)
+        code = cli.guarded(cli.command, 'ble-radio', args)
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(code)

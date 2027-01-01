@@ -8,7 +8,7 @@ is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAILED $1: '$2' inste
 has() { if grep -qE -- "$2" "$3"; then echo "ok   $1"; else echo "FAILED $1: no '$2' in"; tail -n 20 "$3"; FAILED=1; fi; }
 DEST="$T/sys/usr/local/lib/dkit" BIN="$T/sys/usr/local/bin" ICONS_AT="$T/sys/usr/local/share"
 UNIT="$T/sys/etc/systemd/system/dkit-crash.service" SHIM="$T/sys/etc/systemd/system/pcscd.service.d/dkit.conf"
-SOME="phone/reports phone/crash phone/doctor phone/ssh cards/smart-card network/nmap network/zenmap"
+SOME="phone/reports phone/doctor phone/ssh cards/smart-card network/nmap network/zenmap"
 
 source_copy() { # folder: the tools of SOME, with every path of the system below $T/sys
 	local t f

@@ -15,6 +15,8 @@ dkit <tool> <arguments>    # for tools that accept arguments
 dkit update                # see the dkit update guide
 dkit update lists          # updates the installed list tools
 dkit update keys           # updates the key lists only
+dkit keys update           # the same key-list update
+dkit keys flipper          # writes dictionaries for Flipper Zero
 dkit update wordlists      # updates the word lists only
 mon on                     # Wi-Fi monitor mode
 mon off                    # normal Wi-Fi again
@@ -31,11 +33,11 @@ mon off                    # normal Wi-Fi again
   An exit status of 0 means success.
 - In Bash, type `dkit be` and press Tab to complete `bettercap`. Completion
   includes full tool names, `mon` and its `on` and `off` arguments, and
-  `update` with `keys`, `lists` and `wordlists`. Open a new terminal after
-  installation. If completion is unavailable, compare `~/.bashrc` with the
+  `update` with `keys`, `lists` and `wordlists`, `keys update` and `keys flipper`.
+  Open a new terminal after installation. If completion is unavailable, compare `~/.bashrc` with the
   `bash-completion` setup at the end of `/etc/skel/.bashrc`.
 - Launcher aliases are `pm` for `proxmark`, `ch` for `chameleon`,
-  `sc` for `smart-card`, `km` for `kismet`, `bt` for `bluetooth`,
+  `sc` for `smart-card`, `km` for `kismet`,
   `bcap` for `bettercap` and `bcap-sw` for `bettercap-switch`.
 
 ## Updates
@@ -48,7 +50,8 @@ if the update stops.
 
 | Command | What it does | sudo |
 |---|---|---|
-| `dkit update keys` | Refreshes the installed card key lists | no |
+| `dkit update keys` or `dkit keys update` | Refreshes the installed card key lists | no |
+| `dkit keys flipper` | Writes the [user dictionaries of Flipper Zero](../tools/apps/cards/README.md#dictionaries-for-flipper-zero) from the installed lists, without internet | no |
 | `dkit update wordlists` | Downloads or refreshes Wi-Fi word lists | yes |
 | `dkit update lists` | Runs updates for the installed list tools. Skips a missing tool and continues if one update fails. | for word lists |
 
@@ -64,22 +67,28 @@ The [Wi-Fi catalog](../tools/README.md#wi-fi) lists the tools, privileges and
 adapter requirements. Tool menus ask for scan and recording settings. Use
 `mon on [channel]` and `mon off` with the [monitor-mode guide](../tools/apps/wifi/README.md#monitor-mode).
 The launcher requests `sudo` for both commands.
+`airodump`, `horst`, `kismet` and `termshark` accept passive `--help` or `-h`:
+their help does not enable monitor mode or start capture.
 
 ## Network
 
 See the [network catalog](../tools/README.md#network) for command names and
 privileges, and the [Network guide](../tools/apps/network/README.md) for using
 the tools and ending a diagnostic run.
+Nmap offers TCP service inspection, all TCP ports with OS detection and scripts,
+then local IPv4 discovery; Enter retains host discovery. Bettercap offers LAN
+hosts, BLE advertisements and its console. `dkit <tool> --help` (also `-h`)
+describes each network wrapper without starting a scan, proxy or service.
 
 ## Bluetooth
 
 For the Bluetooth diagnostic setup, prerequisites and status codes, see the
 [Doctor Bluetooth](bluetooth-doctor.md).
 
-The [Bluetooth tools](../tools/README.md#bluetooth) start without `sudo`.
+The [Bluetooth Lab tools](../tools/README.md#bluetooth-lab) start without `sudo`.
 Individual steps can request it. See [Bluetooth tests](../tools/apps/bluetooth/README.md#bluetooth-tests)
 for inventory, test plans, capabilities and recovery. Use `dkit <tool> --help`
-for command syntax and `dkit nrf52840 analyze [recording.pcap]` to inspect a recording.
+for command syntax and `dkit ble-radio analyze [recording.pcap]` to inspect a recording.
 
 ## Cards
 
@@ -90,8 +99,8 @@ Start [card tools](../tools/README.md#cards) without `sudo`.
 | `dkit cards inspect --backend B --profile P` | Shows what a card is, without the full read |
 | `dkit cards read --backend B --profile P` | Reads one card and saves what it gave |
 | `dkit cards captures` | The saved cards |
-| `dkit cards capabilities` | What the chip or reader can do |
-| `dkit cards recover --backend B` | Cleans up after an interrupted run |
+| `dkit cards capabilities` | Inspect passive backend capability evidence; no reader is opened |
+| `dkit cards recover --backend B` | Inspect pending reader state; changes require the existing consent option |
 | `dkit mfdread [file.bin]` | Shows a saved card without a reader |
 
 - `B` is `nfcd` (the chip of the phone), `pcsc` (USB reader, with `--reader "NAME"`) or `chameleon`
@@ -137,15 +146,22 @@ For a Cards operation, select `--backend pcsc` and pass the exact `--reader` nam
 | Command | What it does | sudo |
 |---|---|---|
 | `dkit doctor` | Checks kernel, drivers, radios, tools and the SD card | yes |
-| `dkit doctor backup` | Verifies the existing X23 backup of NVRAM and calibration | yes |
-| `dkit doctor info` | System, battery, RAM, root filesystem, NFC controller and connected USB devices | no |
-| `dkit doctor usb [--wait]` | [USB inventory](../tools/apps/phone/README.md#system-and-usb-inventory), with an optional prompt before closing | no |
+| `dkit doctor status [--wait]` | Shows the latest scheduled quick and full checks and their outstanding findings | no |
+| `dkit doctor crash [--wait]` | Lists saved kernel crashes and opens a selected log; `--wait` leaves the terminal open until Enter | yes |
 | `dkit doctor bluetooth` | [Bluetooth checks](bluetooth-doctor.md) for both adapters and GATT exchange | refused |
 | `dkit doctor nfc` | NFC packages, built-in adapter and attached readers. Use `--plan` for direct OTG and hub steps. [NFC check guide](nfc-doctor.md). | refused |
+| `dkit doctor info` | System, battery, RAM, root filesystem, NFC controller and connected USB devices | no |
+| `dkit doctor usb [--wait]` | [USB inventory](../tools/apps/phone/README.md#system-and-usb-inventory), with an optional prompt before closing | no |
+| `dkit doctor backup` | Creates or verifies the X23 calibration backup and creates a verified Boot Manager snapshot | yes |
+| `dkit doctor sd [--backup\|--restore]` | Checks the X23 SD boot partition, saves its verified image, or restores a verified same-card snapshot after confirmation | yes |
+| `dkit doctor cleanup` | [Deletes all contents of `~/dkit-data` after confirmation](../tools/apps/phone/README.md#clean-up-saved-data); stop all tools first | refused |
 
 Use the [Phone catalog](../tools/README.md#phone) for service switches and crash
 logs, and the [Reports guide](../tools/apps/phone/README.md#records-of-earlier-runs)
 for list, filter, comparison and export syntax.
+Phone service and power switches accept passive `--help`/`-h`; help does not
+toggle the setting or request sudo. Doctor lists diagnostics before inventory,
+backup and recovery. Reports lists analysis before file and capability utilities.
 
 ## Installer
 

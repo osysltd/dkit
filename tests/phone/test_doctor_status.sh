@@ -5,6 +5,7 @@ DKIT_DOCTOR_FIXTURE_ONLY=yes . "$ROOT/tests/phone/test_doctor.sh" || exit 1
 expect_backup() {
 	local name="$1" want="$2" message="$3" before out rc
 	shift 3
+	if [[ "$K" == *-vidofnir && $# == 0 ]]; then message+=$'\nOK: ABM fixture archive saved'; fi
 	before="$(find "$T" -printf '%p %m %s %T@\n')"
 	out="$(doctor backup "$@" 2>&1)"; rc=$?
 	if [ "$rc" = "$want" ] && [ "$out" = "$message" ] &&
@@ -16,15 +17,21 @@ expect_backup() {
 }
 
 phone; DIAGFAIL=dmesg
-expect_backup "standalone backup ignores unrelated faults" 0 'OK    IMEI and calibration backup is verified for this phone'
+expect_backup "backup verifies an existing calibration archive and saves ABM" 0 'calibration backup verified'
+ABM_STATUS=1 expect_backup "ABM backup faults fail the combined backup command" 1 'calibration backup verified'
+ABM_STATUS=2 expect_backup "Unavailable ABM backup is incomplete" 2 'calibration backup verified'
 phone; rm "$T/var/lib/dkit/backup/SERIAL123/backup.tar.gz"
-expect_backup "standalone backup is missing" 1 $'FAIL  There is no copy of the partitions with IMEI and calibration of this phone\n      -> Restart the phone, dkit-setup makes it at the start'
+if doctor backup && [ -f "$T/var/lib/dkit/backup/SERIAL123/backup.tar.gz" ]; then
+	echo 'ok   backup creates a missing calibration archive'
+else
+	echo 'FAILED backup did not create the missing calibration archive'; FAILED=1
+fi
 phone; echo x > "$T/var/lib/dkit/backup/SERIAL123/backup.tar.gz"
-expect_backup "standalone backup is corrupt" 1 'FAIL  Calibration backup is corrupt or incomplete'
+expect_backup "backup preserves a corrupt calibration archive" 1 'calibration backup could not be verified; existing data was preserved'
 phone; rm "$T/usr/local/sbin/dkit-backup"
-expect_backup "standalone verifier is missing" 2 'UNKNOWN Calibration backup verifier is missing; the backup is unverified'
+expect "missing calibration helper is reported by diagnostics" 'verifier is missing' '0 warnings, 0 failures' 2 1
 phone
-K=6.1.0 expect_backup "standalone backup on an unknown phone" 2 'UNKNOWN Calibration backup check requires a Volla Phone X23'
+K=6.1.0 expect_backup "backup on an unknown phone" 2 'Backup creation requires a Volla Phone X23.'
 phone
 expect_backup "standalone backup rejects arguments" 2 'Use: dkit doctor backup' extra
 

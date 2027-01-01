@@ -1,4 +1,4 @@
-"""Used by the tools nrf52840 and bluetooth, everything that does not depend on the adapter:
+"""Used by BLE Radio and Bluetooth Audit, everything that does not depend on the adapter:
 what an advertisement says, the table of devices, trackers, the search by signal, the saved
 scans, and the report about one device with every value it gives away.
 
@@ -16,6 +16,7 @@ import unicodedata
 if __name__ == '__main__': # started as a program, not imported
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from lib import store # pylint: disable=wrong-import-position
+from lib.bluetooth import advertisements # pylint: disable=wrong-import-position
 
 MAKERS = {
     0x0002: 'Intel', 0x0006: 'Microsoft', 0x000D: 'Texas Instruments', 0x000F: 'Broadcom', 0x001D: 'Qualcomm',
@@ -293,6 +294,11 @@ def announced(report, info, rssi=None, more=()):
         lines.append(('Data', '%s: %s' % (title(uuid, SERVICES), value.hex(' '))))
     for uuid in info['services']:
         lines.append(('Service', title(uuid, SERVICES)))
+    formats = advertisements.classify(info)
+    for item in formats:
+        lines.append(('BLE format', item['label'] + ': ' + item['evidence']))
+    if formats:
+        lines.append(('Evidence limit', 'Advertising fields do not authenticate the sender or prove spam.'))
     for name, text in lines:
         report.add('  %-14s %s' % (name, text))
 
@@ -303,7 +309,10 @@ def order(found):
 
 
 def label(d):
-    return d['name'] or (d['hint'] and '(%s)' % d['hint']) or '-'
+    name, hint = d['name'], d['hint']
+    if name and hint.startswith('BLE: '):
+        return '%s [%s]' % (name, hint[5:])
+    return name or (hint and '(%s)' % hint) or '-'
 
 
 def level(rssi):
@@ -335,7 +344,8 @@ class Table:
             if info:
                 join(d['info'], info)
                 name = name or d['info'].get('name') or d['info'].get('short', '')
-                hint = hint or recognize(d['info'])
+                formats = advertisements.classify(d['info'])
+                hint = 'BLE: ' + ', '.join(item['label'] for item in formats) if formats else hint or recognize(d['info'])
             d['name'] = name or d['name']
             d['hint'] = hint or d['hint']
             d['open'] = opens or d['open']

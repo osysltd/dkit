@@ -41,7 +41,7 @@ fresh; mkdir "$R/apps/empty"; refused "unknown empty folder" "empty is not in a 
 fresh; tool wifi/sub/four 4; refused "too deep" "too deep"
 fresh; mkdir "$R/apps/wifi/four.sh"; refused "a folder as a tool" "is no file"; is "a folder is no tool" "$(st app_path "$R" four)" "2 "
 fresh; tool wifi/mon 4; refused "the reserved name" "'mon' cannot be"
-for alias in pm ch sc km bt bcap bcap-sw; do
+for alias in pm ch sc km bcap bcap-sw; do
 	fresh; tool wifi/"$alias" 4
 	refused "launcher alias $alias cannot shadow a tool" "'$alias' cannot be"
 	is "alias $alias has no discoverable application path" "$(st app_path "$R" "$alias")" "2 "
@@ -72,12 +72,13 @@ is "the exit code of a tool" "$(st bash "$R/dkit.sh" one < /dev/null)" "5 got "
 for code in 0 3 130; do is "the exit code $code with arguments" "$(st bash "$R/dkit.sh" one $code x < /dev/null)" "$code got $code x"; done
 
 # --- short aliases; the full names keep working
-for pair in pm:proxmark ch:chameleon sc:smart-card km:kismet bt:bluetooth bcap:bettercap bcap-sw:bettercap-switch; do
+for pair in pm:proxmark ch:chameleon sc:smart-card km:kismet bcap:bettercap bcap-sw:bettercap-switch; do
 	short="${pair%:*}"; full="${pair#*:}"
 	printf 'NAME=n COMMENT="is %s" COLOR=c ICON=i ORDER=9 PACKAGES= ROOT=no\nrun() { echo "got %s $*"; return "${1:-0}"; }\n' "$full" "$full" > "$R/apps/cards/$full.sh"
 	is "alias $short runs $full" "$(st bash "$R/dkit.sh" "$short" 7 z < /dev/null)" "7 got $full 7 z"
 	rm -f "$R/apps/cards/$full.sh"
 done
+is "old bt alias is refused" "$(st bash "$R/dkit.sh" bt 7 z | cut -d ' ' -f1)" 1
 
 # --- dkit update lists runs both installed updates even when the first one fails
 for pair in keys:21 wordlists:22; do
@@ -87,7 +88,13 @@ done
 is "both updates" "$(st bash "$R/dkit.sh" update lists < /dev/null)" "0 keys update wordlists update"
 is "keys only" "$(st bash "$R/dkit.sh" update keys)" "0 keys update"
 is "word lists only" "$(st bash "$R/dkit.sh" update wordlists)" "0 wordlists update"
-is "an old spelling is refused" "$(st bash "$R/dkit.sh" keys update)" "1 "
+is "keys update is an alias" "$(st bash "$R/dkit.sh" keys update < /dev/null)" "0 keys update"
+for code in 7 130; do
+	is "keys update preserves exit code $code" "$(export CODE_keys=$code; st bash "$R/dkit.sh" keys update < /dev/null)" "$code keys update"
+done
+is "keys flipper reaches the tool" "$(st bash "$R/dkit.sh" keys flipper < /dev/null)" "0 keys flipper"
+is "keys without a subcommand still shows the lists" "$(st bash "$R/dkit.sh" keys < /dev/null)" "0 keys "
+is "wordlists update remains refused" "$(st bash "$R/dkit.sh" wordlists update)" "1 "
 is "the second one after a failure" "$(CODE_keys=1 st bash "$R/dkit.sh" update lists < /dev/null)" "1 keys update wordlists update"
 is "a failure of the second one" "$(CODE_wordlists=1 st bash "$R/dkit.sh" update lists < /dev/null)" "1 keys update wordlists update"
 rm "$R/apps/cards/wordlists.sh"

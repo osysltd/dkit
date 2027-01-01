@@ -3,6 +3,23 @@
 See the [tool list](../../README.md#wi-fi) and the
 [command reference](../../../docs/commands.md#wi-fi).
 
+## Survey and inspect radio traffic
+
+Airodump surveys IEEE 802.11 access points and stations. Selecting one channel
+saves received frames as PCAP and AP/station tables as CSV under `~/dkit-data`.
+Pressing Enter surveys all a/b/g bands without saving a capture. Horst shows
+live radio traffic on one channel, or hops channels when you press Enter.
+
+Kismet surveys Wi-Fi and available Bluetooth capture sources, saves `.kismet`
+and `.pcapng` recordings and opens its local web interface. Its CC2540 source
+captures BLE advertisements; it does not follow BLE connections.
+
+Use `dkit airodump --help`, `dkit horst --help`, `dkit kismet --help` or
+`dkit termshark --help` (also `-h`) to read the wrapper's scope and output
+without changing monitor mode, starting capture or opening a browser.
+Short prompts name the channel or packet source; introductions and help
+explain the resulting view or saved files.
+
 ## Monitor mode
 
 `mon on [channel]` switches monitor mode on. `mon off` puts back exactly what `mon on` or a
@@ -20,9 +37,10 @@ If Wi-Fi remains unavailable after a tool is interrupted, run `mon off`.
 
 Open **Termshark** or run `dkit termshark` to see the newest nine `.pcap`,
 `.pcapng` and `.cap` files in `~/dkit-data`. Select a numbered file to
-inspect it without sudo.
+inspect its packet protocols and fields without sudo. Saved captures appear
+before the live source in the menu.
 
-Choose **0** or press Enter for live traffic from the phone's current Wi-Fi
+Choose **0 — Inspect live Wi-Fi packets** or press Enter for live traffic from the phone's current Wi-Fi
 connection. Live capture requires an active Wi-Fi connection and requests
 sudo for Termshark.
 
@@ -74,7 +92,7 @@ available. Use a network that permits the download if you need that list.
 Plug in a USB dongle with the chip CC2540 before you start Kismet, and it is recorded as one more
 source, `ticc2540-0`. It needs the sniffer firmware of TI: `dkit doctor usb` then shows it as
 `0451:16b3`. It only listens to the Bluetooth LE advertisements on the channels 37 to 39, so it does
-not follow connections; the [nRF52840](../../README.md#bluetooth) does. The packets are in the `.kismet` and
+not follow connections; [BLE Radio](../../README.md#bluetooth-lab) does. The packets are in the `.kismet` and
 `.pcapng` files of the recording. If the dongle stops, take it out and plug it in again: its
 firmware sometimes hangs. If Kismet was installed before dkit knew this dongle,
 `sudo bash tools/install.sh kismet` adds the missing package.

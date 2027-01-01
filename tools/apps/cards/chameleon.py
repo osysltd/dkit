@@ -787,10 +787,10 @@ def build_menu(configs): # only the items that the firmware on this device can d
     if reader:
         items.append(('auto: read, clone and log cards', auto))
         items.append(('auto with full private APDU diagnostics', lambda: auto(True)))
-        items.append(('read a MIFARE Classic card with supplied sector credentials', read_classic_credentials))
-    items += [('another slot', choose_slot), ('card type of this slot', choose_type),
-              ('save the card to a file', save_card), ('load a card from a file', load_card),
-              ('recover an interrupted slot update', recover_slot)]
+        items.append(('read MIFARE Classic with supplied keys; save blocks', read_classic_credentials))
+    items += [('select the active slot', choose_slot), ('set the slot card configuration', choose_type),
+              ('export slot memory to binary', save_card), ('import a native card image into the slot', load_card),
+              ('restore an interrupted slot update', recover_slot)]
     if 'MF_DETECTION_1K' in configs:
         items += [('record the logins of a reader', record_logins),
                   ('show the recorded logins', show_logins)]
@@ -798,8 +798,8 @@ def build_menu(configs): # only the items that the firmware on this device can d
         items += [('check a MIFARE Classic card for known keys', check_keys),
                   ('change the UID of a magic MIFARE Classic card', change_uid)]
     if 'ISO14443A_SNIFF' in configs:
-        items.append(('live sniff to the phone', live_sniff))
-    items.append(('download and accumulate the device log', device_log))
+        items.append(('live sniff ISO 14443-A to phone captures', live_sniff))
+    items.append(('save device log on phone, then clear device log', device_log))
     items.append(('type commands', type_commands))
     return items
 

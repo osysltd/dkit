@@ -199,7 +199,7 @@ def begin(folder, installed):
     write(folder, state)
 
 
-def remember(folder, owner, kind, target):
+def remember(folder, owner, kind, target, retired_owners=()):
     state = load(folder)
     state.setdefault('touched', [])
     key = kind + ':' + target
@@ -212,7 +212,9 @@ def remember(folder, owner, kind, target):
         copy(target, folder / saved)
     item = state['resources'].get(key)
     if item is not None and item['owner'] != owner:
-        raise ValueError('resource has another owner: ' + target)
+        if item['owner'] not in retired_owners:
+            raise ValueError('resource has another owner: ' + target)
+        item['owner'] = owner  # Keep the original baseline when a component takes over.
     if item is None:
         before_copy = None
         if saved:
@@ -364,7 +366,7 @@ def main():
         for line in sys.stdin:
             if line.strip():
                 kind, target = line.rstrip('\n').split(' ', 1)
-                remember(folder, args[0], kind, target)
+                remember(folder, args[0], kind, target, retired_owners=args[1:])
     elif action == 'rollback':
         rollback(folder)
     elif action == 'commit':

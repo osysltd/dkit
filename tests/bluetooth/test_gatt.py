@@ -57,7 +57,7 @@ ok(access.verdict('deny', True) == 'violated' and access.verdict('allow', None) 
 # --- whole runs through scenarios.execute, as the commands do it
 def execute(value, bus=None, answers=(), dev=None):
     p = Place(); p.answers = list(answers); bus = bus or FakeBus(); connect_to(dev or d)
-    code, v = scenarios.execute(scenarios.Context('bluetooth', operations.checked(value), p.data, p.say, p.question, bus, bus, p.runtime)); p.bus = bus
+    code, v = scenarios.execute(scenarios.Context('bt-audit', operations.checked(value), p.data, p.say, p.question, bus, bus, p.runtime)); p.bus = bus
     ok(not p.journals() and not p.runtime.locks, 'nothing is left'); return code, v, p
 rule = lambda n, how, state, expected, **more: {'at': at(n), 'access': how, 'state': state, 'expected': expected, **more}
 d = Device([Value(2, R, b'free'), Value(4, R, b'hidden', read=5), Value(3, W | C)])
@@ -84,7 +84,7 @@ for answers in (['no'], []):
 code, v, p = Place(), None, None
 def refused():
     p = Place(); p.answers = ['yes']; bus = paired(remove=False); connect_to(d)
-    code, v = scenarios.execute(scenarios.Context('bluetooth', operations.checked(plan('pairing', consent=['pairing'])), p.data, p.say, p.question, bus, bus, p.runtime)); return code, v, p, bus
+    code, v = scenarios.execute(scenarios.Context('bt-audit', operations.checked(plan('pairing', consent=['pairing'])), p.data, p.say, p.question, bus, bus, p.runtime)); return code, v, p, bus
 code, v, p, bus = refused(); ok(code == 1 and v['cleanup']['status'] == 'failed' and p.journals() and 'not everything was taken back' in p.text and 'recover' in p.text, (code, v['cleanup'], p.text)) # DEF-BT-03
 code, v, p = execute(plan('pairing', consent=['pairing'], pairing={'keep_bond': True}), paired(), ['yes']); ok(p.bus.bonds() == {PEER} and 'bond_kept' in v['limitations'] and [s['available'] for s in v['states']] == [True, True], v['states'])
 code, v, p = execute(plan('pairing', consent=['pairing']), paired(), ['yes']); ok(not p.bus.bonds() and code == 0)

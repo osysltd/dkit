@@ -18,6 +18,8 @@ builtin_monitor() { return 1; }
 NFC_EMULATION=""
 KERNEL_PACKAGES=""
 SYSTEM_DISK=""
+ABM_PARTITION=""
+ABM_KERNEL_SHA256=""
 CRASH_PARTITION=""
 ALWAYS_FAILED=""
 device_doctor() { :; }

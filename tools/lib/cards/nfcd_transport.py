@@ -46,7 +46,9 @@ def sender(tag, *, logical=True):  # for the libraries: one APDU, the answer wit
     def send(command):
         reply, status = transmit(tag, *parse(command.hex()))
         return reply + status.to_bytes(2, 'big')
-    return (lambda command: apdu.logical(command, send)) if logical else send
+    result = (lambda command: apdu.logical(command, send)) if logical else send
+    result.exact = send  # A credential command must never be automatically retried.
+    return result
 
 
 def frame_sender(tag):

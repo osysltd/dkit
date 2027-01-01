@@ -424,8 +424,10 @@ add() { # name, mode, contents
 
 say "Preparing the additions for Droidian"
 S=x23/etc/systemd/system
+PHROSH=x23/etc/systemd/user/xdg-desktop-portal-phrosh.service.d
 for d in scripts x23 x23/etc x23/etc/flash-bootimage x23/etc/systemd "$S" \
 	"$S/android-mount.service.d" "$S/android-service@hwcomposer.service.d" "$S/ModemManager.service.d" \
+	x23/etc/systemd/user "$PHROSH" \
 	x23/usr x23/usr/local x23/usr/local/sbin x23/usr/share x23/usr/share/glib-2.0 \
 	x23/usr/share/glib-2.0/schemas; do
 	entry "$d" "$DIR" >> "$T/x23" || die "cannot prepare $d"
@@ -452,7 +454,7 @@ dkit_start() {
 	ro=no
 	grep -q " $d ext4 ro" /proc/mounts && ro=yes
 	mount -o remount,rw "$d" || return 0
-	(cd /x23 && find . -type f | while read -r f; do
+	(umask 022; cd /x23 && find . -type f | while read -r f; do
 		[ -e "$d/$f" ] && continue
 		mkdir -p "$d/${f%/*}"
 		cp -p "$f" "$d/$f" && echo "x23: added $f"
@@ -508,6 +510,10 @@ donation-reminder-enabled=false'
 
 add x23/etc/flash-bootimage/99-volla-multiboot.conf "$TEXT" 'FLASH_BOOTIMAGE=no'
 
+# The X23 Android OpenGL driver crashes when Phrosh renders its file chooser.
+add "$PHROSH/90-x23-file-chooser-renderer.conf" "$TEXT" '[Service]
+Environment=GSK_RENDERER=cairo'
+
 add "$S/android-mount.service.d/10-dkit-setup.conf" "$TEXT" '[Service]
 ExecStartPre=-/usr/local/sbin/dkit-setup'
 
@@ -550,10 +556,14 @@ def digest(stream, output=None):
         if output:
             output.write(part)
     return length, h.hexdigest()
-def verify(archive, device):
-    mode = archive.stat().st_mode
-    if not stat.S_ISREG(mode) or mode & 0o077 or archive.parent.stat().st_mode & 0o077 or archive.is_symlink() or archive.parent.is_symlink() or archive.parent.parent.is_symlink():
+def archive_stat(archive):
+    info = archive.lstat()
+    mode = info.st_mode
+    if not stat.S_ISREG(mode) or mode & 0o077 or archive.parent.stat().st_mode & 0o077 or archive.parent.is_symlink() or archive.parent.parent.is_symlink():
         raise ValueError("backup permissions or file type are unsafe")
+    return info
+def verify(archive, device):
+    archive_stat(archive)
     with gzip.open(archive, "rb") as compressed:
         total = 0
         while True:
@@ -663,10 +673,32 @@ def capture(root, target, device):
             os.fsync(fd)
         finally:
             os.close(fd)
-        verify(target, device)
+def boot_verify(root, target, device):
+    state = root / "var/lib/dkit/first-boot/backup-verified"
+    def fingerprint():
+        info = archive_stat(target)
+        return [hashlib.sha256(device.encode()).hexdigest(), info.st_dev, info.st_ino,
+                info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+    before = fingerprint()
+    try:
+        if json.loads(state.read_text()) == before:
+            return False
+    except (OSError, ValueError):
+        pass
+    verify(target, device)
+    if fingerprint() != before:
+        raise ValueError("backup changed during verification")
+    fd, pending = tempfile.mkstemp(dir=state.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(before, stream)
+        os.replace(pending, state)
+    finally:
+        pathlib.Path(pending).unlink(missing_ok=True)
+    return True
 def main():
     if len(sys.argv) not in (2, 3):
-        print("usage: dkit-backup identity|capture|verify|status [root]", file=sys.stderr)
+        print("usage: dkit-backup identity|capture|boot|verify|status [root]", file=sys.stderr)
         return 2
     action = sys.argv[1]
     root = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "/")
@@ -701,11 +733,15 @@ def main():
     if action == "identity":
         print(device)  # Private machine-readable output; callers must not log it.
         return
-    if action == "capture" and not os.path.lexists(target):
+    if action in ("capture", "boot") and not os.path.lexists(target):
         capture(root, target, device)
-    elif action not in ("capture", "verify"):
+    elif action == "boot":
+        if not boot_verify(root, target, device):
+            return 0
+    elif action in ("capture", "verify"):
+        verify(target, device)
+    else:
         raise ValueError("unknown backup action")
-    verify(target, device)
     print("calibration backup verified")
 try:
     sys.exit(main())
@@ -718,7 +754,7 @@ add x23/usr/local/sbin/dkit-setup "$PROG" '#!/bin/sh
 # grow the file system, save the partitions with IMEI and calibration, hold the
 # kernel packages.
 D=/var/lib/dkit/first-boot
-P=/dev/disk/by-partlabel
+resize=/var/lib/halium/requires-lvm-resize
 
 # apt cannot update the kernel in the boot menu, so it must not update its
 # modules. At the first start Droidian runs apt itself, which locks the package
@@ -736,8 +772,10 @@ hold_kernel() {
 		[ "$n" -lt 15 ] || { echo "kernel package holds remain pending"; return 1; }
 		sleep 2
 	done
-	H="$(apt-mark showhold)" || return 1
-	for k in $K; do printf "%s\n" "$H" | grep -qxF "$k" || return 1; done
+	if [ -n "$missing" ]; then
+		H="$(apt-mark showhold)" || return 1
+		for k in $missing; do printf "%s\n" "$H" | grep -qxF "$k" || return 1; done
+	fi
 	# Refuse conflicting policy instead of executing arbitrary configuration as root.
 	seen=no
 	for f in /etc/flash-bootimage/*.conf; do
@@ -748,7 +786,7 @@ hold_kernel() {
 		done < "$f"
 	done
 	[ "$seen" = yes ] || return 1
-	touch "$D/held"
+	[ -f "$D/held" ] || touch "$D/held"
 }
 
 # modprobe loads the USB Wi-Fi drivers only if depmod has seen them
@@ -764,7 +802,24 @@ flock -n 9 || { echo "another first-boot setup is running"; exit 0; }
 # The defaults in 90_x23.gschema.override only count after this
 [ -e "$D/schemas" ] || { glib-compile-schemas /usr/share/glib-2.0/schemas && touch "$D/schemas"; }
 
+root_geometry() {
+	card="$(cat /sys/class/block/mmcblk0/device/cid)" && [ -n "$card" ] &&
+		[ "$(cat /sys/class/block/mmcblk0/device/type)" = SD ] &&
+		physical_size="$(blockdev --getsize64 "$1")" &&
+		volume_size="$(blockdev --getsize64 /dev/droidian/droidian-rootfs)" &&
+		root_layout="$(stat -f -c "%i:%b:%S" /)" && printf "%s %s %s %s %s\n" "$1" "$card" "$physical_size" "$volume_size" "$root_layout"
+}
+remember_root() {
+	rm -f "$resize" || return 1
+	geometry="$(root_geometry "$PV" 2>/dev/null)" || geometry=""
+	(umask 077; printf "%s\n" "$geometry" > "$D/ready.new") && mv -f "$D/ready.new" "$D/ready"
+}
 grow_root() {
+	if [ ! -e "$resize" ] && [ -s "$D/ready" ] && read -r previous rest < "$D/ready"; then
+		case "$previous" in /dev/mmcblk0p[0-9]*)
+			geometry="$(root_geometry "$previous" 2>/dev/null)" && [ "$geometry" = "$previous $rest" ] && return 0;;
+		esac
+	fi
 	positive() { case "$1" in ""|*[!0-9]*) return 1;; esac; [ "${#1}" -le 18 ] && [ "$1" -gt 0 ]; }
 	PV="$(pvs --noheadings -o pv_name -S vg_name=droidian)" || return 1
 	set -- $PV; [ $# = 1 ] || return 1; PV="$1"
@@ -806,7 +861,7 @@ grow_root() {
 	[ "$blocksize" -le 1048576 ] && [ "$blocks" -le $((bytes / blocksize + 1)) ] || return 1
 	# ext4 metadata may account for up to 5% plus 16 MiB of the LV.
 	if [ $((blocks * blocksize)) -ge $((bytes - bytes / 20 - 16777216)) ]; then
-		rm -f /var/lib/halium/requires-lvm-resize && touch "$D/ready"
+		remember_root
 		return $?
 	fi
 	for g in /usr/lib/systemd/systemd-growfs /lib/systemd/systemd-growfs; do
@@ -816,13 +871,13 @@ grow_root() {
 		positive "$blocks" && positive "$blocksize" || return 1
 		[ "$blocksize" -le 1048576 ] && [ "$blocks" -le $((bytes / blocksize + 1)) ] || return 1
 		[ $((blocks * blocksize)) -ge $((bytes - bytes / 20 - 16777216)) ] || return 1
-		rm -f /var/lib/halium/requires-lvm-resize && touch "$D/ready"
+		remember_root
 		return $?
 	done
 	return 1
 }
 hold_kernel || { rm -f "$D/held"; echo "kernel safeguards remain pending"; }
-/usr/local/sbin/dkit-backup capture || echo "calibration backup remains pending"
+/usr/local/sbin/dkit-backup boot || echo "calibration backup remains pending"
 grow_root || { rm -f "$D/ready"; echo "root growth remains pending"; }
 exit 0'
 

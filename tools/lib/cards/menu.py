@@ -27,15 +27,16 @@ def selector(arguments, backend):
 
 def reader(operation):
     """Explicit reader and profile for a bounded read or inspect; opens no hardware."""
-    prompt = 'Profile: 1 Type 4, 2 EMV, 3 open DESFire, 4 document'
-    choices = {'1': 'type4', '2': 'emv', '3': 'desfire', '4': 'document'}
     if operation == 'read':
-        prompt += ', 5 automatic on the phone'
-        choices['5'] = 'auto'
+        prompt = 'Profile: 1 automatic on the phone, 2 Type 4, 3 EMV, 4 open DESFire, 5 document'
+        choices = {'1': 'auto', '2': 'type4', '3': 'emv', '4': 'desfire', '5': 'document'}
     else:
-        prompt += ', 5 radio identification on the phone'
-        choices['5'] = 'auto'
-    prompt += ', 6 FeliCa, 7 ISO 15693'
+        prompt = ('Inspect public metadata:\n'
+                  '1  Type 4 NDEF application\n2  EMV payment directory\n'
+                  '3  DESFire public metadata\n4  ICAO document access metadata\n'
+                  '5  NFC radio identification on the phone')
+        choices = {'1': 'type4', '2': 'emv', '3': 'desfire', '4': 'document', '5': 'auto'}
+    prompt += ', 6 FeliCa, 7 ISO 15693' if operation == 'read' else '\n6  FeliCa public metadata\n7  ISO 15693 public metadata'
     choices.update({'6': 'felica', '7': 'type5'})
     profile = choose(prompt + ', Enter = back: ', choices)
     if profile is None:
@@ -59,6 +60,8 @@ def reader(operation):
             print('Cancelled before opening a reader.')
             return None
         arguments.append('--allow-state-change')
+        if backend == 'pcsc' and input('Card inserted in a contact slot (not tapped), for optional PIN? Type yes, Enter = no: ').strip().lower() == 'yes':
+            arguments.append('--contact')
     if profile == 'document' and operation == 'read':
         print('Document read saves sensitive personal data in a private capture.')
         if input('Type yes to allow this sensitive read: ').strip().lower() != 'yes':
@@ -80,8 +83,11 @@ def write_tag():
 
 
 def emulation():
-    operation = choose('Emulation: 1 list profiles, 2 show, 3 import, 4 export, 5 create text, '
-                       '6 create URL, 7 activate a listener, 8 public NDEF relay, Enter = back: ',
+    operation = choose('Type 4 NDEF:\n7  emulate a profile on phone NFC\n'
+                       '8  relay public NDEF from Chameleon to phone\n'
+                       '1  list stored profiles\n2  show profile contents\n'
+                       '3  import a profile file\n4  export a profile file\n5  create NDEF text\n'
+                       '6  create NDEF URL\nEnter = back: ',
                        {str(n): str(n) for n in range(1, 9)})
     if operation is None:
         return BACK
@@ -104,7 +110,8 @@ def emulation():
 
 
 def diagnostics():
-    operation = choose('APDU diagnostics: 1 interactive phone session, 2 bounded manual exchange, Enter = back: ',
+    operation = choose('APDU diagnostics:\n1  interactive phone session\n'
+                       '2  send manual APDUs; show response status\nEnter = back: ',
                        {'1': 'phone', '2': 'manual'})
     if operation is None:
         return BACK
@@ -119,8 +126,8 @@ def diagnostics():
 
 
 def capabilities():
-    backend = choose('Readers and capabilities (passive, opens no hardware): '
-                     '1 phone NFC, 2 PC/SC, 3 Chameleon [1]: ',
+    backend = choose('Passive reader capabilities (software and USB inventory):\n'
+                     '1  phone NFC\n2  PC/SC\n3  Chameleon\nReader [1]: ',
                      {'1': 'nfcd', '2': 'pcsc', '3': 'chameleon'}, '1')
     if backend is None:
         return BACK
@@ -128,7 +135,8 @@ def capabilities():
 
 
 def recovery():
-    backend = choose('Recovery: 1 phone NFC, 2 PC/SC reader, 3 Chameleon, 4 PC/SC inventory, Enter = back: ',
+    backend = choose('Inspect or recover reader state:\n1  phone NFC\n2  PC/SC reader\n'
+                     '3  Chameleon\n4  PC/SC lease inventory\nEnter = back: ',
                      {'1': 'nfcd', '2': 'pcsc', '3': 'chameleon', '4': 'inventory'})
     if backend is None:
         return BACK
@@ -153,14 +161,15 @@ def menu():
     while True:
         print('Cards: no active dkit operation. No reader is open until you choose one.')
         print('1  Read a card (automatic on the phone, or a chosen reader and profile)')
-        print('2  Inspect a card (a chosen reader and an explicit profile, limited scope)')
-        print('3  Write an NFC tag (phone Type 2 only)')
-        print('4  Saved cards (list the private captures)')
-        print('5  Emulation (Type 4 profiles and a listener on the phone; the relay is explicit)')
-        print('6  APDU diagnostics (interactive phone session or a bounded manual exchange)')
-        print('7  Readers and capabilities (passive display only)')
-        print('8  Recovery (a chosen reader or the PC/SC inventory)')
-        print('A reader opens only after you confirm. Active operations stop with Ctrl+C; '
+        print('2  Inspect public card metadata')
+        print('3  Write Type 2 NDEF and verify')
+        print('4  List private card captures')
+        print('5  Type 4 profiles, emulation and relay')
+        print('6  APDU diagnostics')
+        print('7  Inspect reader capabilities')
+        print('8  Inspect or recover reader state')
+        print('Selecting an action can open a reader; existing consent prompts still apply. '
+              'Active operations stop with Ctrl+C; '
               'the listener and profile emulation have a finite duration.')
         choice = input('Number, Enter = exit: ').strip()
         if not choice:

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """This phone as another Bluetooth device, for testing your own phone or an app.
 
-  python3 bt-grab.py --menu FOLDER   the questions
-  python3 bt-grab.py COMMAND ...     see lib/bluetooth/cli.py
+  python3 bt-emulate.py --menu FOLDER   the questions
+  python3 bt-emulate.py COMMAND ...     see lib/bluetooth/cli.py
 
 The demonstration shows why a mistaken pairing confirmation is dangerous: this phone takes a harmless
 name, your phone pairs with it, and then gives away what its owner allows. It is counted, and copied
@@ -18,8 +18,8 @@ from lib.bluetooth import cli, menus # pylint: disable=wrong-import-position
 
 def main(args):
     if args[:1] == ['--menu'] and len(args) in (2, 3):
-        return cli.guarded(menus.main, 'bt-grab', *args[1:])
-    return cli.guarded(cli.command, 'bt-grab', args)
+        return cli.guarded(menus.main, 'bt-emulate', *args[1:])
+    return cli.guarded(cli.command, 'bt-emulate', args)
 
 
 if __name__ == '__main__':

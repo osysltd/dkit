@@ -29,6 +29,8 @@ is "migration retains exactly Doctor" "$? $(there)" "0 phone/doctor"
 is "old desktop entry and icon are retired" \
 	"$([ ! -e "$old" ] && [ ! -e "$ICONS_AT/icons/dkit/usb-ports.svg" ] && echo yes)" yes
 has "new entry starts the unprivileged USB view" "^Exec=kgx -- $BIN/dkit doctor usb --wait$" "$new"
+has "USB shortcut describes its inventory result" '^Comment=List USB device identities and port paths$' "$new"
+has "crash shortcut describes its saved-log result" '^Comment=Read saved kernel crash logs$' "$ICONS_AT/applications/dkit-doctor-crash.desktop"
 is "both Doctor launchers belong to the Tools folder" \
 	"$(grep -c 'dkit-doctor.desktop.*dkit-doctor-usb.desktop' "$T/log")" 1
 

@@ -24,7 +24,7 @@ stage_from "$ALL_SRC" $all; is "the same files have the same version" "$(cat "$T
 
 source_copy "$T/src"; cp -r "$T/src" "$T/clean"
 again() { rm -rf "${T:?}/src"; cp -r "$T/clean" "$T/src"; }
-refused() { local out; out="$(stage_from "$T/src" reports crash smart-card nmap)"; is "$1" "$(grep -c "$2" <<< "$out") $(grep -c '^DIE' <<< "$out")" "1 1"; again; }
+refused() { local out; out="$(stage_from "$T/src" reports doctor smart-card nmap)"; is "$1" "$(grep -c "$2" <<< "$out") $(grep -c '^DIE' <<< "$out")" "1 1"; again; }
 stage_from "$T/src" reports; v="$(cat "$T/work/new/version")"
 printf 'native fixture\n' > "$T/src/lib/cards/fixture.so"
 printf 'build-only source\n' > "$T/src/lib/cards/fixture.c"
@@ -54,7 +54,7 @@ rm "$T/src/apps/cards/smart-card.so"; refused "a missing program" "smart-card.sh
 rm "$T/src/lib/session.py"; refused "a missing shared file" "lib/common.sh needs lib/session.py"
 rm "$T/src/lib/cards/cipher.py"; refused "a missing import" "lib/cards/passport.py needs lib.cards.cipher"
 rm "$T/src/lib/cards/__init__.py"; refused "a missing package" "lib/reports/results.py needs lib.cards$"
-rm "$T/src/apps/phone/crash.py"; ln -s /etc/hostname "$T/src/apps/phone/crash.py"; refused "a link beside a tool" "DIE .*crash.py is a link"
+rm "$T/src/apps/phone/doctor.py"; ln -s /etc/hostname "$T/src/apps/phone/doctor.py"; refused "a link beside a tool" "DIE .*doctor.py is a link"
 ln -s /etc/hostname "$T/src/lib/more.sh"; refused "a link in lib" "DIE .*more.sh is a link"
 cp() { return 1; }; is "it cannot be copied" "$(stage_from "$T/src" reports)" "DIE cannot copy the commands"; unset -f cp
 chmod() { return 1; }; is "no rights" "$(stage_from "$T/src" reports)" "DIE cannot set the rights"; unset -f chmod
@@ -76,30 +76,35 @@ is "the Tab key" "$(readlink "$ICONS_AT/bash-completion/completions/dkit") $(rea
 has "the icon starts it by its name" "^Exec=kgx -- $BIN/dkit reports\$" "$ICONS_AT/applications/dkit-reports.desktop"
 drop=(); [ "$(id -u)" != 0 ] || { chmod 755 "$T"; drop=(setpriv --reuid=65534 --clear-groups); }
 is "it runs with nothing else, as a user, from another folder" "$(cd / && "${drop[@]}" env OUT="$T/none" python3 -I -B "$DEST/apps/phone/reports.py" list 2>&1 | cut -c 1-20)" "There are no records"
-installer crash smart-card nmap nmap; is "more tools" "$? $(there)" "0 cards/smart-card network/nmap phone/crash phone/reports"
-has "the service has the path" "^ExecStart=/usr/bin/python3 $DEST/apps/phone/crash.py save\$" "$UNIT"; has "the reader, too" "^Environment=LD_PRELOAD=$DEST/apps/cards/smart-card.so\$" "$SHIM"
+installer doctor smart-card nmap nmap; is "more tools" "$? $(there)" "0 cards/smart-card network/nmap phone/doctor phone/reports"
+has "the service has the path" "^ExecStart=/usr/bin/python3 $DEST/apps/phone/doctor.py crash save\$" "$UNIT"; has "the reader, too" "^Environment=LD_PRELOAD=$DEST/apps/cards/smart-card.so\$" "$SHIM"
 has "settings" "^systemctl enable -q dkit-crash.service" "$T/log"
-has "packages use the normal automatic APT install" "^apt-get -y install --no-install-recommends bash-completion iw less pcscd .* nmap\$" "$T/log"
+has "quick Doctor timer uses a six-hour interval" '^OnUnitInactiveSec=6h$' "$T/sys/etc/systemd/system/dkit-doctor-quick.timer"
+has "full Doctor timer runs daily" '^OnCalendar=daily$' "$T/sys/etc/systemd/system/dkit-doctor-full.timer"
+has "both Doctor timers are enabled" '^systemctl enable -q dkit-doctor-quick.timer dkit-doctor-full.timer$' "$T/log"
+has "the Phosh session starts the Doctor notifier" '^OnlyShowIn=Phosh;$' "$T/sys/etc/xdg/autostart/dkit-doctor-notify.desktop"
+has "packages use the normal automatic APT install" "^apt-get -y install --no-install-recommends bash-completion iw qflipper less e2fsprogs python3-gi pcscd .* nmap\$" "$T/log"
 is "APT installs once without a separate simulation" "$(grep -c '^apt-get .*install' "$T/log")" 1
 installer; is "all tools" "$? $(there | wc -w)" "0 $(wc -w <<< "$SOME")"
 installer --remove; is "removed" "$? $(find "$T/sys" ! -type d | wc -l) $(ls -d "$ICONS_AT/bash-completion" 2>/dev/null)" "0 0 "; is "recordings stay" "$(cat "$T/home/dkit-data/card.bin")" secret
 
-installer reports crash smart-card; echo "# new" >> "$T/src/apps/cards/smart-card.sh"; echo "# new" >> "$T/src/lib/store.py"; echo old > "$SHIM"; echo old > "$UNIT"
-installer nmap; is "the others are updated" "$? $(there) $(tail -qn 1 "$DEST/apps/cards/smart-card.sh" "$DEST/lib/store.py" | paste -sd ' ')" "0 cards/smart-card network/nmap phone/crash phone/reports # new # new"
-has "with their paths" "/apps/cards/smart-card.so\$" "$SHIM"; has "and services" "/apps/phone/crash.py save" "$UNIT"
+installer reports doctor smart-card; echo "# new" >> "$T/src/apps/cards/smart-card.sh"; echo "# new" >> "$T/src/lib/store.py"; echo old > "$SHIM"; echo old > "$UNIT"
+installer nmap; is "the others are updated" "$? $(there) $(tail -qn 1 "$DEST/apps/cards/smart-card.sh" "$DEST/lib/store.py" | paste -sd ' ')" "0 cards/smart-card network/nmap phone/doctor phone/reports # new # new"
+has "with their paths" "/apps/cards/smart-card.so\$" "$SHIM"; has "and services" "/apps/phone/doctor.py crash save" "$UNIT"
 is "but not their settings or packages" "$(grep -cE 'systemctl (--user )?(enable|disable|mask|unmask|start|stop) |udevadm|pcsc-tools' "$T/log")" 0
-mkdir -p "$T/src/apps/wifi"; mv "$T"/src/apps/phone/crash.* "$T/src/apps/wifi/"; installer nmap
-is "a tool in another category is there once" "$? $(there)" "0 cards/smart-card network/nmap phone/reports wifi/crash"; has "its service knows" "/apps/wifi/crash.py save" "$UNIT"
-rm "$T"/src/apps/wifi/crash.*; rmdir "$T/src/apps/wifi"; echo "[Desktop Entry]" > "$ICONS_AT/applications/dkit-mine.desktop"; installer nmap
-is "a tool that is gone from the repository" "$? $(there) $(ls "$UNIT" "$ICONS_AT"/*/dkit-crash.desktop "$ICONS_AT"/icons/dkit/crash.svg 2>/dev/null)" "0 cards/smart-card network/nmap phone/reports "
+mkdir -p "$T/src/apps/wifi"; mv "$T"/src/apps/phone/doctor.* "$T/src/apps/wifi/"; installer nmap
+is "a tool in another category is there once" "$? $(there)" "0 cards/smart-card network/nmap phone/reports wifi/doctor"; has "its service knows" "/apps/wifi/doctor.py crash save" "$UNIT"
+has "the monitor path also survives a Doctor category move" " $DEST/lib/reports/doctor_monitor.py run %i$" "$T/sys/etc/systemd/system/dkit-doctor-check@.service"
+rm "$T"/src/apps/wifi/doctor.*; rmdir "$T/src/apps/wifi"; echo "[Desktop Entry]" > "$ICONS_AT/applications/dkit-mine.desktop"; installer nmap
+is "a tool that is gone from the repository" "$? $(there) $(ls "$UNIT" "$ICONS_AT"/*/dkit-doctor.desktop "$ICONS_AT"/icons/dkit/doctor.svg 2>/dev/null)" "0 cards/smart-card network/nmap phone/reports "
 is "an icon of somebody else stays" "$(cat "$ICONS_AT/applications/dkit-mine.desktop")" "[Desktop Entry]"; is "nothing is left over" "$(left_over)" 0
-again; installer crash; is "it comes back" "$? $(there)" "0 cards/smart-card network/nmap phone/crash phone/reports"
+again; installer doctor; is "it comes back" "$? $(there)" "0 cards/smart-card network/nmap phone/doctor phone/reports"
 
 # --- it does not work: everything stays or comes back
 echo "# newer" >> "$T/src/apps/phone/reports.py"
 unchanged() { # what, message, a fault
 	local before after; before="$(state)"
-	(export "${3:-FAULT=}"; installer doctor reports crash; exit $?); [ $? != 0 ] || is "$1 is noticed" no yes
+	(export "${3:-FAULT=}"; installer doctor reports; exit $?); [ $? != 0 ] || is "$1 is noticed" no yes
 	after="$(state)"; if [ "$before" = "$after" ]; then echo "ok   $1"; else is "$1" changed "as before"; diff <(echo "$before") <(echo "$after"); fi
 	has "$1: message" "$2" "$T/out"
 }
@@ -115,7 +120,7 @@ is "the folder itself is back" "$(tail -n 1 "$DEST/apps/phone/reports.py" | grep
 mv "$DEST" "$T/kept"; mkdir "$DEST.abcdef"; cp -r "$T/kept" "$DEST.abcdef/old"; unchanged "cut off by a power loss" "sudo mv $DEST.abcdef/old $DEST"; rm -r "${DEST:?}.abcdef"; mv "$T/kept" "$DEST"
 rm "$BIN/mon"; echo mine > "$BIN/mon"; unchanged "a command of somebody else" "mon belongs to something else"; rm "$BIN/mon"; ln -s "$DEST/dkit.sh" "$BIN/mon"
 f="$ICONS_AT/bash-completion/completions/dkit"; rm "$f"; echo mine > "$f"; unchanged "a Tab key of somebody else" "completions/dkit belongs to something else"; rm "$f"; installer nmap; is "it is put there again" "$? $(readlink "$f")" "0 $DEST/lib/completion.sh"
-installer nothing; has "unknown tool" "there is no tool nothing" "$T/out"; installer ../phone/crash; has "a path is no tool" "unknown option" "$T/out"; installer mon; has "mon is no tool" "there is no tool mon" "$T/out"
+installer nothing; has "unknown tool" "there is no tool nothing" "$T/out"; installer ../phone/doctor; has "a path is no tool" "unknown option" "$T/out"; installer mon; has "mon is no tool" "there is no tool mon" "$T/out"
 mv "$T/src/apps" "$T/apps"; mkdir "$T/src/apps"; unchanged "an empty repository" "is not complete"; rmdir "$T/src/apps"; mv "$T/apps" "$T/src/apps"
 mkdir -p "$T/sys/run/dkit"; printf 'boot\t%s\nowner\tmanual\n' "$(cat /proc/sys/kernel/random/boot_id)" > "$T/sys/run/dkit/wifi"
 before="$(state)"; installer --remove; is "not removed while Wi-Fi is changed" "$? $([ "$before" = "$(state)" ] && echo same)" "1 same"

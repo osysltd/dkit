@@ -5,7 +5,7 @@
 # this icon or the terminal on the phone can switch it back.
 
 NAME="SSH network"
-COMMENT="Who can reach SSH: only the USB cable, or every network"
+COMMENT="Switch SSH access policy between USB cable only and all networks"
 COLOR="#3d3846"
 ICON='<path d="M34 46l20 18-20 18"/><circle cx="82" cy="64" r="18"/><path d="M64 64h36M82 46c-10 12-10 24 0 36M82 46c10 12 10 24 0 36" stroke-width="5"/>'
 ORDER=182
@@ -48,7 +48,15 @@ Match LocalAddress *,!$USB_IP
 END
 }
 
+app_help() {
+	echo "Use: dkit ssh-network"
+	echo "Switch SSH access policy between the USB cable only and all networks; verify the effective policy."
+	echo "The setting persists after restart. Existing connections stay open."
+	echo "USB-only access is unavailable while a USB adapter occupies the cable port."
+}
+
 run() (
+	case "$#:$1" in 1:--help|1:-h) app_help; return;; esac
 	umask 077
 	mkdir -p "${LOCK%/*}" || stop "Cannot prepare the SSH policy lock."
 	[ ! -L "$LOCK" ] && exec 9>"$LOCK" && flock -n 9 || stop "Another operation owns the SSH policy."

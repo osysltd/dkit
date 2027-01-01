@@ -6,7 +6,7 @@
 # that is running: it shows it as off and cannot stop it any more.
 
 NAME="SSH autostart"
-COMMENT="SSH at the start of Droidian: on or off"
+COMMENT="Enable or disable SSH at boot; keep the running service unchanged"
 COLOR="#3d3846"
 ICON='<path d="M34 46l20 18-20 18M64 84h14"/><path d="M92 34v18M82 40a16 16 0 1 0 20 0"/>'
 ORDER=181
@@ -48,7 +48,14 @@ ssh_autostart_end() { # status, whether the changed link needs restoration; run(
 	return "$code"
 }
 
+app_help() {
+	echo "Use: dkit ssh-autostart"
+	echo "Enable or disable SSH server startup at boot and report the resulting autostart state."
+	echo "The currently running SSH service stays unchanged."
+}
+
 run() {
+	case "$#:$1" in 1:--help|1:-h) app_help; return;; esac
 	local original="" created="" active after code target=/usr/lib/systemd/system/ssh.service
 	local interrupted="" former_hup former_int former_term
 	systemctl is-active -q ssh.service; active=$?

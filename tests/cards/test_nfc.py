@@ -222,9 +222,10 @@ ok('photo', open(artifacts['document_photo'], 'rb').read() == PHOTO)
 if os.name == 'posix': ok('only for the owner', stat.S_IMODE(os.stat(folder).st_mode) == 0o700 and stat.S_IMODE(os.stat(artifacts['document_photo']).st_mode) == 0o600)
 ok('dates', nfc.day('6.8.1969') == nfc.day('690806') == nfc.day('06.08.69') == '690806' and all(refused(nfc.day, x) for x in ('', '691306', '32.01.2000', 'x')))
 APP = {'aid': 'A0000000041010', 'label': 'Mastercard\x1b[2J', 'number': '5555555555554444', 'expiry': '3112', 'records': {}, 'payments': [{'date': '261201', 'shop': 'A\x1bB'}]}
-emv.read_card = lambda send: [APP]
+emv.read_card = lambda send, **kwargs: [APP]
 before = saved(); out = with_input(['n'], nfc.bank_card, None)
-ok('bank card', '555555******4444' in out and '5555555555554444' not in out and '\x1b' not in out and 'until 12/31' in out and saved() == before)
+ok('full bank card terminal view', '5555555555554444' in out and '555555******4444' not in out
+   and '\x1b' not in out and '"expiry": "3112"' in out and saved() == before)
 with_input(['y'], nfc.bank_card, None); new = [n for n in saved() if n not in before]
 manifest = next(os.path.join(T.name, n) for n in new if os.path.basename(n) == 'capture.json')
 captured = nfc.capture.load(manifest)

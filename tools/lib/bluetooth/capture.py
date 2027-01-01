@@ -224,4 +224,4 @@ def judge(run, path, wanted):
     elif not any(t.packets for t in good):
         run.limit('connection_not_followed')
     run.say('Heard: %d packets, %d connections, %d of the devices in the plan' % (count, len(talks), len(good)))
-    run.say('For its encryption: dkit nrf52840 analyze ' + path)
+    run.say('For its encryption: dkit ble-radio analyze ' + path)

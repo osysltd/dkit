@@ -294,7 +294,7 @@ def export(name, form, agreed=False):
         say('  %s: %s' % (words(key), value['value']))
     say('  files: ' + (', '.join('%d %s' % (n, words(k)) for k, n in report['files'].items()) or 'none'))
     say('Not in it: the recordings, their names and places, numbers of cards and addresses of devices. Nothing is sent anywhere.')
-    if not agreed and input('Save it? Type yes: ').strip().lower() != 'yes':
+    if not agreed and input('Save the redacted report? Type yes: ').strip().lower() != 'yes':
         print('Nothing was saved.')
         return None
     text = json.dumps(report, ensure_ascii=False, indent=1) + '\n' if form == 'json' else page(report)
@@ -307,7 +307,9 @@ def export(name, form, agreed=False):
 def menu():
     found = pick()
     show_list(found)
-    say('\nNumber: open it. Two numbers: compare. e and number: export. f: the saved files. t: what the NFC chip can do. Enter: end.')
+    say('\nShow session observations and artifact status, compare recorded results, or export a redacted HTML/JSON report.')
+    print('Number: Session results\nTwo numbers: Compare results\ne NUMBER: Export report\n'
+          'f: Saved captures and dumps\nt: NFC capabilities\nEnter: Exit')
     while True:
         try:
             words_ = input('> ').split()
@@ -319,7 +321,8 @@ def menu():
         try:
             if words_ == ['f']:
                 show_files(None)
-                path = input('\nName of a file to open it, Enter = back: ').strip()
+                print('\nInspect a saved file by its absolute path or a path relative to dkit-data.')
+                path = input('File path (Enter = back): ').strip()
                 if path:
                     show_file(os.path.join(ROOT, path))
                 continue
@@ -332,7 +335,7 @@ def menu():
                 continue
             ids = [found[int(n) - 1]['id'] for n in numbers]
             if 'e' in words_:
-                export(ids[0], 'json' if input('html or json, Enter = html: ').strip() == 'json' else 'html')
+                export(ids[0], 'json' if input('Report format: html or json, Enter = html: ').strip() == 'json' else 'html')
             elif len(ids) == 2:
                 compare(*ids)
             else:
@@ -351,27 +354,28 @@ def main(args):
     if not args:
         return menu()
     day = lambda text: datetime.date.fromisoformat(text).isoformat()
-    p = argparse.ArgumentParser(prog='dkit reports', description='Without a command it shows a menu.')
+    p = argparse.ArgumentParser(prog='dkit reports', description='Inspect saved session results and artifacts. Without a command, open the results menu.')
     sub = p.add_subparsers(dest='command', required=True)
-    c = sub.add_parser('list', help='the records, the newest first')
+    c = sub.add_parser('list', help='list session results, newest first')
     c.add_argument('--domain', choices=session.DOMAINS)
     c.add_argument('--source', help='name of the tool, for example cards')
     c.add_argument('--status', choices=STATES)
     c.add_argument('--since', type=day, metavar='YYYY-MM-DD')
     c.add_argument('--until', type=day, metavar='YYYY-MM-DD')
     c.add_argument('--all', action='store_true', help='not only the newest %d' % NEWEST)
-    c = sub.add_parser('files', help='the saved files with a known format')
-    c.add_argument('--domain', choices=session.DOMAINS)
-    for name, text in (('show', 'one record or file'), ('verify', 'one record, its files are compared with their checksums'), ('import', 'a file as a new record')):
-        sub.add_parser(name, help=text).add_argument('what', metavar='FILE' if name == 'import' else 'ID' if name == 'verify' else 'ID|FILE')
-    c = sub.add_parser('compare', help='two records or two files')
+    for name, text in (('show', 'show observations and artifact status for a record or file'), ('verify', 'verify saved artifact checksums for one session')):
+        sub.add_parser(name, help=text).add_argument('what', metavar='ID' if name == 'verify' else 'ID|FILE')
+    c = sub.add_parser('compare', help='compare observations in two records or two saved files')
     c.add_argument('first')
     c.add_argument('second')
-    c = sub.add_parser('export', help='a record without personal data')
+    c = sub.add_parser('export', help='save a redacted HTML or JSON session report')
     c.add_argument('what', metavar='ID')
     c.add_argument('form', choices=('html', 'json'))
-    c.add_argument('--yes', action='store_true', help='save it without a question')
-    sub.add_parser('capabilities', help='what the NFC chip of the phone can do')
+    c.add_argument('--yes', action='store_true', help='save the report without the confirmation prompt')
+    c = sub.add_parser('files', help='list saved captures and dumps with recognized formats')
+    c.add_argument('--domain', choices=session.DOMAINS)
+    sub.add_parser('import', help='create a session summary from an existing file').add_argument('what', metavar='FILE')
+    sub.add_parser('capabilities', help='inspect NFC backend evidence and software formats')
     o = p.parse_args(args)
     if o.command == 'list':
         show_list(pick(o.domain, o.source, o.status, o.since, o.until, o.all))

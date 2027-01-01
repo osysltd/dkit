@@ -174,11 +174,24 @@ unpacked `drivers` folder.
    the calibration, which both systems share. Do not publish it, and never write the
    copy of one phone to another.
 
-Use `dkit doctor backup` to check the archive after installing dkit.
+On the first start, the installer configures the Phrosh file chooser service to
+render with Cairo because the X23 Android OpenGL driver crashes when drawing
+the chooser. Open a file from Text Editor to check that the mobile **Pick Files**
+dialog appears.
+
+Use `dkit doctor` to check the archive after installing dkit. Use
+`dkit doctor backup` to create a missing calibration backup and save the Boot
+Manager partition snapshot.
 The backup manifest binds its members, lengths and checksums to the verified
 identity of this phone. A missing, corrupt or unverified archive is not a valid
 backup. Preserve it for review; do not overwrite it or restore another phone's
 calibration to make the check pass.
+
+Boot setup verifies and records the existing archive when it first sees it or
+when its file identity or metadata change. Doctor always checks the
+contents, including corruption that has not changed file metadata. Boot setup
+also skips the LVM checks after successful growth while the SD card, partition
+and root filesystem dimensions match and Halium has not requested a resize.
 
 Before `apt upgrade`, verify both kernel package holds and boot-image flash
 suppression with `dkit doctor`. `apt-mark showhold` must list the installed

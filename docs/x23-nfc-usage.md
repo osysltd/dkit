@@ -27,6 +27,12 @@ dkit cards read --backend nfcd --profile type5 --json
 
 The phone backend needs neither a USB serial port nor a PC/SC reader name. In the
 interactive menu, `dkit cards read` uses its built-in reader workflow.
+EMV reading displays all acquired public data. Its
+[optional PIN follow-up](../tools/apps/cards/README.md#optional-emv-pin-follow-up)
+first checks the declared local method; NFC acceptance remains unverified until
+the card replies. Any plaintext PIN attempt over NFC requires explicit radio
+confirmation and hidden input. Enter skips it, and only newly readable data are
+shown after accepted verification.
 
 ### Read and write Type 2 tags
 

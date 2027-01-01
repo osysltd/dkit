@@ -3,7 +3,7 @@
 # of Kismet. Its web page can only be opened on the phone itself.
 
 NAME="Kismet"
-COMMENT="Records Wi-Fi and Bluetooth devices, with a web page"
+COMMENT="Survey Wi-Fi and Bluetooth sources; save Kismet and PCAPNG captures"
 COLOR="#2d6a4f"
 ICON='<circle cx="64" cy="64" r="34"/><circle cx="64" cy="64" r="15"/><path d="M64 64L88 40"/>'
 ORDER=30
@@ -76,7 +76,19 @@ kismet_stop_opener() { # Keep the operation status for the shared Wi-Fi EXIT cle
 	return "$result"
 }
 
+app_help() {
+	cat <<'END'
+Usage: dkit kismet
+Survey IEEE 802.11 and available Bluetooth capture sources in the local web UI.
+Save .kismet and .pcapng recordings in ~/dkit-data; open http://localhost:2501.
+Uses a USB Wi-Fi adapter when available, otherwise the built-in adapter.
+Connected CC2540 sniffers capture Bluetooth LE advertisements, not connections.
+Ctrl+C stops capture and restores the Wi-Fi state changed by dkit.
+END
+}
+
 run() {
+	case "${1:-}" in --help|-h) app_help; return;; esac
 	local dongles n result
 	command -v kismet > /dev/null || stop "Kismet is not installed. Run tools/install.sh again."
 	i="$(external || echo "$WIFI")"
@@ -93,7 +105,7 @@ run() {
 	fi
 	# numbers and not the place on USB: Kismet finds a dongle that was plugged in again
 	for ((n = 0; n < dongles; n++)); do set -- "$@" -c "ticc2540-$n"; done
-	echo "Kismet records Wi-Fi and Bluetooth devices. Its page: http://localhost:2501"
+	echo "Survey Wi-Fi and Bluetooth sources; save Kismet and PCAPNG captures. Web UI: http://localhost:2501"
 	[ "$dongles" = 0 ] || echo "The CC2540 dongle also records the Bluetooth LE advertisements."
 	echo "The first time, choose a user name and a password there. Ctrl+C in this window ends Kismet."
 	id="$(id -u "$OWNER")"

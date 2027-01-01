@@ -232,6 +232,7 @@ def listen(interface, table, state):
         from scapy.layers.bluetooth4LE import BTLE_ADV
         from whad.ble import Scanner
         from whad.device import WhadDevice
+        state['stop'] = threading.Event()
         owner = state['owner']
         state['device'] = initialize(lambda: owner.create(lambda: WhadDevice.create(interface), 40), 'device_create')
         def create():
@@ -240,7 +241,7 @@ def listen(interface, table, state):
         initialize(lambda: owner.call(state['scanner'].start, 10), 'scanner_init')
         table.start = time.monotonic()
         state['ready'] = True
-        for packet in state['scanner'].sniff():
+        for packet in scanner_packets(state['scanner'], state['stop']):
             meta = packet.metadata
             if packet.haslayer(BTLE_ADV) and getattr(meta, 'is_crc_valid', True) is not False:
                 table.add(bytes(packet[BTLE_ADV]), meta.rssi)
@@ -252,8 +253,33 @@ def listen(interface, table, state):
             state['error'] = '%s %s' % (type(e).__name__, e)
 
 
+def scanner_packets(scanner, stopped):
+    """WHAD 1.2.18 Scanner.sniff never exits its outer loop, even after stop.
+
+    Poll the public connector event API with a deadline, accepting both PDU
+    representations: firmware may send advertising reports despite raw support.
+    """
+    from scapy.layers.bluetooth4LE import BTLE_ADV
+    from whad.device.connector import Connector
+    from whad.hub.ble.pdu import BleAdvPduReceived, BleRawPduReceived
+    try:
+        while not stopped.is_set():
+            for message in Connector.sniff(scanner, messages=(BleAdvPduReceived, BleRawPduReceived), timeout=.25):
+                if stopped.is_set():
+                    break
+                packet = message.to_packet()
+                if packet is not None:
+                    if isinstance(message, BleAdvPduReceived) and message.addr_type > 0:
+                        packet.getlayer(BTLE_ADV).TxAdd = 1
+                    yield packet
+    finally:
+        scanner.enable_synchronous(False)
+
+
 def close(state):
     def stop():
+        if 'stop' in state:
+            state['stop'].set()
         if 'scanner' in state:
             return state['scanner'].stop()
         return None

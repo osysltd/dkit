@@ -37,7 +37,7 @@ layout() { # folder with tools and tests: prints what is in the wrong place
 				[ -n "$(find "$path" -name __pycache__ -prune -o -type f -print -quit)" ] || echo "$path is empty"
 			elif [ "$kind" != f ]; then echo "$path is a link or no normal file"
 			elif [[ "$path" =~ ^$apps/([a-z0-9][a-z0-9-]*)\.(sh|py|c|so)$ ]]; then
-				[[ "${BASH_REMATCH[2]}" != @(mon|lists|pm|ch|sc|km|bt|bcap|bcap-sw) ]] || echo "$path has the name of a command"
+				[[ "${BASH_REMATCH[2]}" != @(mon|lists|pm|ch|sc|km|bcap|bcap-sw) ]] || echo "$path has the name of a command"
 				[ -f "${path%.*}.sh" ] || echo "$path belongs to no tool"
 			elif [[ "$path" =~ ^tools/lib/(apps|common|completion|device|wifi)\.sh$|^tools/lib/(__init__|session|store)\.py$ ]]; then :
 			elif [[ "$path" =~ ^$libs/[a-z_][a-z0-9_]*\.py$|^tools/lib/cards/[a-z_][a-z0-9_]*\.(c|so|source-manifest\.json)$|^tools/lib/installer/[a-z_]+\.(sh|py)$|^tools/devices/[a-z0-9_]+\.sh$ ]]; then :
@@ -91,7 +91,8 @@ wrong "tools/apps/four.sh has no place in this layout" "touch tools/apps/four.sh
 wrong "tools/apps/games is no folder of this layout
 tools/apps/games/four.sh has no place in this layout" "mkdir tools/apps/games; touch tools/apps/games/four.sh"
 wrong "tools/apps/phone is empty" "mkdir tools/apps/phone"; wrong "one.sh is there twice" "touch tools/apps/cards/one.sh"; wrong "tools/apps/cards/mon.sh has the name of a command" "touch tools/apps/cards/mon.sh"
-for alias in lists pm ch sc km bt bcap bcap-sw; do
+wrong "" "touch tools/apps/cards/bt.sh" # bt is no longer a launcher alias
+for alias in lists pm ch sc km bcap bcap-sw; do
 	wrong "tools/apps/cards/$alias.sh has the name of a command" "touch tools/apps/cards/$alias.sh"
 done
 wrong "tools/apps/cards/two.py belongs to no tool" "touch tools/apps/cards/two.py"; wrong "tools/apps/cards/two-2.txt has no place in this layout" "touch tools/apps/cards/two-2.txt"

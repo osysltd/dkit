@@ -65,7 +65,7 @@ def show_file(name, only_1k):
 def menu(only_1k):
     files = saved_cards()
     if files:
-        print('Saved cards in %s, the newest first:' % OUT)
+        print('Saved MIFARE Classic and Type 2 images in %s, the newest first:' % OUT)
     else:
         print('There are no saved cards in %s yet. NFC, Chameleon and Proxmark3 save them there.' % OUT)
     for i, (when, name, size) in enumerate(files[:30], 1):
@@ -73,7 +73,7 @@ def menu(only_1k):
     if len(files) > 30:
         print('     and %d older ones' % (len(files) - 30))
     while True:
-        name = input('\nNumber or file, Enter = end: ').strip()
+        name = input('\nInspect image blocks and access conditions: number or file, Enter = end: ').strip()
         if not name:
             return
         if name.isdigit() and 1 <= int(name) <= min(len(files), 30):

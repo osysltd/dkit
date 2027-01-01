@@ -12,12 +12,12 @@ from lib.session import Session, closed
 
 
 def main(arguments=None, client_path=None):
-    parser = argparse.ArgumentParser(prog='dkit proxmark plus')
+    parser = argparse.ArgumentParser(prog='dkit proxmark plus', description='Inspect public MIFARE Plus version metadata or read selected SL3 blocks with supplied sector credentials; save a private capture.')
     parser.add_argument('--port', required=True, help='Explicit local Proxmark serial device')
-    parser.add_argument('--inspect', action='store_true', help='Public GetVersion only; no key or personalization')
+    parser.add_argument('--inspect', action='store_true', help='read public GetVersion metadata without authentication or personalization')
     parser.add_argument('--layout', choices=tuple(plus.LAYOUTS), help='User-declared layout for reading')
-    parser.add_argument('--blocks', help='Block list, e.g. 0-3,8')
-    parser.add_argument('--credentials', help='Private dkit-plus-keys JSON file')
+    parser.add_argument('--blocks', help='explicit SL3 blocks to read, e.g. 0-3,8')
+    parser.add_argument('--credentials', help='private dkit-plus-keys JSON file containing supplied sector credentials')
     parser.add_argument('--seconds', type=float, default=180, help='Total read time limit')
     options = parser.parse_args(arguments)
     inputs = (options.layout, options.blocks, options.credentials)

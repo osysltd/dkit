@@ -29,7 +29,7 @@ or result changes, and this README when the routes change.
 | Recover an installation or diagnose a running phone | [Installation recovery](docs/install.md#if-something-goes-wrong), [Phone troubleshooting](tools/apps/phone/README.md#troubleshooting) |
 | Find a dkit command | [Command reference](docs/commands.md), [dkit tool list](tools/README.md#use) |
 | Wi-Fi and network | [Wi-Fi tools](tools/apps/wifi/README.md), [network tools](tools/apps/network/README.md), [Wi-Fi adapters](drivers/README.md#supported-adapters) |
-| Bluetooth | [Bluetooth tools](tools/apps/bluetooth/README.md), [Doctor Bluetooth](docs/bluetooth-doctor.md), [E104-BT5040U dongle](firmware/e104-bt5040u/README.md) |
+| Bluetooth Lab | [Audit, emulation and BLE radio](tools/apps/bluetooth/README.md), [Doctor Bluetooth](docs/bluetooth-doctor.md), [E104-BT5040U dongle](firmware/e104-bt5040u/README.md) |
 | Built-in NFC on the X23 | [Use the phone NFC](docs/x23-nfc-usage.md), [system NFC stack](system/nfc/README.md), [built-in NFC qualification](docs/x23-nfc-qualification.md) |
 | ChameleonMini | [Use and firmware](firmware/chameleon-mini/README.md), [ChameleonMini qualification](docs/chameleon-qualification.md) |
 | Proxmark3 | [Use, client and firmware](firmware/proxmark3/README.md), [Proxmark3 qualification](docs/proxmark3-qualification.md) |

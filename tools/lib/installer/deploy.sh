@@ -31,7 +31,7 @@ capture_effects() { # declared resources of one app, before any hook can change 
 		for value in $EXTERNAL; do printf 'external %s\n' "$value"; done
 		for value in $SETTINGS; do printf 'setting %s\n' "$value"; done
 		for value in $SERVICES; do printf 'service %s\n' "$value"; done)" || die "cannot read the resources of $t"
-	effects remember-many "$WORK/effects" "$t" <<< "$resources" || die "cannot save the resources of $t"
+	effects remember-many "$WORK/effects" "$t" $GONE_TOOLS <<< "$resources" || die "cannot save the resources of $t"
 }
 
 hook() { # tool, function: runs this function of the tool in the repository if it has one
@@ -191,7 +191,7 @@ prepare_deploy() { # capture original state before the package manager can start
 	effects begin "$WORK/effects" "$DEST" || die "cannot read the installation ownership"
 	capture_desktop
 	icons="$DEPLOYED"
-	if among doctor "$DEPLOYED"; then icons="$icons doctor-usb"; fi
+	if among doctor "$DEPLOYED"; then icons="$icons doctor-usb doctor-crash"; fi
 	for t in $(icon_names); do among "$t" "$icons" || stale="$stale $t"; done
 	save "$BIN/dkit" "$BIN/mon" "$COMPLETIONS/dkit" "$COMPLETIONS/mon"
 	for t in $icons; do save_icon "$t"; done
@@ -204,6 +204,7 @@ prepare_deploy() { # capture original state before the package manager can start
 save_icon() {
 	local SAVED_OWNER="$1"
 	[ "$1" != doctor-usb ] || SAVED_OWNER=doctor
+	[ "$1" != doctor-crash ] || SAVED_OWNER=doctor
 	save "$APPS/dkit-$1.desktop" "$ICONS/$1.svg"
 }
 
@@ -220,6 +221,7 @@ activate_deploy() {
 		(app_load "$SRC" "$t" && icon "$t" "$NAME" "$COMMENT" "$COLOR" "$ICON" "$BIN/dkit $t") || die "cannot write the icon of $t"
 	done
 	if among doctor "$DEPLOYED"; then doctor_usb_icon || die "cannot write the USB ports icon"; fi
+	if among doctor "$DEPLOYED"; then doctor_crash_icon || die "cannot write the Crash logs icon"; fi
 	[ -z "$GONE_TOOLS" ] || effects retire "$WORK/effects" $GONE_TOOLS || die "the retired tools could not be restored"
 }
 
@@ -248,7 +250,7 @@ remove_deployment() { # the same recovery record covers removal, including icons
 	effects begin "$WORK/effects" "$DEST" || die "cannot read the installation ownership"
 	save "$BIN/dkit" "$BIN/mon" "$COMPLETIONS/dkit" "$COMPLETIONS/mon"
 	for t in $DEPLOYED; do save_icon "$t"; done
-	if among doctor "$DEPLOYED"; then save_icon doctor-usb; fi
+	if among doctor "$DEPLOYED"; then save_icon doctor-usb; save_icon doctor-crash; fi
 	for t in $DEPLOYED; do SRC="$DEST" capture_effects "$t"; done
 	printf '%s\n' "$DEPLOYED" > "$WORK/deployed" && touch "$WORK/pending" || die "cannot record the pending removal"
 	CHANGED=yes

@@ -16,12 +16,35 @@ See the [tool list](../../README.md#cards) and the
 ## More about Cards
 
 `dkit cards` opens a passive menu without activating any reader. It shows the current state and
-offers eight actions: read a card, inspect a card, write an NFC tag (phone Type 2 only), saved
-cards, emulation, APDU diagnostics, readers and capabilities, and recovery. Enter at the root
-exits; an empty choice at a sub-prompt steps back; starting an operation is a separate, confirmed
-choice. Ctrl+C stops it; the listener and profile emulation have a finite duration. One parser and
+offers eight actions: read a card, inspect public card metadata, write Type 2 NDEF and verify,
+list private card captures, Type 4 profiles/emulation/relay, APDU diagnostics, inspect reader
+capabilities, and inspect or recover reader state. Enter at the root
+exits; an empty choice at a sub-prompt steps back where no default is shown. Selecting an
+operation can open a reader; existing consent prompts still apply. Ctrl+C stops it; the
+listener and profile emulation have a finite duration. One parser and
 one dispatcher serve the menu and the command line. `dkit cards read` (automatic, phone) opens the
 existing interactive card/APDU workflow, which also writes a Type 2 tag.
+In **Read a card**, profile **1** is automatic reading on the phone, followed by
+**2** Type 4, **3** EMV, **4** open DESFire, **5** document, **6** FeliCa and
+**7** ISO 15693. The inspection menu keeps its separate profile numbering.
+
+Menu rows stay short for phone screens. Inspection names the public protocol scope:
+Type 4 NDEF application, EMV payment directory, DESFire metadata or ICAO document
+access metadata. It saves a private capture. The capture list reports application,
+coverage and read counts. Type 2 writing replaces a URI, text or Wi-Fi NDEF record
+and verifies the readback. Type 4 profiles are stored files; emulation exposes one
+through phone NFC, while the public NDEF relay uses Chameleon as its source reader.
+That submenu shows emulation and relay before the stored-profile utilities;
+its displayed numbers still select the same existing handlers.
+Capabilities are passive software/USB inventory; recovery keeps its existing
+backend-specific consent rules. `dkit cards --help` explains these scopes.
+
+`dkit chameleon --help`, `dkit proxmark --help`, `dkit smart-card --help` and
+`dkit mfdread --help` display usage without opening a reader. Chameleon rows name
+slot import/export, supplied-credential reads, frame capture and device-log export;
+the log is cleared on the device only after saving it on the phone. The Smart card
+menu separates PC/SC reading into a private capture from insertion/removal monitoring
+with `pcsc_scan`. Card dumps inspect saved image bytes and access conditions locally.
 
 `dkit cards capabilities --json` passively queries advertised capabilities without powering
 the chip or starting the daemon. Missing access or dependencies produce an unknown result.
@@ -83,8 +106,74 @@ dkit cards read --backend nfcd --profile desfire --json
 EMV inspection reads only the selected directory (`ppse` by default, or `pse`).
 EMV reading also selects applications and sends GPO, which may change card counters;
 it therefore requires `--allow-state-change` before the reader is opened. The
-new common read command omits optional transaction-history and GET DATA queries;
-the existing dedicated card tools retain those operations.
+read command also requests the available application counter, last-online counter
+and PIN-tries counter with GET DATA, and asks for the log entry if it was not
+advertised in the application data. It then reads the available transaction log.
+This public phase sends no PIN and makes no payment. All advertised log records are requested
+within the shared time, exchange and response-size limits; the default EMV
+exchange limit is 512. Unsupported data objects and refused log reads retain their
+response statuses. A card may expose no transaction history over the selected interface.
+
+In the terminal, both an explicit EMV read and automatic phone reading show the full
+card number, every acquired tag, raw application records, available transaction
+history and any incomplete-read details. Card-controlled text is escaped so it
+cannot issue terminal commands. The history includes the fields the card returns,
+such as date, amount, currency and merchant; amounts and dates retain their original
+encoded values. This output contains sensitive data. `--json` keeps the compact
+machine-readable result; full data remain in the private capture's
+`application_data` artifact. Reports retain their summaries.
+An interrupted automatic phone read also displays and privately saves the data
+already obtained before propagating the interruption.
+
+### Optional EMV PIN follow-up
+
+Interactive EMV reading checks the card's CVM list (`8E`) before offering a local
+PIN step. A PIN-tries counter alone does not establish a supported method.
+Advertised RSA enciphered offline PIN is preferred over plaintext offline PIN;
+online PIN still requires the issuer. A declared method does not prove that the selected interface accepts it or
+that successful verification unlocks transaction history.
+
+For PC/SC, confirm that the card is inserted in a contact slot in the menu, or add
+`--contact` to an EMV read. A PC/SC reader name alone does not identify a contact
+connection. For built-in NFC, an advertised plaintext method is an unverified
+candidate: the tool explains that the PIN would be sent unencrypted over radio
+and requires `yes` before offering one attempt. Declining sends no PIN.
+An advertised enciphered method also requires NFC confirmation, but the PIN is
+encrypted before transmission. NFC acceptance remains unverified until the card replies.
+
+Enciphered PIN uses the locally provisioned `keys/capk.txt` trust store under the
+data directory. The issuer certificate and dedicated PIN-encipherment certificate
+must pass signature/hash, PAN, algorithm, padding and expiry checks before input.
+If no dedicated PIN certificate is present, a valid ICC public-key certificate
+may be used, including validation of its signed static application data. A bad or
+incomplete dedicated certificate never falls back to another key or to plaintext.
+The local CAPK store must be maintained as trusted configuration; this offline
+operation does not fetch current revocation information.
+
+One eight-byte GET CHALLENGE supplies the card nonce. OpenSSL performs standard
+RSA encryption of the EMV PIN block, nonce and fresh random padding. One exact
+VERIFY with qualifier `88` follows; malformed/refused challenges prevent VERIFY.
+The PIN block, challenge operation and encrypted VERIFY are omitted from dkit's
+journal. Secret input is passed to OpenSSL through standard input, never process
+arguments or temporary files; only public keys are staged on disk. Existing
+OpenSSL installation is reused; no new packages are needed. RSA keys of 64..248
+bytes with exponent 3 or 65537 are supported; other formats fail closed.
+
+The public data are shown first. PIN input is hidden; **Enter means no PIN / skip**.
+An incorrect PIN consumes an attempt and may block the PIN. The tool shows the
+available tries, requires another `yes` when fewer than three remain, refuses a
+zero counter, validates 4..12 ASCII digits and never automatically retries VERIFY.
+After acceptance, only inaccessible reads are retried, without a new SELECT or
+GPO that could reset verification state. The subsequent terminal output contains
+only newly readable tags, records and history; it explicitly says when nothing
+new became available. All acquired evidence stays in the private capture.
+
+The automated VERIFY command and PIN block are excluded from dkit's APDU journal,
+including `--full`; only its status and acquisition outcome are retained. The
+same operation deadline includes hidden input and follow-up reads. Use
+`--seconds 120` when more input time is needed. Non-terminal input and `--json`
+never request a PIN. The `--contact` flag is only valid for a non-JSON PC/SC EMV
+read. Chameleon PIN follow-up is not implemented.
 
 ### RSA keys of bank cards
 
@@ -158,7 +247,8 @@ issuer bundle that result stays unverifiable. `--full` additionally saves privat
 wire APDUs, including authentication traffic, only when explicitly requested.
 
 All read profiles share `--seconds 1..120` (default 30, including preparation)
-and `--max-exchanges 1..4096` (default 64), with a 1 MiB aggregate response budget.
+and `--max-exchanges 1..4096` (default 512 for EMV and ISO 15693, otherwise 64),
+with a 1 MiB aggregate response budget.
 `--full` adds a private diagnostic journal. Results are published after resource
 cleanup; a partial capture is not reported as a complete card.
 The interactive reader menu selects the operation, profile, backend and exact
@@ -214,8 +304,9 @@ hardware check.
 
 ## Interactive card applications
 
-- **Bank cards.** What the card shows without a PIN: the number (shortened on the screen), the
-  expiry date and, if the card keeps one, the list of payments.
+- **Bank cards.** The full number, expiry date, acquired fields and raw records,
+  and any readable payment history. The [optional PIN follow-up](#optional-emv-pin-follow-up)
+  displays only additional data after accepted verification.
   Discovery uses SELECT; the separate GPO read phase can update counters or return dynamic
   data even with zero amount. Its declared `dkit-zero-amount-v1` terminal parameters, date and
   fresh terminal random value are retained in the private capture. Visa, Mastercard and Mir
@@ -373,7 +464,9 @@ rights of the big sectors of a 4K card, the right SAK, and Ultralight added.
 
 ## Card key lists
 
-Use `dkit keys` to see the installed lists and `dkit update keys` to refresh them.
+Use `dkit keys` to see the installed lists and `dkit update keys` or
+`dkit keys update` to refresh them. Both update commands run without a prompt
+and return the update's exit status.
 
 | Where | What |
 |---|---|
@@ -390,6 +483,32 @@ with the type, and your own ones, without repeats:
 | Ultralight C | `mfulc_*` | Chameleon |
 | DESFire | `mfdes_*`, `my_mfdes` | Chameleon, and Cards with the NFC reader of the phone |
 | Ultralight AES, MIFARE Plus | `mfulaes_*`, `mfp_*` | Only Proxmark3, where you name the list in the command |
+
+### Dictionaries for Flipper Zero
+
+`dkit keys flipper` writes user dictionaries from the lists that are there, your own
+ones included. It needs no internet and asks nothing. Each key is in a file only once.
+Run it again after an update of the lists.
+
+| Card | Lists | File in `~/dkit-data/keys/flipper` |
+|---|---|---|
+| MIFARE Classic, key A and key B | `mfc_*`, `my_mfc` | `mf_classic_dict_user.nfc` |
+| MIFARE Ultralight C, 3DES | `mfulc_*` | `mf_ultralight_c_dict_user.nfc` |
+| MIFARE Ultralight AES, AES-128 | `mfulaes_*` | `mf_ultralight_aes_dict_user.nfc` |
+| MIFARE Plus SL3, AES-128 | `mfp_*` | `mf_plus_dict_user.nfc` |
+| MIFARE DESFire, AES-128 and 2K3DES | `mfdes_*`, `my_mfdes` | `mf_desfire_dict_user.nfc` |
+
+Copy the files to `nfc/assets` on the SD card of Flipper Zero. This replaces its own user
+dictionary: first add the keys you saved there to `my_mfc.dic`, or to a list such as
+`my_mfulc.dic` or `my_mfp.dic` for the other cards. The official firmware and Momentum
+read only the files for Classic and Ultralight C, Unleashed also those for Ultralight AES
+and Plus. None of the three reads a DESFire dictionary (checked in January 2027).
+
+Flipper Zero reads keys of one length from a file, so keys of another length are left out
+and counted: for DESFire the DES keys of 8 bytes and the 3K3DES keys of 24 bytes, for
+Ultralight C and AES the parts of keys in the `segment` lists. Every run
+writes all five files again and replaces any file with the same name in the folder, so
+keep your own keys in the `my_` lists.
 
 ## Smart-card USB preload
 

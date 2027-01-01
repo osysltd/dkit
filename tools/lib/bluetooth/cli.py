@@ -9,32 +9,34 @@ from lib.bluetooth.problems import DONE, FAILED, STOPPED, Gone, Invalid, Problem
 
 # words: (scenario, transport, backend, what it does, does it need a plan)
 COMMANDS = {
-    'bluetooth': {
-        'classic inventory': ('inventory', 'classic', 'bluez', 'list the services a classic device announces', False),
-        'classic access': ('access', 'classic', 'bluez', 'compare who may use its services with what you expect', True),
-        'classic transact': ('transact', 'classic', 'bluez', 'use services once, with a marker', True),
-        'le inventory': ('inventory', 'le', 'bluez', 'list the values of an LE device', False),
-        'le access': ('access', 'le', 'bluez', 'compare who may read, write or subscribe with what you expect', True),
-        'le transact': ('transact', 'le', 'bluez', 'do operations in an order, also twice', True),
-        'pairing': ('pairing', None, 'bluez', 'pair, reconnect, and forget the device again', False),
-        'capture local': ('capture', 'le', 'bluez', 'record what goes between this phone and its adapter', False),
-        'robustness': ('robustness', None, 'bluez', 'send wrong data to a test device, a limited number of times', True)},
-    'bt-grab': {
-        'classic emulate': ('emulate', 'classic', 'bluez', 'offer real test services as another device', False),
-        'classic permissions': ('permissions', 'classic', 'bluez', 'test the permissions for contacts and messages', True),
-        'classic collect': ('collect', 'classic', 'bluez', 'copy contacts, calls and messages of your own phone', False),
-        'classic pose': ('pose', 'classic', 'bluez', 'the demonstration: a harmless name, and what a phone gives to it', False),
-        'le emulate': ('emulate', 'le', 'bluez', 'offer a test device with made-up values', False)},
-    'nrf52840': {
-        'capture radio': ('capture', 'le', 'whad', 'follow a new connection of two other devices', False),
-        'le inventory': ('inventory', 'le', 'whad', 'list the values of an LE device', False),
-        'le access': ('access', 'le', 'whad', 'compare who may read, write or subscribe with what you expect', True),
-        'le transact': ('transact', 'le', 'whad', 'do operations in an order, also twice', True),
-        'le emulate': ('emulate', 'le', 'whad', 'offer a test device with made-up values', False),
-        'robustness': ('robustness', 'le', 'whad', 'send wrong data to a test device, a limited number of times', True)}}
-SIMPLE = {'capabilities': 'what works here, and why something does not', 'recover': 'take back what an interrupted run has left'}
-OWN = {'nrf52840': {'scan': 'table of the LE devices around', 'analyze': 'how safe was a recorded connection'}} # done by the tool itself
-TIME = {'capture': 'capture_seconds', 'pairing': 'pairing_seconds', 'pose': 'pairing_seconds', 'emulate': 'emulation_seconds', 'robustness': 'campaign_seconds'}
+    'bt-audit': {
+        'le inventory': ('inventory', 'le', 'bluez', 'BLE: enumerate GATT services and accessible values', False),
+        'le access': ('access', 'le', 'bluez', 'BLE: check read/write/subscription access against a policy', True),
+        'le transact': ('transact', 'le', 'bluez', 'BLE: execute ordered/repeated GATT operations from a plan', True),
+        'classic inventory': ('inventory', 'classic', 'bluez', 'Classic: enumerate advertised SDP services', False),
+        'classic access': ('access', 'classic', 'bluez', 'Classic: check profile access against a policy', True),
+        'classic transact': ('transact', 'classic', 'bluez', 'Classic: execute profile operations with test markers', True),
+        'classic permissions': ('permissions', 'classic', 'bluez', 'Classic: verify PBAP/MAP deny/allow permissions', True),
+        'classic collect': ('collect', 'classic', 'bluez', 'Classic: export permitted contacts, call history and messages', False),
+        'pairing': ('pairing', None, 'bluez', 'BLE/Classic: pair, reconnect and remove the test bond', False),
+        'capture local': ('capture', 'le', 'bluez', 'BLE/Classic: save local host/controller HCI traffic as PCAP', False),
+        'robustness': ('robustness', None, 'bluez', 'BLE/Classic: bounded malformed-input campaign from a plan', True)},
+    'bt-emulate': {
+        'le emulate': ('emulate', 'le', 'bluez', 'BLE: emulate a GATT peripheral with synthetic values', False),
+        'le advertise': ('advertise', 'le', 'bluez', 'BLE: one fixed nonconnectable test advertisement, at most 30 seconds', False),
+        'classic pose': ('pose', 'classic', 'bluez', 'Classic: name/class impersonation and PBAP/MAP record counts or export', False),
+        'classic emulate': ('emulate', 'classic', 'bluez', 'Classic: emulate supported profile services for a test client', False)},
+    'ble-radio': {
+        'le inventory': ('inventory', 'le', 'whad', 'BLE: enumerate GATT services and accessible values without pairing', False),
+        'le access': ('access', 'le', 'whad', 'BLE: check unpaired GATT access against a policy', True),
+        'le transact': ('transact', 'le', 'whad', 'BLE: execute ordered/repeated GATT operations from a plan', True),
+        'le emulate': ('emulate', 'le', 'whad', 'BLE: emulate a GATT peripheral with synthetic values', False),
+        'robustness': ('robustness', 'le', 'whad', 'BLE: bounded malformed GATT writes from a plan', True),
+        'capture radio': ('capture', 'le', 'whad', 'BLE: bounded capture of a new connection as PCAP', False)}}
+SIMPLE = {'capabilities': 'show adapter capabilities, readiness and missing prerequisites', 'recover': 'recover adapter state after an interrupted test'}
+OWN = {'ble-radio': {'scan': 'BLE: scan advertisements and observed connection starts',
+                   'analyze': 'inspect BLE PCAP metadata and readable traffic offline'}} # done by the tool itself
+TIME = {'capture': 'capture_seconds', 'pairing': 'pairing_seconds', 'pose': 'pairing_seconds', 'emulate': 'emulation_seconds', 'robustness': 'campaign_seconds', 'advertise': 'advertisement_seconds'}
 
 
 def usage(tool):
@@ -61,21 +63,24 @@ class Parser(argparse.ArgumentParser):
 def parser(tool, words):
     p = Parser(prog='dkit %s %s' % (tool, words), allow_abbrev=False, description=SIMPLE.get(words) or COMMANDS[tool].get(words, ' ' * 4)[3])
     p.add_argument('--json', action='store_true', help='the result as JSON on the output, everything else on the error output')
-    if words in SIMPLE or tool != 'nrf52840':
+    if words in SIMPLE or tool != 'ble-radio':
         p.add_argument('--adapter', metavar='ID', help='the name or address of the adapter, needed if there are several')
     if words in SIMPLE:
         return p
     scenario, transport, backend, _, needs_plan = COMMANDS[tool][words]
     p.add_argument('--plan', metavar='FILE', required=needs_plan, help='what to do and what to expect, as JSON')
     if not needs_plan:
-        if scenario != 'capture' or backend == 'whad':
+        if scenario != 'advertise' and (scenario != 'capture' or backend == 'whad'):
             p.add_argument('--target', metavar='ADDRESS', help='the device. Only your own ones')
-        if transport == 'le' and scenario != 'capture' or transport is None:
+        if transport == 'le' and scenario not in ('capture', 'advertise') or transport is None:
             p.add_argument('--address-type', choices=('public', 'random'), help='of an LE device, as the table shows it')
         if transport is None:
             p.add_argument('--transport', choices=operations.TRANSPORTS, default='le')
         if scenario in ('pose', 'emulate') and transport == 'classic':
             p.add_argument('--name', help='the name this phone shows')
+        if scenario == 'advertise':
+            p.add_argument('--name', help='test name; UTF-8 byte limit depends on the selected profile')
+            p.add_argument('--profile', choices=('synthetic', 'swift-pair'), default=None, help='fixed advertisement format; default synthetic')
         if scenario == 'emulate' and transport == 'classic' or scenario == 'collect':
             p.add_argument('--profile', action='append', metavar='NAME', help='can be there more than once')
         if scenario == 'pairing':
@@ -106,14 +111,16 @@ def plan_of(tool, words, o):
     else:
         transport = transport or o.transport
         target, kind = getattr(o, 'target', None), getattr(o, 'address_type', None)
-        if not target and scenario != 'capture':
+        if not target and scenario not in ('capture', 'advertise'):
             raise Invalid('Which device? --target ADDRESS')
         if transport == 'le' and target and not kind and scenario != 'capture':
             raise Invalid('Is the address of the device public or random? --address-type')
         more = {}
-        if scenario == 'pose' or getattr(o, 'name', None):
+        if scenario == 'pose' or scenario != 'advertise' and getattr(o, 'name', None):
             more['identity'] = {'name': o.name or 'TANK M3 Ultra'}
-        if scenario == 'emulate':
+        if scenario == 'advertise':
+            more['advertisement'] = {'profile': o.profile or 'synthetic', 'name': o.name or 'DKITTEST'}
+        elif scenario == 'emulate':
             more.update({'fixture': menus.demo(target if backend == 'bluez' else None)} if transport == 'le' else {'profiles': o.profile or ['spp', 'opp']})
         elif getattr(o, 'profile', None):
             more['profiles'] = o.profile
@@ -158,7 +165,7 @@ def perform(tool, value, allowed=(), asks=False, folder=None, say=print):
 
 def tell_capabilities(tool, wanted):
     """The rows of what this tool can use"""
-    if tool == 'nrf52840':
+    if tool == 'ble-radio':
         found = None
         runtime = lifecycle.Runtime()
         runtime.lock((scenarios.DONGLE, 'control'))

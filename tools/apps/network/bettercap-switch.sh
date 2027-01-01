@@ -3,7 +3,7 @@
 # ~/dkit-data/bettercap-<time>.log. It is a service, so it outlives the window.
 
 NAME="Bcap on/off"
-COMMENT="Run Bettercap in the background, or stop it"
+COMMENT="Toggle background LAN host discovery; save Bettercap logs"
 COLOR="#613583"
 ICON='<path d="M64 30v32M44 42a32 32 0 1 0 40 0"/>'
 ORDER=130
@@ -11,6 +11,15 @@ PACKAGES="bettercap"
 ROOT=yes
 SERVICES="system:dkit-bettercap.service"
 BSTATE=/run/dkit/bettercap-owner
+
+app_help() {
+	cat <<'END'
+Usage: dkit bettercap-switch
+Toggle background LAN host discovery (net.probe); save logs in ~/dkit-data.
+Starts dkit-bettercap.service when stopped, or stops its verified owned invocation.
+The service survives terminal closure; run this command again to stop it.
+END
+}
 
 bettercap_identity() {
 	local identity config digest
@@ -34,6 +43,7 @@ remove_runtime() { # Only stop the exact invocation and unit configuration this 
 }
 
 run() {
+	case "${1:-}" in --help|-h) app_help; return;; esac
 	local active
 	systemctl is-active -q dkit-bettercap.service; active=$?
 	case "$active" in 0|3|4) ;; *) stop "Cannot query the Bettercap service.";; esac

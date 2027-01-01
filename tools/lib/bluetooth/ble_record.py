@@ -1,4 +1,4 @@
-"""How safe was a recorded Bluetooth LE connection? For the recordings of the tool nrf52840.
+"""Observed security metadata of a recorded Bluetooth LE connection, for BLE Radio.
 
 python3 ble_record.py file.pcap, or a folder to choose from. It shows who connected, with
 which settings, whether encryption started and how the devices were paired. It does not look
