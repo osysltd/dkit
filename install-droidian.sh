@@ -3,7 +3,7 @@
 # Volla OS stays in the internal storage and is not modified.
 #
 # Do NOT run this file by hand: Volla Boot Manager runs it as "_install.sh_".
-# Follow docs/install.md for image preparation and Boot Manager settings.
+# Follow docs/volla-phone-x23.md for image preparation and Boot Manager settings.
 # Back up the SD card first. Deleting a menu entry erases its installation.
 # Boot Manager prepares ut and ut_data. Leave ut_data for drivers.
 # A prepared bundle includes dkit.tar.gz and its manifest in Download.

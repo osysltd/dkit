@@ -238,7 +238,11 @@ def listen(interface, table, state):
         def create():
             state['scanner'] = Scanner(state['device'])
         initialize(lambda: owner.call(create, 20), 'scanner_init')
-        initialize(lambda: owner.call(state['scanner'].start, 10), 'scanner_init')
+        started = initialize(lambda: owner.call(state['scanner'].start, 10), 'scanner_init')
+        if started is False:
+            refused = Unavailable('WHAD initialization failed at scanner_init (refused).', 'whad_scanner_init_refused')
+            refused.stage, refused.failure = 'scanner_init', 'refused'
+            raise refused
         table.start = time.monotonic()
         state['ready'] = True
         for packet in scanner_packets(state['scanner'], state['stop']):

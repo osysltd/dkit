@@ -4,7 +4,7 @@ from unittest.mock import patch
 from fake_bluez import FakeBus, ME, OTHER, PEER, ROOT, SERVICE, Device, Place, Value, connect_to, end, long_uuid, ok, plan, raises
 from lib import session, store
 from lib.bluetooth import att, assessment, bluez_backend, capabilities, capture, cli, gatt, lifecycle, menus, operations, peripheral, port, privileged, radio, scenarios, whad_backend
-from lib.bluetooth.problems import BUSY, DONE, FAILED, INVALID, UNAVAILABLE, Invalid, StorageFailed
+from lib.bluetooth.problems import BUSY, DONE, FAILED, INVALID, UNAVAILABLE, Invalid, StorageFailed, Unavailable
 P = Place(); bus = FakeBus(); bluez_backend.Bus = lambda session=False: bus; lifecycle.runtime_folder = lambda: P.runtime.path
 operations.Pace.next = lambda s: None
 class Input(io.StringIO):
@@ -60,11 +60,16 @@ connect_to(d)
 code, o, e = run('bt-audit', 'capabilities', '--json'); rows = {(r['operation'], r['transport'], r['role']): r for r in json.loads(o)}
 ok(code == 0 and rows['gatt_client_unpaired', 'le', 'client']['ready'] == 'yes' and rows['capture_classic_radio', 'classic', 'observer']['supported'] == 'no' and rows['capture_local_hci', 'both', 'observer']['permission'] == 'root' and all(r['reason'] for r in rows.values() if r['ready'] != 'yes'))
 ok('docs/qualification.md' in run('bt-emulate', 'capabilities')[1]); bus.adapter['Roles'] = ['central']; ok(next(r for r in capabilities.bluez(bus, bluez_backend.adapters(bus)[0]) if r['operation'] == 'gatt_server')['reason'] == 'no_peripheral_role'); bus.adapter['Roles'] = ['central', 'peripheral']
-# Keep later scenarios inert even on a host with WHAD and a connected dongle.
+# Interpreter paths and import availability are separate prerequisites.
 radio.PYTHON = '/none'
 with patch.object(capabilities, 'WHAD', '/none'):
     ok(run('ble-radio', 'capabilities')[0] == 0 and 'whad missing' in run('ble-radio', 'capabilities')[1])
-ok(run('ble-radio', *inventory)[0] == UNAVAILABLE and run('ble-radio', 'capture', 'radio', '--allow', 'payload')[0] == UNAVAILABLE)
+with patch.object(whad_backend, 'library', side_effect=Unavailable('Synthetic missing WHAD.', 'whad_missing')) as missing, \
+     patch.object(whad_backend, 'open_device', side_effect=AssertionError('Negative WHAD case must not acquire a device.')) as unopened:
+    unavailable = run('ble-radio', *inventory)[0]
+    uncaptured = run('ble-radio', 'capture', 'radio', '--allow', 'payload')[0]
+    ok(unavailable == UNAVAILABLE and uncaptured == UNAVAILABLE and missing.called and not unopened.called,
+       (unavailable, uncaptured, missing.call_count, unopened.call_count))
 ok(run('bt-audit', 'recover')[0] == 0); P.runtime.prepare(); open(P.runtime.path + '/journal-%s.json' % ('c' * 32), 'w').write('x'); code, o, e = run('bt-audit', 'recover'); ok(code == FAILED and 'cannot be used' in o, o); os.unlink(P.runtime.path + '/journal-%s.json' % ('c' * 32))
 
 # --- the local recording: a program instead of sudo
@@ -142,24 +147,51 @@ class Far:
         s.written.append((h, v)); [f(h, b'news', indication=False) for f in [G.cb.get(7)] if f and v == b'\1\0']; return True
     def write_command(s, h, v): s.written.append((h, v))
     def disconnect(s): pass
-class Central:
-    def __init__(s, device): s.device = device
-    def start(s): pass
-    stop = start
+class CommandResult: pass
+class Success(CommandResult): pass
+class BLE:
+    def __init__(s, device): s.device, s.hub, s.started = device, device.hub, False
+    def send_command(s, message, keep=None): return s.device.send_command(message, keep=keep)
+    def start(s): s.started = True; return True
+    def stop(s):
+        if not s.started: return True
+        accepted = isinstance(s.send_command('stop'), Success)
+        if accepted: s.started = False
+        return accepted
+class Central(BLE):
+    def stop(s): BLE.stop(s) # WHAD 1.2.18 drops the base return value.
     def connect(s, address, random=False, timeout=0): Central.to = address, random; return Far()
     can_be_central = can_be_peripheral = can_scan = lambda s: True
+    can_send = support_raw_pdu = can_set_bd_address = can_reactive_jam = can_sniff_advertisements = lambda s: True
     can_sniff_new_connection = lambda s: False
 port_order = []; port.hold, port.release, port.keep = (lambda owner: port_order.append('hold')), (lambda owner: port_order.append('release')), (lambda: None) # the real one is in test_port.py
-whad, ble_ = types.ModuleType('whad'), types.ModuleType('whad.ble'); dev = types.ModuleType('whad.device'); ble_.Central, whad.ble = Central, ble_
-dev.WhadDevice = types.SimpleNamespace(create=lambda name: port_order.append('create') or types.SimpleNamespace(close=lambda: port_order.append('close'))); sys.modules.update({'whad': whad, 'whad.ble': ble_, 'whad.device': dev})
+whad, ble_ = types.ModuleType('whad'), types.ModuleType('whad.ble'); dev = types.ModuleType('whad.device'); ble_.Central, ble_.BLE, whad.ble = Central, BLE, ble_
+firmware_info = types.SimpleNamespace(version_str='1.1.6', whad_version=2, fw_author='Romain Cayre', fw_url='https://github.com/whad-team/butterfly')
+def stop_command(message, keep=None):
+    assert message == 'stop'
+    port_order.append('stop')
+    return Success()
+def fake_device(name):
+    port_order.append('create')
+    return types.SimpleNamespace(info=firmware_info, close=lambda: port_order.append('close'), send_command=stop_command,
+                                 hub=types.SimpleNamespace(ble=types.SimpleNamespace(create_stop=lambda: 'stop')))
+dev.WhadDevice = types.SimpleNamespace(create=fake_device)
+helpers, results = types.ModuleType('whad.helpers'), types.ModuleType('whad.hub.generic.cmdresult')
+helpers.message_filter = lambda result: result
+results.CommandResult, results.Success = CommandResult, Success
+sys.modules.update({'whad': whad, 'whad.ble': ble_, 'whad.device': dev,
+                    'whad.helpers': helpers, 'whad.hub.generic.cmdresult': results})
 code, o, e = run('ble-radio', *inventory, '--json'); v = json.loads(o); ok(code == 0 and v['backend'] == 'whad' and v['versions'] == {'whad': '1.2.18', 'mtu': '50'} and v['operations'][0]['size'] == 3 and Central.to == (PEER, False), (code, e, o))
 A = lambda n, how, expected, **m: {'at': at(n), 'access': how, 'state': 'unpaired', 'expected': expected, **m}
 code, o, e = run('ble-radio', 'le', 'access', '--plan', file(plan('access', 'le', 'whad', policy=[A(2, 'read', 'allow'), A(4, 'subscribe', 'allow'), {**A(2, 'read', 'allow'), 'state': 'paired'}])), '--allow', 'pairing', '--json'); v = json.loads(o); ok([(r['verdict'], r['reason']) for r in v['rules']] == [('satisfied', None), ('satisfied', None), ('inconclusive', 'not_supported_by_backend')] and Far.written[-2:] == [(8, b'\1\0'), (8, b'\0\0')], (v['rules'], Far.written))
 for error, found in ((InsufficientAuthenticationError(), ('refused', 'insufficient_authentication')), (GattTimeoutException(), ('timeout', 'no_answer')), (ConnectionLostException(), ('lost', 'connection_lost'))):
     Far.fail = error; code, o, e = run('ble-radio', 'le', 'transact', '--plan', file(plan('transact', 'le', 'whad', operations=[{'method': 'read', 'at': at(2)}])), '--json'); x = json.loads(o)['operations'][0]; ok((x['delivery'], x['error']) == found, (x, found))
 Far.fail = None; c = whad_backend.Client(PEER, False); a = c.attributes()[1]; raises(gatt.NotPossible, c.write_long, a, b'x' * 47); c.write_long(a, b'x' * 48); ok(Far.written[-1] == (5, b'x' * 48)); c.reconnect(); ok(c.generation == 1); c.close()
-ok(whad_backend.abilities() == {'central', 'peripheral', 'scan'})
-ok({(r['ready'], r['reason']) for r in capabilities.whad() if r['supported'] == 'yes'} <= {('no', 'no_dongle')}); rows = {r['operation']: r for r in capabilities.whad({'central', 'scan'})}; ok(rows['gatt_server']['reason'] in ('not_in_firmware',) and rows['gatt_client_paired']['supported'] == 'no')
+ok(whad_backend.abilities() == {'central', 'peripheral', 'scan', 'raw', 'advertise', 'interference', 'connection_probe'})
+with patch.object(capabilities.os.path, 'exists', return_value=True):
+    ok({(r['ready'], r['reason']) for r in capabilities.whad() if r['supported'] == 'yes'} <= {('no', 'no_dongle')})
+    rows = {r['operation']: r for r in capabilities.whad({'central', 'scan'})}
+    ok(rows['gatt_server']['reason'] == 'not_in_firmware' and rows['gatt_client_paired']['supported'] == 'no')
 # the dongle as a test device: the same engine answers, a stranger is disconnected
 class HookReturnValue(Exception): value = property(lambda s: s.args[0])
 class HookReturnGattError(Exception): pass
@@ -173,16 +205,17 @@ class GenericProfile:
         for x in type(s).__dict__.values():
             for c in (vars(x).values() if isinstance(x, PrimaryService) else ()):
                 if isinstance(c, Characteristic): c.value_handle = n; n += 2
-class Peripheral:
-    def __init__(s, device, profile, adv_data, scan_data): s.profile, s.remote_peer, s.conn_handle, s.gone, s.shown = profile, None, 1, [], []; s.mode = 'device'; s.did = []; Peripheral.last = s
+class Peripheral(BLE):
+    def __init__(s, device, profile, adv_data, scan_data): BLE.__init__(s, device); s.profile, s.remote_peer, s.conn_handle, s.gone, s.shown = profile, None, 1, [], []; s.mode = 'device'; s.did = []; Peripheral.last = s
     def disconnect(s, handle): s.gone.append(handle)
-    def stop(s): s.stopped = True; port_order.append('stop'); s.did.append('stop'); return True
+    def send_command(s, message, keep=None): s.stopped = True; s.did.append('stop'); return s.device.send_command(message, keep=keep)
     def enable_peripheral_mode(s, adv_data, scan_data): s.shown.append((adv_data, scan_data)); s.mode = 'device'; return True
     def enable_scan_mode(s, active=False): s.mode = 'listen'; return not active
     def start(s):
         import threading
         s.did.append(s.mode)
-        if s.mode == 'listen' or len(s.shown) > 1: return Peripheral.works
+        s.started = Peripheral.works if s.mode == 'listen' or len(s.shown) > 1 else True
+        if s.mode == 'listen' or len(s.shown) > 1: return s.started
         threading.Thread(target=visit, args=(s,), daemon=True).start(); return True
     works = True
 def hook(f, *a):
@@ -207,7 +240,7 @@ ble_.Peripheral = init_timeout
 code, o, e = run('ble-radio', 'le', 'emulate', '--target', PEER, '--address-type', 'public', '--timeout', '1', '--allow', 'emulation', '--json')
 ok(code == UNAVAILABLE and json.loads(o)['reason'] == 'whad_peripheral_init_timeout' and 'PRIVATE' not in o + e, (code, o, e))
 ble_.Peripheral = Peripheral
-ok(port_order[-4:] == ['hold', 'create', 'release', 'close'] and port_order.count('hold') == port_order.count('release') == port_order.count('close'), port_order) # no connector exists to stop after constructor failure
+ok(port_order[-5:] == ['hold', 'create', 'stop', 'release', 'close'] and port_order.count('hold') == port_order.count('release') == port_order.count('close'), port_order) # owned-device Stop is required even if construction returned no connector
 def busy(name): raise OSError('busy')
 dev.WhadDevice.create = busy; code, o, e = run('ble-radio', *inventory, '--json'); ok(code == UNAVAILABLE and json.loads(o)['reason'] == 'whad_device_create_serial_unavailable', (code, o))
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Wi-Fi, Bluetooth and NFC test tools with icons for a phone with Droidian.
+# Droidian Toolkit installer for Wi-Fi, Bluetooth, NFC and other tools.
 # Run it there, with internet:
 #
 #   sudo bash install.sh               install all tools and their icons
@@ -52,8 +52,6 @@
 # breaks USB devices while the screen is off. Its icon switches it on for longer battery
 # life and off again. --remove restores the recorded original value when still owned.
 #
-# Only test networks, devices and cards you own or are allowed to test.
-
 SRC="$(cd "$(dirname "$0")" && pwd)"
 DEST=/usr/local/lib/dkit
 BIN=/usr/local/bin

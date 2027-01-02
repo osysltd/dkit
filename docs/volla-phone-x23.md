@@ -1,8 +1,12 @@
-# Install Droidian on the Volla Phone X23
+# Droidian installation on the Volla Phone X23
 
 Use this guide to prepare the approved images, install Droidian on the SD card
-with Volla Boot Manager, and recover if installation stops. Keep Volla OS on
-internal storage. Only Volla Boot Manager runs the OS installer.
+of the Volla Phone X23 (`vidofnir`) with Volla Boot Manager, and recover if
+installation stops. Volla OS stays in internal storage. Choose the system in
+the boot menu. Only Volla Boot Manager runs the OS installer.
+
+Tested with Volla OS 16, the Droidian nightly of 2026-11-15 (kernel 5.10.168)
+and a 32 GB SD card.
 
 ## You need
 
@@ -200,7 +204,39 @@ is effective. If Doctor reports missing, conflicting or unverified safeguards,
 do not upgrade until they are resolved. First-boot setup can leave these checks
 pending; a completed login or a marker file does not establish upgrade readiness.
 
-Continue with [dkit installation](../tools/README.md#install).
+If you prepared Droidian with the Windows bundle, follow the
+[SD card instructions](#install-dkit-from-the-sd-card). Otherwise follow the
+[dkit installation guide](../tools/README.md#install).
+
+## Install dkit from the SD card
+
+In Droidian, connect to the internet and check the SD layout.
+
+```sh
+lsblk -o NAME,PATH,RM,FSTYPE,PARTLABEL,MOUNTPOINTS /dev/mmcblk0
+```
+
+Identify the first partition `/dev/mmcblk0p1` by its label `abm_settings` and
+filesystem `ext4`. If it already has a mount point, use that path. Otherwise
+mount it read-only.
+
+```sh
+sudo mkdir -p /mnt/boot-manager
+sudo mount -t ext4 -o ro,noload,nodev,nosuid /dev/mmcblk0p1 /mnt/boot-manager
+```
+
+Run the installer from a terminal in Droidian. Replace `rom0/dkit/tools/install.sh`
+with the path printed in `Download/install-droidian.log` if Boot Manager assigned
+a different entry number. If you mounted the partition yourself, unmount it
+after the command finishes.
+
+```sh
+sudo bash /mnt/boot-manager/rom0/dkit/tools/install.sh
+sudo umount /mnt/boot-manager
+```
+
+After the installation, open **Tools** in the app list or run `dkit`.
+For subsequent updates, see [Update dkit](../tools/README.md#update-dkit).
 
 ## If something goes wrong
 
@@ -245,3 +281,31 @@ entry stops recovery. Use the fresh install
 procedure above when Boot Manager only offers to create a new entry.
 
 To remove Droidian, delete its entry in Volla Boot Manager.
+
+## Known issues
+
+### E104-BT5040U startup can time out
+
+On 2026-12-29, two of about 100 starts with WHAD 1.2.18 on the X23 ended
+with `no_dongle` after five seconds. The next start worked. The failure did not
+recur in the 84 recorded traced starts. Several waits in
+[`whad_backend.py`](../tools/lib/bluetooth/whad_backend.py) share the same timeout,
+so the failing command and cause remain unknown. Interactive inspection
+preserves the existing typed startup diagnostics.
+
+On the next natural failure, retain sanitized startup stage and category, command,
+TX and RX evidence. This issue is closed after the cause is established and a
+permanent regression test verifies the correction.
+
+### USB port release can crash the kernel during a dongle restart
+
+On 2026-12-29 the X23 crashed with `kernel BUG at mm/slub.c:300` in
+`musb_advance_schedule` in the `musb_hdrc` driver. Normal port release attempts
+to retain DTR. A process exit before release can still trigger a reset. After a
+failed stop, the reset and radio state remain unknown. Port and lifetime fixtures
+cover the user-space teardown.
+
+Identify the exact vendor module and configuration, then symbolicate the full
+crash to establish the allocator or lifetime cause. Apply the correction supported
+by that evidence. Closure requires a cause-specific regression, matching module
+ABI and CFI checks, and controlled hardware verification.

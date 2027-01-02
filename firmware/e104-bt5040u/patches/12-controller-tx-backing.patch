@@ -1,0 +1,249 @@
+--- a/src/radio.h
++++ b/src/radio.h
+@@ -25,7 +25,7 @@
+ 		int channel;
+ 		bool ready;
+ 		Protocol protocol;
+-		RadioState state;
++		volatile RadioState state;
+ 
+ 		Prefixes prefixes;
+ 
+@@ -127,6 +127,7 @@
+ 		bool isFilterEnabled();
+ 		bool disableFilter();
+ 
++		bool isEncryptionEnabled();
+ 		RadioState getState();
+ 		bool setState(RadioState state);
+ 
+--- a/src/radio.cpp
++++ b/src/radio.cpp
+@@ -196,6 +196,10 @@
+ 	return true;
+ }
+ 
++
++bool Radio::isEncryptionEnabled() {
++	return this->encryption;
++}
+ 
+ RadioState Radio::getState() {
+ 	return this->state;
+--- a/src/controllers/genericcontroller.h
++++ b/src/controllers/genericcontroller.h
+@@ -50,6 +50,9 @@
+ 
+     GenericAttackStatus attackStatus;
+ 
++    // DMA backing remains owned by this controller through TX END or Stop.
++    alignas(4) uint8_t transmitBuffer[255] = {};
++
+ 	public:
+ 		GenericController(Radio* radio);
+     void start();
+@@ -78,7 +81,7 @@
+     void sendJammingReport(uint32_t timestamp);
+ 		void sendEnergyDetectionReport(uint32_t timestamp, uint8_t value);
+ 
+-    void send(uint8_t* data, size_t size);
++    bool send(uint8_t* data, size_t size);
+ 
+     // Reception callback
+     void onReceive(uint32_t timestamp, uint8_t size, uint8_t *buffer, CrcValue crcValue, uint8_t rssi);
+--- a/src/controllers/genericcontroller.cpp
++++ b/src/controllers/genericcontroller.cpp
+@@ -1,5 +1,6 @@
+ #include "genericcontroller.h"
+ #include "../core.h"
++#include "nrf.h"
+ 
+ GenericController::GenericController(Radio* radio)  : Controller(radio) {
+   uint8_t preamble[] = {0x1A, 0x2B, 0x3C, 0x4D};
+@@ -160,6 +161,9 @@
+ }
+ 
+ void GenericController::setHardwareConfiguration() {
++  if (this->radio->isEncryptionEnabled()) return;
++  this->radio->disableFilter();
++  this->radio->disableAutoTXafterRX();
+   this->radio->setPreamble(this->preamble,this->preambleSize);
+ 	this->radio->setPrefixes();
+   this->radio->setMode(MODE_NORMAL);
+@@ -286,8 +290,23 @@
+   //Core::instance->pushMessageToQueue(new EnergyDetectionReportNotification(timestamp, sample));
+ }
+ 
+-void GenericController::send(uint8_t* data, size_t size) {
+-  this->radio->send(data,size,this->channel, 0x00);
++bool GenericController::send(uint8_t* data, size_t size) {
++  Header header = this->radio->getHeader();
++  size_t extent = this->radio->getExpandPayloadLength();
++  if (data == NULL || size == 0 || size > extent || extent == 0 || extent > sizeof(this->transmitBuffer) ||
++      this->packetSize != extent || this->radio->getPayloadLength() != extent ||
++      header.s0 != 0 || header.length != 0 || header.s1 != 0 || this->radio->getCrc() != NO_CRC ||
++      this->radio->getController() != this || this->radio->getMode() != MODE_NORMAL ||
++      this->radio->getState() != RX || this->radio->isAutoTXafterRXenabled() ||
++      this->radio->isFilterEnabled() || this->radio->isEncryptionEnabled() || NRF_RADIO->STATE == 0) {
++    return false;
++  }
++  this->radio->disable();
++  memset(this->transmitBuffer, 0, sizeof(this->transmitBuffer));
++  memcpy(this->transmitBuffer, data, size);
++  __DMB();
++  this->radio->send(this->transmitBuffer, extent, this->channel, 0x00);
++  return true;
+ }
+ 
+ // Reception callback
+--- a/src/controllers/esbcontroller.h
++++ b/src/controllers/esbcontroller.h
+@@ -72,6 +72,9 @@
+ 		bool unifying;
+ 
+ 		bool stopTransmitting;
++
++    // DMA backing remains owned by this controller through TX END or Stop.
++    alignas(4) uint8_t transmitBuffer[255] = {};
+ 	public:
+ 		ESBController(Radio* radio);
+     void start();
+@@ -123,6 +126,7 @@
+ 		void sendJammingReport(uint32_t timestamp);
+ 
+ 		ESBPacket* buildPseudoPacketFromPayload(uint32_t timestamp, uint8_t size, uint8_t *buffer, CrcValue crcValue, uint8_t rssi);
++    bool isRawTransmissionPending();
+ 		bool send(uint8_t *data, size_t size, int retransmission_count);
+ 
+     // Reception callback
+--- a/src/controllers/esbcontroller.cpp
++++ b/src/controllers/esbcontroller.cpp
+@@ -1,5 +1,6 @@
+ #include "esbcontroller.h"
+ #include "../core.h"
++#include "nrf.h"
+ 
+ ESBController::ESBController(Radio *radio) : Controller(radio) {
+   this->timerModule = Core::instance->getTimerModule();
+@@ -315,6 +316,9 @@
+ }
+ 
+ void ESBController::setPromiscuousConfiguration() {
++  if (this->radio->isEncryptionEnabled()) return;
++  this->radio->disableFilter();
++  this->radio->disableAutoTXafterRX();
+   this->mode = ESB_PROMISCUOUS;
+   uint8_t preamble[] = {0xaa, 0xaa};
+   this->radio->setPreamble(preamble,2);
+@@ -408,6 +412,10 @@
+   this->radio->reload();
+ }
+ 
++bool ESBController::isRawTransmissionPending() {
++    return this->mode == ESB_PROMISCUOUS && !this->sendAcknowledgements && this->radio->getState() == TX;
++}
++
+ bool ESBController::send(uint8_t *data, size_t size, int retransmission_count) {
+     if (this->sendAcknowledgements) {
+       size_t payload_size = (data[6] >> 2);
+@@ -422,11 +430,22 @@
+     }
+     else {
+       if (this->mode == ESB_PROMISCUOUS) {
+-        for (int i=0;i<retransmission_count;i++) {
+-  			     this->radio->send(data,size,this->channel, 0x00);
+-             nrf_delay_us(700);
+-        }
+-        return true;
++          Header header = this->radio->getHeader();
++          if (data == NULL || size == 0 || size > 250 || retransmission_count != 1 ||
++              this->radio->getPayloadLength() != 250 || this->radio->getExpandPayloadLength() != 250 ||
++              header.s0 != 0 || header.length != 0 || header.s1 != 0 || this->radio->getCrc() != NO_CRC ||
++              this->radio->getController() != this || this->radio->getMode() != MODE_NORMAL ||
++              this->radio->getState() != RX || this->radio->isAutoTXafterRXenabled() ||
++              this->radio->isFilterEnabled() || this->radio->isEncryptionEnabled() || NRF_RADIO->STATE == 0) {
++            return false;
++          }
++          this->radio->disable();
++          // Promiscuous hardware reads250 bytes even for a shorter serialized frame.
++          memset(this->transmitBuffer, 0, sizeof(this->transmitBuffer));
++          memcpy(this->transmitBuffer, data, size);
++          __DMB();
++          this->radio->send(this->transmitBuffer, 250, this->channel, 0x00);
++          return true;
+       }
+       else if (this->mode == ESB_FOLLOW) {
+           size_t payload_size = (data[6] >> 2);
+--- a/src/core.cpp
++++ b/src/core.cpp
+@@ -932,6 +932,10 @@
+         /* Start message. */
+         case whad::esb::StartMsg:
+         {
++            if (this->radio->isEncryptionEnabled()) {
++                response = new whad::generic::Error();
++                break;
++            }
+             /* Start our controller in current mode. */
+             this->esbController->start();
+ 
+@@ -958,6 +962,10 @@
+             whad::esb::SendPacketRaw query(esbMsg);
+ 
+             int channel = query.getChannel();
++            if (this->esbController->isRawTransmissionPending() || this->radio->isEncryptionEnabled()) {
++                response = new whad::generic::Error();
++                break;
++            }
+             if (channel >= 0 && channel <= 100) {
+                 this->esbController->setChannel(channel);
+             }
+@@ -1135,6 +1143,10 @@
+         /* Start message. */
+         case whad::unifying::StartMsg:
+         {
++            if (this->radio->isEncryptionEnabled()) {
++                response = new whad::generic::Error();
++                break;
++            }
+             /* Start controller in current mode. */
+             this->esbController->start();
+ 
+@@ -1162,7 +1174,10 @@
+ 
+             /* Check channel. */
+             int channel = query.getChannel();
+-            if (channel >= 0 && channel <= 100) {
++            if (this->esbController->isRawTransmissionPending() || this->radio->isEncryptionEnabled()) {
++                response = new whad::generic::Error();
++            }
++            else if (channel >= 0 && channel <= 100) {
+ 
+                 /* Set controller channel. */
+                 this->esbController->setChannel(channel);
+@@ -1386,8 +1401,12 @@
+         {
+             whad::phy::SendPacket query(msg);
+             whad::phy::Packet packet = query.getPacket();
+-            this->genericController->send(packet.getBytes(), packet.getSize());
+-            response = new whad::generic::Success();
++            if (this->genericController->send(packet.getBytes(), packet.getSize())) {
++                response = new whad::generic::Success();
++            }
++            else {
++                response = new whad::generic::Error();
++            }
+         }
+         break;
+ 
+@@ -1591,6 +1610,10 @@
+ 
+         case whad::phy::StartMsg:
+         {
++            if (this->radio->isEncryptionEnabled()) {
++                response = new whad::generic::Error();
++                break;
++            }
+             this->genericController->start();
+             response = new whad::generic::Success();
+         }

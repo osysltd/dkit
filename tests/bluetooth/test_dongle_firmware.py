@@ -1,5 +1,5 @@
 # firmware/e104-bt5040u/flash.py: how it asks the running firmware for the bootloader, with an imitation of the port
-import hashlib, pathlib, struct, sys, types
+import hashlib, pathlib, shlex, struct, sys, types
 R = pathlib.Path(__file__).resolve().parents[2]; sys.path.insert(0, str(R / 'firmware/e104-bt5040u')); sys.dont_write_bytecode = True
 N, seen, dongle = 0, [], {}
 def ok(condition, what=''):
@@ -40,4 +40,15 @@ init, app = flash.load(*flash.INIT), flash.load(*flash.APP)
 def number(n): return bytes([n]) if n < 128 else bytes([n & 127 | 128]) + number(n >> 7)
 ok(hashlib.sha256(app).digest()[::-1] in init and b'\x38' + number(len(app)) in init, 'the description is for another image')
 stack, start = struct.unpack_from('<II', app); ok(0x20000000 < stack <= 0x20040000 and start & 1 and flash.APP_START < start < flash.APP_START + len(app), (hex(stack), hex(start)))
+# Check the actual setup copy declaration without executing setup, package
+# installation, rm, udev or any command against /opt.
+setup = (R / 'tools/apps/bluetooth/ble-radio.sh').read_text().split('setup() {', 1)[1].split('\n}', 1)[0]
+copies = [shlex.split(line.strip())[1:] for line in setup.replace('\\\n', ' ').splitlines()
+          if line.strip().startswith('cp ')]
+ok(len(copies) == 1, 'one firmware runtime copy contract')
+sources = copies[0][:copies[0].index('/opt/e104-bt5040u/')]
+ok('$firmware/source-manifest.json' in sources and '$firmware/*.json' not in sources,
+   'deliver only the source manifest needed by the packaged-pair validator')
+ok('$firmware/*.py' in sources and (R / 'firmware/e104-bt5040u/firmware_inputs.py').is_file(),
+   'shared runtime validator is included by the existing Python payload glob')
 print(N, 'checks passed')

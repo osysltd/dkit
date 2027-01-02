@@ -1,0 +1,9 @@
+--- a/sound/soc/mediatek/Makefile
++++ b/sound/soc/mediatek/Makefile
+@@ -1,5 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0
+-obj-$(CONFIG_SND_SOC_MEDIATEK) += common/
++obj-y += common/
+ ifneq ($(wildcard $(srctree)/sound/soc/mediatek/mt2701),)
+ obj-$(CONFIG_SND_SOC_MT2701) += mt2701/
+ endif

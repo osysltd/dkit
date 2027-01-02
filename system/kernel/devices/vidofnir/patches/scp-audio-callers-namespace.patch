@@ -1,0 +1,504 @@
+--- a/sound/soc/mediatek/audio_scp/scp_audio_buf.h
++++ b/sound/soc/mediatek/audio_scp/scp_audio_buf.h
+@@ -114,9 +114,9 @@
+ 
+ #endif
+ 
+-void dump_ring_bufinfo(struct RingBuf *buf);
+-int init_ring_buf(struct RingBuf *buf, char *vaaddr, int size);
+-int init_ring_buf_bridge(struct ringbuf_bridge *buf_bridge,
++void scp_dump_ring_bufinfo(struct RingBuf *buf);
++int scp_init_ring_buf(struct RingBuf *buf, char *vaaddr, int size);
++int scp_init_ring_buf_bridge(struct ringbuf_bridge *buf_bridge,
+ 			 unsigned long long paaddr, int size);
+ 
+ /**
+@@ -125,83 +125,83 @@
+  *  get free sapce
+  *  copy buffer from linear buffer/ring buffer
+  */
+-unsigned int RingBuf_getDataCount(const struct RingBuf *RingBuf1);
+-unsigned int RingBuf_getFreeSpace(const struct RingBuf *RingBuf1);
+-void RingBuf_copyToLinear(char *buf, struct RingBuf *RingBuf1,
++unsigned int scp_RingBuf_getDataCount(const struct RingBuf *RingBuf1);
++unsigned int scp_RingBuf_getFreeSpace(const struct RingBuf *RingBuf1);
++void scp_RingBuf_copyToLinear(char *buf, struct RingBuf *RingBuf1,
+ 			  unsigned int count);
+-void RingBuf_copyFromLinear(struct RingBuf *RingBuf1, const char *buf,
++void scp_RingBuf_copyFromLinear(struct RingBuf *RingBuf1, const char *buf,
+ 			    unsigned int count);
+ 
+-int RingBuf_copyFromRingBuf(struct RingBuf *RingBuft, struct RingBuf *RingBufs,
++int scp_RingBuf_copyFromRingBuf(struct RingBuf *RingBuft, struct RingBuf *RingBufs,
+ 			    unsigned int count);
+ 
+ /* direct set value with buffer */
+-void RingBuf_writeDataValue(struct RingBuf *RingBuf1, const char value,
++void scp_RingBuf_writeDataValue(struct RingBuf *RingBuf1, const char value,
+ 			    const unsigned int count);
+ /*
+  * update for write or read pointer , can use by hardware conusme data.
+  */
+-void RingBuf_update_writeptr(struct RingBuf *RingBuf1,
++void scp_RingBuf_update_writeptr(struct RingBuf *RingBuf1,
+ 			     unsigned int count);
+-void RingBuf_update_readptr(struct RingBuf *RingBuf1, unsigned int count);
+-
+-void RingBuf_Bridge_update_writeptr(struct ringbuf_bridge *RingBuf1,
++void scp_RingBuf_update_readptr(struct RingBuf *RingBuf1, unsigned int count);
++
++void scp_RingBuf_Bridge_update_writeptr(struct ringbuf_bridge *RingBuf1,
+ 				    const unsigned int count);
+-void RingBuf_Bridge_update_readptr(struct ringbuf_bridge *RingBuf1,
++void scp_RingBuf_Bridge_update_readptr(struct ringbuf_bridge *RingBuf1,
+ 				   const unsigned int count);
+ 
+ /* clear ring buffer state , including read/write pointer.*/
+-void RingBuf_Reset(struct RingBuf *RingBuf1);
+-void RingBuf_Bridge_Reset(struct ringbuf_bridge *RingBuf1);
++void scp_RingBuf_Reset(struct RingBuf *RingBuf1);
++void scp_RingBuf_Bridge_Reset(struct ringbuf_bridge *RingBuf1);
+ 
+ /* clear ring buffer state , including read/write pointer.*/
+-int RingBuf_Clear(struct RingBuf *RingBuf1);
+-int RingBuf_Bridge_Clear(struct ringbuf_bridge *RingBuf1);
+-
+-bool is_ringbuf_clear(struct RingBuf *ring_buf);
+-bool is_ringbuf_bridge_clear(struct ringbuf_bridge *ring_buf);
++int scp_RingBuf_Clear(struct RingBuf *RingBuf1);
++int scp_RingBuf_Bridge_Clear(struct ringbuf_bridge *RingBuf1);
++
++bool scp_is_ringbuf_clear(struct RingBuf *ring_buf);
++bool scp_is_ringbuf_bridge_clear(struct ringbuf_bridge *ring_buf);
+ 
+ /* check if ringbur read write pointer */
+-void Ringbuf_Bridge_Check(struct ringbuf_bridge *buf_bridge);
++void scp_Ringbuf_Bridge_Check(struct ringbuf_bridge *buf_bridge);
+ /* check if ringbur read write pointer */
+-void Ringbuf_Check(struct RingBuf *RingBuf1);
+-
+-int clear_audiobuffer_hw(struct audio_hw_buffer *audio_hwbuf);
++void scp_Ringbuf_Check(struct RingBuf *RingBuf1);
++
++int scp_clear_audiobuffer_hw(struct audio_hw_buffer *audio_hwbuf);
+ 
+ /* set audio_hw_buffer attribute */
+-int set_audiobuffer_hw(struct audio_hw_buffer *audio_hwbuf, int hw_buffer);
+-int set_audiobuffer_memorytype(struct audio_hw_buffer *audio_hwbuf,
++int scp_set_audiobuffer_hw(struct audio_hw_buffer *audio_hwbuf, int hw_buffer);
++int scp_set_audiobuffer_memorytype(struct audio_hw_buffer *audio_hwbuf,
+ 				       int memory_type);
+-int set_audiobuffer_audio_memiftype(struct audio_hw_buffer *audio_hwbuf,
++int scp_set_audiobuffer_audio_memiftype(struct audio_hw_buffer *audio_hwbuf,
+ 				    int audio_memtype);
+-int set_audiobuffer_audio_irq_num(struct audio_hw_buffer *audio_hwbuf,
++int scp_set_audiobuffer_audio_irq_num(struct audio_hw_buffer *audio_hwbuf,
+ 				  int irq_num);
+ 
+-int sync_ringbuf_readidx(struct RingBuf *task_ring_buf,
++int scp_sync_ringbuf_readidx(struct RingBuf *task_ring_buf,
+ 		    struct ringbuf_bridge *buf_bridge);
+-int sync_ringbuf_writeidx(struct RingBuf *task_ring_buf,
++int scp_sync_ringbuf_writeidx(struct RingBuf *task_ring_buf,
+ 		     struct ringbuf_bridge *buf_bridge);
+-int sync_bridge_ringbuf_readidx(struct ringbuf_bridge *buf_bridge,
++int scp_sync_bridge_ringbuf_readidx(struct ringbuf_bridge *buf_bridge,
+ 			  struct RingBuf *task_ring_buf);
+-int sync_bridge_ringbuf_writeidx(struct ringbuf_bridge *buf_bridge,
++int scp_sync_bridge_ringbuf_writeidx(struct ringbuf_bridge *buf_bridge,
+ 			   struct RingBuf *task_ring_buf);
+ 
+ /* clear audiobuffer related API */
+-int reset_audiobuffer(struct audio_buffer *audio_buf);
+-int reset_audiobuffer_hw(struct audio_hw_buffer *audio_hwbuf);
++int scp_reset_audiobuffer(struct audio_buffer *audio_buf);
++int scp_reset_audiobuffer_hw(struct audio_hw_buffer *audio_hwbuf);
+ 
+ /* dump buffer realted API */
+-void dump_rbuf_bridge(struct ringbuf_bridge *ring_buffer_bridge);
+-void dump_rbuf_bridge_s(const char *appendingstring,
++void scp_dump_rbuf_bridge(struct ringbuf_bridge *ring_buffer_bridge);
++void scp_dump_rbuf_bridge_s(const char *appendingstring,
+ 			struct ringbuf_bridge *ring_buffer_bridge);
+-void dump_rbuf_s(const char *appendingstring,
++void scp_dump_rbuf_s(const char *appendingstring,
+ 		 struct RingBuf *ring_buffer);
+-void dump_rbuf(struct RingBuf *ring_buffer);
+-void dump_buf_attr(struct buf_attr bufattr);
+-void dump_audio_buffer(struct audio_buffer *audio_buf);
+-void dump_audio_hwbuffer(struct audio_hw_buffer *audio_hwbuf);
+-
+-void dump_audio_dsp_dram(struct audio_dsp_dram *dsp_dram);
++void scp_dump_rbuf(struct RingBuf *ring_buffer);
++void scp_dump_buf_attr(struct buf_attr bufattr);
++void scp_dump_audio_buffer(struct audio_buffer *audio_buf);
++void scp_dump_audio_hwbuffer(struct audio_hw_buffer *audio_hwbuf);
++
++void scp_dump_audio_dsp_dram(struct audio_dsp_dram *dsp_dram);
+ 
+ /* linux OS API related */
+ #if defined(__linux__)
+@@ -211,36 +211,36 @@
+ struct audio_dsp_dram;
+ struct snd_dma_buffer;
+ 
+-int snd_dmabuffer_to_audio_ring_buffer_bridge(
++int scp_snd_dmabuffer_to_audio_ring_buffer_bridge(
+ 	struct snd_dma_buffer *dma_buffer,
+ 	struct ringbuf_bridge *audio_ring_buf_brideg);
+ 
+ /* mapping audio reserved fram to snd_dma_buffer */
+-int release_snd_dmabuffer(struct snd_dma_buffer *dma_buffer);
++int scp_release_snd_dmabuffer(struct snd_dma_buffer *dma_buffer);
+ int dram_to_snd_dmabuffer(struct audio_dsp_dram *dsp_dram,
+ 			      struct snd_dma_buffer *dma_buffer);
+ 
+ /* mapping snd_dma_buffer audio buffer fram */
+-int snd_dmabuffer_to_audio_ring_buffer(struct snd_dma_buffer *dma_buffer,
++int scp_snd_dmabuffer_to_audio_ring_buffer(struct snd_dma_buffer *dma_buffer,
+ 				       struct RingBuf *audio_ring_buf);
+ 
+-int set_audiobuffer_threshold(struct audio_hw_buffer *audio_hwbuf,
++int scp_set_audiobuffer_threshold(struct audio_hw_buffer *audio_hwbuf,
+ 			      struct snd_pcm_substream *substream);
+ 
+ /* using afe substream to set audio_hw_buffer */
+-int set_afe_audio_pcmbuf(struct audio_hw_buffer *audio_hwbuf,
++int scp_set_afe_audio_pcmbuf(struct audio_hw_buffer *audio_hwbuf,
+ 			 struct snd_pcm_substream *substream);
+ 
+ /* set audio buffer by substream and snd_pcm_params */
+-int set_audiobuffer_attribute(struct audio_hw_buffer *audio_buf,
++int scp_set_audiobuffer_attribute(struct audio_hw_buffer *audio_buf,
+ 			      struct snd_pcm_substream *substream,
+ 			      struct snd_pcm_hw_params *params,
+ 			      int direction);
+ 
+-void RingBuf_copyFromUserLinear(struct RingBuf *RingBuf1, void __user *buf,
++void scp_RingBuf_copyFromUserLinear(struct RingBuf *RingBuf1, void __user *buf,
+ 				unsigned int count);
+ 
+-void ringbuf_copyto_user_linear(void __user *buf, struct RingBuf *RingBuf1,
++void scp_ringbuf_copyto_user_linear(void __user *buf, struct RingBuf *RingBuf1,
+ 			  unsigned int count);
+ #endif
+ 
+--- a/sound/soc/mediatek/audio_scp/mtk-scp-audio-mem-control.c
++++ b/sound/soc/mediatek/audio_scp/mtk-scp-audio-mem-control.c
+@@ -193,8 +193,8 @@
+ 	taskbase->ring_share_buf.vir_addr = (char *)vaddr;
+ 	taskbase->ring_share_buf.size = size;
+ 
+-	init_ring_buf(ring_buf, (char *)vaddr, size);
+-	init_ring_buf_bridge(buf_bridge, (unsigned long long)paddr, size);
++	scp_init_ring_buf(ring_buf, (char *)vaddr, size);
++	scp_init_ring_buf_bridge(buf_bridge, (unsigned long long)paddr, size);
+ 
+ 	return 0;
+ }
+@@ -217,8 +217,8 @@
+ 	if (ring_buf->pBufBase != NULL) {
+ 		gen_pool_free(genpool, (unsigned long)ring_buf->pBufBase,
+ 		ring_buf->bufLen);
+-		RingBuf_Bridge_Clear(buf_bridge);
+-		RingBuf_Clear(ring_buf);
++		scp_RingBuf_Bridge_Clear(buf_bridge);
++		scp_RingBuf_Clear(ring_buf);
+ 	} else
+ 		pr_info("%s ring_buf->pBufBase = null\n", __func__);
+ 
+--- a/sound/soc/mediatek/audio_scp/mtk-scp-audio-pcm.c
++++ b/sound/soc/mediatek/audio_scp/mtk-scp-audio-pcm.c
+@@ -319,7 +319,7 @@
+ 		return -1;
+ 	}
+ 
+-	ret = set_afe_audio_pcmbuf(audio_hwbuf, substream);
++	ret = scp_set_afe_audio_pcmbuf(audio_hwbuf, substream);
+ 	if (ret < 0) {
+ 		pr_info("set_afe_audio_pcmbuf fail\n");
+ 		return -1;
+@@ -330,13 +330,13 @@
+ 	audio_hwbuf->audio_memiftype = dai->id;
+ 	audio_hwbuf->memory_type = get_audio_mem_type(substream);
+ 
+-	ret = set_audiobuffer_threshold(audio_hwbuf, substream);
++	ret = scp_set_audiobuffer_threshold(audio_hwbuf, substream);
+ 	if (ret < 0) {
+ 		pr_info("set_audiobuffer_threshold fail\n");
+ 		return -1;
+ 	}
+ 
+-	ret = set_audiobuffer_attribute(
++	ret = scp_set_audiobuffer_attribute(
+ 		audio_hwbuf,
+ 		substream, params,
+ 		scp_audio_get_pcmdir(substream->stream, *audio_hwbuf));
+@@ -746,9 +746,9 @@
+ 		return -1;
+ 	}
+ 
+-	reset_audiobuffer_hw(&task_base->share_hw_buf);
+-	reset_audiobuffer_hw(&task_base->temp_work_buf);
+-	RingBuf_Reset(&task_base->ring_buf);
++	scp_reset_audiobuffer_hw(&task_base->share_hw_buf);
++	scp_reset_audiobuffer_hw(&task_base->temp_work_buf);
++	scp_RingBuf_Reset(&task_base->ring_buf);
+ 
+ 	scp_audio->request_dram_resource(scp_audio->dev);
+ 
+@@ -757,7 +757,7 @@
+ 		ret = scp_audio_free_sharemem_ring(task_base,
+ 						   scp_audio->genpool);
+ 		if (!ret)
+-			release_snd_dmabuffer(&substream->dma_buffer);
++			scp_release_snd_dmabuffer(&substream->dma_buffer);
+ 	}
+ 	if (ret < 0) {
+ 		pr_warn("%s err\n", __func__);
+@@ -782,15 +782,15 @@
+ 					&substream->dma_buffer);
+ 	if (ret < 0)
+ 		goto error;
+-	ret = set_audiobuffer_hw(&task_base->share_hw_buf,
++	ret = scp_set_audiobuffer_hw(&task_base->share_hw_buf,
+ 				 SCP_BUFFER_SHARE_MEM);
+ 	if (ret < 0)
+ 		goto error;
+-	ret = set_audiobuffer_memorytype(&task_base->share_hw_buf,
++	ret = scp_set_audiobuffer_memorytype(&task_base->share_hw_buf,
+ 					 MEMORY_DRAM);
+ 	if (ret < 0)
+ 		goto error;
+-	ret = set_audiobuffer_attribute(&task_base->share_hw_buf,
++	ret = scp_set_audiobuffer_attribute(&task_base->share_hw_buf,
+ 					substream,
+ 					params,
+ 					scp_audio_get_pcmdir(substream->stream,
+@@ -806,7 +806,7 @@
+ 	       sizeof(struct audio_hw_buffer));
+ 
+ #ifdef DEBUG_VERBOSE
+-	dump_rbuf_s(__func__, &task_base->ring_buf);
++	scp_dump_rbuf_s(__func__, &task_base->ring_buf);
+ #endif
+ 
+ 	/* send to task with hw_param information , buffer and pcm attribute */
+@@ -855,11 +855,11 @@
+ 		ret = scp_audio_free_sharemem_ring(task_base,
+ 						   scp_audio->genpool);
+ 		if (!ret)
+-			release_snd_dmabuffer(&substream->dma_buffer);
++			scp_release_snd_dmabuffer(&substream->dma_buffer);
+ 	}
+ 
+ 	/* reset buf setting */
+-	ret = reset_audiobuffer_hw(&task_base->share_hw_buf);
++	ret = scp_reset_audiobuffer_hw(&task_base->share_hw_buf);
+ 
+ 	scp_audio->release_dram_resource(scp_audio->dev);
+ 
+@@ -891,13 +891,13 @@
+ 	if (substream->runtime->stop_threshold == ~(0U))
+ 		substream->runtime->stop_threshold = ULONG_MAX;
+ 
+-	clear_audiobuffer_hw(hw_buf);
+-	RingBuf_Reset(&task_base->ring_buf);
+-	RingBuf_Bridge_Reset(&hw_buf->aud_buffer.buf_bridge);
+-	RingBuf_Bridge_Reset(
++	scp_clear_audiobuffer_hw(hw_buf);
++	scp_RingBuf_Reset(&task_base->ring_buf);
++	scp_RingBuf_Bridge_Reset(&hw_buf->aud_buffer.buf_bridge);
++	scp_RingBuf_Bridge_Reset(
+ 		&task_base->temp_work_buf.aud_buffer.buf_bridge);
+ 
+-	ret = set_audiobuffer_threshold(hw_buf, substream);
++	ret = scp_set_audiobuffer_threshold(hw_buf, substream);
+ 	if (ret < 0)
+ 		pr_warn("%s set_audiobuffer_attribute err\n", __func__);
+ 
+@@ -1009,8 +1009,8 @@
+ 	const char *task_name = get_taskname_by_daiid(id);
+ 
+ #ifdef DEBUG_VERBOSE
+-	dump_rbuf_s(__func__, &task_base->ring_buf);
+-	dump_rbuf_bridge_s(__func__,
++	scp_dump_rbuf_s(__func__, &task_base->ring_buf);
++	scp_dump_rbuf_bridge_s(__func__,
+ 			   &task_base->share_hw_buf.aud_buffer.buf_bridge);
+ #endif
+ 
+@@ -1021,24 +1021,24 @@
+ 		return -1;
+ 	}
+ 
+-	Ringbuf_Check(ringbuf);
+-	Ringbuf_Bridge_Check(
++	scp_Ringbuf_Check(ringbuf);
++	scp_Ringbuf_Bridge_Check(
+ 		&task_base->share_hw_buf.aud_buffer.buf_bridge);
+ 
+ 	spin_lock_irqsave(ringbuf_lock, flags);
+-	availsize = RingBuf_getFreeSpace(ringbuf);
++	availsize = scp_RingBuf_getFreeSpace(ringbuf);
+ 	spin_unlock_irqrestore(ringbuf_lock, flags);
+ 	if (availsize < copy_size) {
+ 		pr_info("%s, id = %d, fail copy_size = %d availsize = %d\n",
+-			__func__, id, copy_size, RingBuf_getFreeSpace(ringbuf));
+-		dump_rbuf_s("check dlcopy", &task_base->ring_buf);
+-		dump_rbuf_bridge_s("check dlcopy",
++			__func__, id, copy_size, scp_RingBuf_getFreeSpace(ringbuf));
++		scp_dump_rbuf_s("check dlcopy", &task_base->ring_buf);
++		scp_dump_rbuf_bridge_s("check dlcopy",
+ 			   &task_base->share_hw_buf.aud_buffer.buf_bridge);
+ 		return -1;
+ 	}
+ 
+-	RingBuf_copyFromUserLinear(ringbuf, buf, copy_size);
+-	RingBuf_Bridge_update_writeptr(buf_bridge, copy_size);
++	scp_RingBuf_copyFromUserLinear(ringbuf, buf, copy_size);
++	scp_RingBuf_Bridge_update_writeptr(buf_bridge, copy_size);
+ 
+ 	/* send audio_hw_buffer to SCP side*/
+ 	ipi_audio_buf = (void *)task_base->msg_atod_share_buf.va_addr;
+@@ -1056,7 +1056,7 @@
+ 			(char *)&task_base->msg_atod_share_buf.phy_addr);
+ 
+ #ifdef DEBUG_VERBOSE
+-	dump_rbuf_s(__func__, ringbuf);
++	scp_dump_rbuf_s(__func__, ringbuf);
+ #endif
+ 
+ 	return ret;
+@@ -1077,28 +1077,28 @@
+ 	spinlock_t *ringbuf_lock = &task_base->ringbuf_lock;
+ 
+ #ifdef DEBUG_VERBOSE
+-	dump_rbuf_s(__func__, &task_base->ring_buf);
+-	dump_rbuf_bridge_s(__func__,
++	scp_dump_rbuf_s(__func__, &task_base->ring_buf);
++	scp_dump_rbuf_bridge_s(__func__,
+ 			   &task_base->share_hw_buf.aud_buffer.buf_bridge);
+ #endif
+-	Ringbuf_Check(&task_base->ring_buf);
+-	Ringbuf_Bridge_Check(
++	scp_Ringbuf_Check(&task_base->ring_buf);
++	scp_Ringbuf_Bridge_Check(
+ 			&task_base->share_hw_buf.aud_buffer.buf_bridge);
+ 
+ 	spin_lock_irqsave(ringbuf_lock, flags);
+-	availsize = RingBuf_getDataCount(ringbuf);
++	availsize = scp_RingBuf_getDataCount(ringbuf);
+ 	spin_unlock_irqrestore(ringbuf_lock, flags);
+ 
+ 	if (availsize < copy_size) {
+ 		pr_info("%s fail copy_size = %d availsize = %d\n", __func__,
+-			copy_size, RingBuf_getFreeSpace(ringbuf));
++			copy_size, scp_RingBuf_getFreeSpace(ringbuf));
+ 		return -1;
+ 	}
+ 
+ 	/* get audio_buffer from ring buffer */
+-	ringbuf_copyto_user_linear(buf, &task_base->ring_buf, copy_size);
++	scp_ringbuf_copyto_user_linear(buf, &task_base->ring_buf, copy_size);
+ 	spin_lock_irqsave(ringbuf_lock, flags);
+-	sync_bridge_ringbuf_readidx(&task_base->share_hw_buf.aud_buffer.buf_bridge,
++	scp_sync_bridge_ringbuf_readidx(&task_base->share_hw_buf.aud_buffer.buf_bridge,
+ 				    &task_base->ring_buf);
+ 	spin_unlock_irqrestore(ringbuf_lock, flags);
+ 
+@@ -1112,9 +1112,9 @@
+ 			(char *)&task_base->msg_atod_share_buf.phy_addr);
+ 
+ #ifdef DEBUG_VERBOSE
+-	dump_rbuf_bridge_s("1 mtk_scp_audio_ul_handler",
++	scp_dump_rbuf_bridge_s("1 mtk_scp_audio_ul_handler",
+ 				&task_base->share_hw_buf.aud_buffer.buf_bridge);
+-	dump_rbuf_s("1 mtk_scp_audio_ul_handler",
++	scp_dump_rbuf_s("1 mtk_scp_audio_ul_handler",
+ 				&task_base->ring_buf);
+ #endif
+ 	return ret;
+@@ -1183,7 +1183,7 @@
+ 	/* reset message */
+ 	if (ipi_msg && ipi_msg->param2 == SCP_DL_CONSUME_RESET) {
+ 		pr_info("%s() %s scp audio reset\n", __func__, task_name);
+-		RingBuf_Reset(&task_base->ring_buf);
++		scp_RingBuf_Reset(&task_base->ring_buf);
+ 		snd_pcm_period_elapsed(task_base->substream);
+ 		return true;
+ 	}
+@@ -1247,18 +1247,18 @@
+ 	task_base->share_hw_buf.aud_buffer.buf_bridge.pRead =
+ 		task_base->temp_work_buf.aud_buffer.buf_bridge.pRead;
+ #ifdef DEBUG_VERBOSE_IRQ
+-	dump_rbuf_s("dl_consume before sync", &task_base->ring_buf);
+-	dump_rbuf_bridge_s("dl_consume before sync",
++	scp_dump_rbuf_s("dl_consume before sync", &task_base->ring_buf);
++	scp_dump_rbuf_bridge_s("dl_consume before sync",
+ 			   &task_base->share_hw_buf.aud_buffer.buf_bridge);
+ #endif
+-	sync_ringbuf_readidx(
++	scp_sync_ringbuf_readidx(
+ 		&task_base->ring_buf,
+ 		&task_base->share_hw_buf.aud_buffer.buf_bridge);
+ 
+ 	spin_unlock_irqrestore(ringbuf_lock, flags);
+ 
+ #ifdef DEBUG_VERBOSE_IRQ
+-	dump_rbuf_s("dl_consume after sync", &task_base->ring_buf);
++	scp_dump_rbuf_s("dl_consume after sync", &task_base->ring_buf);
+ #endif
+ 	/* notify subsream */
+ 	snd_pcm_period_elapsed(task_base->substream);
+@@ -1325,7 +1325,7 @@
+ 
+ 	if (ipi_msg && ipi_msg->param2 == SCP_UL_READ_RESET) {
+ 		spin_lock_irqsave(ringbuf_lock, flags);
+-		RingBuf_Reset(&task_base->ring_buf);
++		scp_RingBuf_Reset(&task_base->ring_buf);
+ 		/* set buf size full to trigger pcm_read */
+ 		task_base->ring_buf.datacount = task_base->ring_buf.bufLen;
+ 		spin_unlock_irqrestore(ringbuf_lock, flags);
+@@ -1343,19 +1343,19 @@
+ 	task_base->share_hw_buf.aud_buffer.buf_bridge.pWrite =
+ 		(task_base->temp_work_buf.aud_buffer.buf_bridge.pWrite);
+ #ifdef DEBUG_VERBOSE
+-	dump_rbuf_bridge_s(__func__,
++	scp_dump_rbuf_bridge_s(__func__,
+ 			   &task_base->temp_work_buf.aud_buffer.buf_bridge);
+-	dump_rbuf_bridge_s(__func__,
++	scp_dump_rbuf_bridge_s(__func__,
+ 			   &task_base->share_hw_buf.aud_buffer.buf_bridge);
+ #endif
+ 
+ 	spin_lock_irqsave(ringbuf_lock, flags);
+-	sync_ringbuf_writeidx(&task_base->ring_buf,
++	scp_sync_ringbuf_writeidx(&task_base->ring_buf,
+ 			      &task_base->share_hw_buf.aud_buffer.buf_bridge);
+ 	spin_unlock_irqrestore(ringbuf_lock, flags);
+ 
+ #ifdef DEBUG_VERBOSE
+-	dump_rbuf_s(__func__, &task_base->ring_buf);
++	scp_dump_rbuf_s(__func__, &task_base->ring_buf);
+ #endif
+ 
+ 	/* notify subsream */
+@@ -1443,7 +1443,7 @@
+ 		return 0;
+ 	}
+ #ifdef DEBUG_VERBOSE
+-	dump_rbuf_s(__func__, &task_base->ring_buf);
++	scp_dump_rbuf_s(__func__, &task_base->ring_buf);
+ #endif
+ 
+ 	ptr_bytes = task_base->ring_buf.pWrite - task_base->ring_buf.pBufBase;
+@@ -1468,7 +1468,7 @@
+ 		return 0;
+ 	}
+ #ifdef DEBUG_VERBOSE
+-	dump_rbuf_s("-mtk_scphw_pcm_pointer_dl", &task_base->ring_buf);
++	scp_dump_rbuf_s("-mtk_scphw_pcm_pointer_dl", &task_base->ring_buf);
+ #endif
+ 
+ 	/* handle for underflow */

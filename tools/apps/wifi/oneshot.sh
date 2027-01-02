@@ -23,7 +23,7 @@ setup() {
 
 run() {
 	i="$(external || echo "$WIFI")"
-	echo "WPS test in normal Wi-Fi mode on $i. Choose only a router you own."
+	echo "WPS test in normal Wi-Fi mode on $i."
 	echo "  1  Pixie Dust"
 	echo "  2  all PINs one after another, takes hours"
 	m="$(ask "Enter = 1: ")"

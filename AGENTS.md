@@ -42,6 +42,14 @@ For compatibility/clarity, compare local (keep ownership/data) vs cross-consumer
 - Ask only for necessary decisions, user-only input, or missing authority (deps+consequences). Reuse in-scope approvals; silence/delays/blockers ≠ permission. Keep doing independent work while waiting; resume when cleared.
 - Run until verified, stopped by user, or no authorized step left. Per blocker: remaining, cause, unblock, next action (safety blocks follow Authority). Reply in user's language (risks, blockers, results).
 
+### Minimal operations and reuse
+
+- Choose the shortest safe path that meets all requirements. Omit any step whose removal preserves the required result, evidence, safety, atomicity and recovery.
+- Reuse valid inputs, artifacts, sessions and verification results across phases and agents. Minimize transfers, writes, privileged operations and user interactions.
+- Before adding an intermediate step, identify the concrete failure it prevents or requirement it satisfies and why a simpler path is insufficient. Do not invent extra requirements.
+- Transfer files directly to the destination when safe. For atomic file publication, stage once on the destination filesystem, verify the staged file and rename it into place. Preserve existing data and required approvals.
+- Before repeating work, identify what invalidated the previous result or what distinct evidence the repeat will provide. Verify each property once at the relevant boundary. Keep all explicitly required checks, including independent review, post-write readback where required and installed-version verification.
+
 ### Parallel execution and work packages
 
 - Multi-step: finite reqs (ID, acceptance, deps); keep IDs; add only for user changes or confirmed defects. Ordered packages.
@@ -63,6 +71,7 @@ For compatibility/clarity, compare local (keep ownership/data) vs cross-consumer
 
 - [OS installer](install-droidian.sh): Boot Manager + first boot. [Drivers](drivers/): kernel modules/builds. [toolchain](drivers/toolchain/): kernel/compiler inputs. [Firmware](firmware/): peripheral pkgs.
 - `system/<component>/`: services/libs (manifest, patches, build scripts, pkgs); `system/nfc/` owns phone NFC. Shared verify/download: [build](build/README.md), not toolchains.
+- `system/kernel/` owns the common host kernel recipe; `system/kernel/devices/<codename>/` owns each device's source manifest, patches, configuration and runtime files. Keep stock driver binaries and their toolchain pins separate from custom kernel outputs.
 - [tools installer](tools/install.sh): deploy/removal. [launcher](tools/dkit.sh): dispatch/privileges.
 - [apps](tools/apps/), [lib](tools/lib/), [device profiles](tools/devices/) (keep [generic profile](tools/devices/generic.sh)), [tests](tests/).
 

@@ -1,0 +1,9 @@
+--- a/src/version.h
++++ b/src/version.h
+@@ -8,5 +8,5 @@
+ #define WHAD_MIN_VERSION 0x0002
+ 
+ #define FIRMWARE_AUTHOR "Romain Cayre"
+-#define FIRMWARE_URL    "https://github.com/whad-team/butterfly"
++#define FIRMWARE_URL    "https://github.com/whad-team/butterfly#dkit-d4480d8ffbdeb0949fe98affa371ff8552c8a5e04d6599e347b8e2481354253f"
+ #endif

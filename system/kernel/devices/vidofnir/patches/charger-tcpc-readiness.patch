@@ -1,0 +1,11 @@
+--- a/drivers/power/supply/pd_policy_manager.c
++++ b/drivers/power/supply/pd_policy_manager.c
+@@ -1390,7 +1390,7 @@
+     usbpd_check_usb_psy(pdpm);
+     usbpd_check_tcpc(pdpm);
+ 	
+-    if (pdpm->usb_psy) {
++    if (pdpm->usb_psy && pdpm->tcpc) {
+         spin_lock_irqsave(&pdpm->psy_change_lock, flags);
+         pr_err("[SC manager] >>>pdpm->psy_change_running : %d\n", pdpm->psy_change_running);
+         if (!pdpm->psy_change_running) {

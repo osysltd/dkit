@@ -9,6 +9,11 @@ ORDER=140
 PACKAGES="bluez bluez-obexd python3-gi"
 ROOT=no
 
+remove_runtime() {
+	[ -S "/run/user/$OWNER_ID/bus" ] || return 0
+	as_owner python3 "$SRC/lib/bluetooth/advertisement_watch.py" remove-runtime bluez "$APP_DEST/bt-audit.py"
+}
+
 run() {
 	export OUT
 	if [ $# != 0 ]; then
@@ -16,34 +21,36 @@ run() {
 		return
 	fi
 	echo "  1  Scan + services"
-	echo "  2  Access + transactions"
-	echo "  3  HCI capture"
-	echo "  4  BLE trackers"
-	echo "  5  PBAP/MAP permissions"
-	echo "  6  PBAP/MAP export"
-	echo "  7  Saved scans"
-	echo "  8  BlueZ console"
-	echo "  9  Capabilities"
-	echo " 10  Recover"
+	echo "  2  BLE advert monitor"
+	echo "  3  Access + transactions"
+	echo "  4  HCI capture"
+	echo "  5  BLE trackers"
+	echo "  6  PBAP/MAP permissions"
+	echo "  7  PBAP/MAP export"
+	echo "  8  Saved scans"
+	echo "  9  BlueZ console"
+	echo " 10  Capabilities"
+	echo " 11  Recover"
 	m="$(ask "Enter = 1: ")"
 	case "$m" in
 	''|1) echo "Searching. Ctrl+C ends it."
 	   trap : INT
 	   python3 "$APP_DIR/bt-audit.py" --table "$OUT";;
-	2) trap : INT
-	   python3 "$APP_DIR/bt-audit.py" --menu "$OUT";;
+	2) python3 "$APP_DIR/bt-audit.py" --menu "$OUT" monitor;;
 	3) trap : INT
+	   python3 "$APP_DIR/bt-audit.py" --menu "$OUT";;
+	4) trap : INT
 	   python3 "$APP_DIR/bt-audit.py" --menu "$OUT" capture;;
-	4) echo "Searching. Ctrl+C ends it."
+	5) echo "Searching. Ctrl+C ends it."
 	   trap : INT
 	   python3 "$APP_DIR/bt-audit.py" --trackers "$OUT";;
-	5) python3 "$APP_DIR/bt-audit.py" --menu "$OUT" permissions;;
-	6) python3 "$APP_DIR/bt-audit.py" --menu "$OUT" collect;;
-	7) python3 "$DIR/lib/bluetooth/ble.py" "$OUT";;
-	8) echo "scan on: discovery   devices: inventory   info <MAC>: details   quit: exit"
+	6) python3 "$APP_DIR/bt-audit.py" --menu "$OUT" permissions;;
+	7) python3 "$APP_DIR/bt-audit.py" --menu "$OUT" collect;;
+	8) python3 "$DIR/lib/bluetooth/ble.py" "$OUT";;
+	9) echo "scan on: discovery   devices: inventory   info <MAC>: details   quit: exit"
 	   bluetoothctl;;
-	9) python3 "$APP_DIR/bt-audit.py" capabilities;;
-	10) python3 "$APP_DIR/bt-audit.py" recover;;
+	10) python3 "$APP_DIR/bt-audit.py" capabilities;;
+	11) python3 "$APP_DIR/bt-audit.py" recover;;
 	*) stop "There is no $m.";;
 	esac
 }

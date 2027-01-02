@@ -15,6 +15,8 @@ from diffs import audit_series, digest, git, parse, regular, require, safe
 ROOT = Path(__file__).resolve().parents[1]
 TOOLCHAIN = "drivers/toolchain"
 MANIFEST = "source-manifest.json"
+ARCHIVE_FIELDS = {"path", "url", "version", "bytes", "sha256"}
+ARCHIVE_MAX_BYTES = 1 << 30
 
 
 def unique(pairs):
@@ -39,6 +41,23 @@ def check_file(root, name, record):
     require(sha.hexdigest() == record["sha256"], f"SHA-256 differs: {path}")
 
 
+def kernel_profiles(root, container):
+    """Only system/kernel owns this direct device-profile layout."""
+    placeholder = container / MANIFEST
+    require(not placeholder.exists() and not placeholder.is_symlink(), "kernel container cannot own a source manifest")
+    devices = container / "devices"
+    require(devices.is_dir() and not devices.is_symlink(), f"invalid kernel devices directory: {devices}")
+    profiles = sorted(devices.iterdir())
+    require(profiles, f"no kernel device profiles: {devices}")
+    names = set()
+    for profile in profiles:
+        require(profile.is_dir() and not profile.is_symlink() and
+                re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", profile.name), f"invalid kernel device profile: {profile}")
+        regular(profile, MANIFEST)
+        names.add(safe(profile.relative_to(root).as_posix()))
+    return names
+
+
 def components(root):
     """Each driver, peripheral firmware or system stack owns its source manifest."""
     names = set()
@@ -49,7 +68,10 @@ def components(root):
             continue
         for folder in parent.iterdir():
             require(not folder.is_symlink(), f"linked component: {folder}")
-            if folder.is_dir():
+            if group == "system" and folder.name == "kernel":
+                require(folder.is_dir(), f"invalid kernel profile container: {folder}")
+                names.update(kernel_profiles(root, folder))
+            elif folder.is_dir():
                 names.add(safe(folder.relative_to(root).as_posix()))
     require(TOOLCHAIN in names, f"missing {TOOLCHAIN}")
     return names
@@ -78,6 +100,68 @@ def check_source(source):
     require(source["repository"].startswith("https://"), "invalid source URL")
     sha(source["commit"], 40)
     sha(source["tree"], 40)
+    source_submodules(source)
+
+
+def source_submodules(source):
+    """Explicit one-level full-source inputs; separate from firmware gitlink references."""
+    records = source.get("submodules", [])
+    require(isinstance(records, list) and (records or "submodules" not in source), "invalid source submodules")
+    paths = set()
+    for item in records:
+        require(isinstance(item, dict) and set(item) == {"path", "repository", "commit", "tree"},
+                "invalid source submodule fields")
+        path = safe(item["path"])
+        require(path not in paths and not any(path.startswith(other + "/") or other.startswith(path + "/")
+                                             for other in paths), "overlapping source submodules")
+        require(all(part.lower() != ".git" for part in path.split("/")), "invalid source submodule path")
+        require(isinstance(item["repository"], str) and
+                re.fullmatch(r"https://[a-z0-9][a-z0-9.-]*/[a-zA-Z0-9_][a-zA-Z0-9_./+-]*\.git", item["repository"]),
+                "noncanonical submodule URL")
+        safe(item["repository"].split("/", 3)[3])
+        sha(item["commit"], 40)
+        sha(item["tree"], 40)
+        paths.add(path)
+    return records
+
+
+def kernel_submodules(repo, source):
+    """Match every root gitlink and .gitmodules entry; never initialize or fetch."""
+    records = source_submodules(source)
+    declared = {item["path"]: item for item in records}
+    links, metadata = {}, None
+    for entry in filter(None, git(repo, "ls-tree", "-r", "-z", source["commit"]).split(b"\0")):
+        info, name = entry.split(b"\t", 1)
+        mode, kind, oid = info.split()
+        if mode == b"160000" or kind == b"commit":
+            require(mode == b"160000" and kind == b"commit", "invalid source gitlink")
+            links[name.decode()] = oid.decode()
+        if name == b".gitmodules":
+            require(mode == b"100644" and kind == b"blob", "invalid .gitmodules entry")
+            metadata = oid
+    require(set(links) == set(declared), "undeclared or missing source gitlinks")
+    require(all(links[path] == item["commit"] for path, item in declared.items()), "source gitlink commit differs")
+    if metadata is None:
+        require(not declared, "source .gitmodules missing")
+        return records
+    options = {}
+    data = git(repo, "config", "--no-includes", "--null", "--blob", source["commit"] + ":.gitmodules", "--list")
+    for entry in filter(None, data.split(b"\0")):
+        pair = entry.decode().split("\n", 1)
+        require(len(pair) == 2, "invalid .gitmodules option")
+        match = re.fullmatch(r"submodule\.(.+)\.(path|url)", pair[0])
+        require(match, "unsupported .gitmodules option")
+        section = options.setdefault(match[1], {})
+        require(match[2] not in section, "duplicate .gitmodules option")
+        section[match[2]] = pair[1]
+    inventory = {}
+    for section in options.values():
+        require(set(section) == {"path", "url"} and section["path"] not in inventory,
+                "invalid .gitmodules inventory")
+        inventory[section["path"]] = section["url"]
+    require(inventory == {path: item["repository"] for path, item in declared.items()},
+            "source .gitmodules inventory differs")
+    return records
 
 
 def patch_files(root):
@@ -119,9 +203,11 @@ def series(root, manifest, group="patches/"):
     return patches
 
 
-def check_git(repo, source, manifest, patches):
+def check_git(repo, source, manifest, patches, *, states=None):
     commit = source["commit"]
     require(git(repo, "cat-file", "-t", commit) == b"commit\n", "expected a commit")
+    if "submodules" in source:
+        kernel_submodules(repo, source)
     expected = {"": source["tree"]}
     subdir = manifest.get("subdir", "")
     if subdir:
@@ -135,14 +221,14 @@ def check_git(repo, source, manifest, patches):
         sha(identity, 40)
         actual = git(repo, "rev-parse", "--verify", commit + ":" + path)
         require(actual.strip().decode() == identity, f"Git identity differs: {path or commit}")
-    for i, records in enumerate(audit_series(repo, commit, subdir, patches)):
+    for i, records in enumerate(audit_series(repo, commit, subdir, patches, states=states)):
         require(records == manifest["patches"][i]["files"],
                 f"intermediate SHA-256 differs: {patches[i][0]}")
 
 
-def check_images(folder, manifest, after):
+def check_images(folder, manifest, after, *, base=None):
     require(folder.is_dir() and not folder.is_symlink(), f"invalid directory: {folder}")
-    expected = {}
+    expected = dict(base or {})
     for patch in manifest["patches"]:
         for item in patch["files"]:
             name = item["path"]
@@ -203,6 +289,7 @@ def check_export(folder, repo, manifest, component):
 def check_kernel(root, manifest, packages):
     source = manifest["source"]
     check_source(source)
+    require("submodules" not in source, "source submodules require a kernel profile")
     script = (root / "kernel.sh").read_text(encoding="utf-8")
     for key, value in (("RELEASE", manifest["release"]), ("COMMIT", source["commit"]),
                        ("SOURCE", source["repository"])):
@@ -228,7 +315,7 @@ def check_kernel(root, manifest, packages):
 def check_downloads(manifest, folder):
     """Pinned packages that a build or its check needs, and the local files if there are any."""
     names = set()
-    for package in manifest["packages"]:
+    for package in manifest.get("packages", []):
         name = safe(package["path"])
         require(name.endswith(".deb") and "/" not in name and name not in names
                 and package["bytes"] > 0 and package["version"], f"invalid package: {name}")
@@ -238,6 +325,40 @@ def check_downloads(manifest, folder):
                          package["url"]) and package["url"].endswith(".deb"), f"invalid package URL: {name}")
         if folder:
             check_file(folder, name, package)
+    check_archives(manifest, folder)
+
+
+def check_archives(manifest, folder=None):
+    """Only versioned Nordic SDK and Linux x86_64 Arm bare-metal archives.
+
+    Publisher locations identify the input family; exact manifest bytes/hash
+    bind the approved artifact. There is no generic URL or filename fallback.
+    """
+    entries = manifest.get("archives", [])
+    require(isinstance(entries, list), "archives must be a list")
+    names = {item["path"] for item in manifest.get("packages", [])}
+    if folder is not None and entries:
+        folder = Path(folder)
+        require(folder.is_dir() and not folder.is_symlink(), f"invalid archive cache: {folder}")
+    for entry in entries:
+        require(isinstance(entry, dict) and set(entry) == ARCHIVE_FIELDS, "invalid archive fields")
+        name = safe(entry["path"])
+        require("/" not in name and name not in names, f"invalid or duplicate archive: {name}")
+        names.add(name)
+        require(type(entry["bytes"]) is int and 0 < entry["bytes"] <= ARCHIVE_MAX_BYTES,
+                f"invalid archive size: {name}")
+        sha(entry["sha256"])
+        url, version = entry["url"], entry["version"]
+        require(isinstance(url, str) and isinstance(version, str), f"invalid archive identity: {name}")
+        sdk = re.fullmatch(r"https://files\.nordicsemi\.com/artifactory/nRF5-SDK/external/"
+                           r"nRF5_SDK_v([0-9]+)\.x\.x/(nRF5_SDK_([0-9]+\.[0-9]+\.[0-9]+)_[a-f0-9]{7}\.zip)", url)
+        arm = re.fullmatch(r"https://developer\.arm\.com/-/media/Files/downloads/gnu/"
+                           r"([0-9]+\.[0-9]+\.rel[0-9]+)/binrel/"
+                           r"(arm-gnu-toolchain-\1-x86_64-arm-none-eabi\.tar\.xz)", url)
+        require(bool(sdk and name == sdk[2] and version == sdk[3] and version.split(".")[0] == sdk[1] or
+                     arm and name == arm[2] and version == arm[1]), f"invalid archive URL/version: {name}")
+        if folder is not None:
+            check_file(folder, name, entry)
 
 
 def check_sources(folder, manifest, args):
@@ -245,6 +366,7 @@ def check_sources(folder, manifest, args):
     owned = set()
     for name, item in manifest["sources"].items():
         require("/" not in safe(name), f"invalid source name: {name}")
+        require("submodules" not in item, "source submodules require a kernel profile")
         check_source(item)
         patches = series(folder, item, f"patches/{name}/")
         owned.update(path for path, _ in patches)
@@ -256,13 +378,62 @@ def check_sources(folder, manifest, args):
     check_downloads(manifest, args.packages)
 
 
+def patch_dependencies(root, component, manifest, own_patches):
+    """Checked flat driver prerequisites for a full kernel profile; no dependency graph.
+
+    Paths returned by series stay relative to each owning component/subdir.
+    No patch data is copied, rewritten or exempted from owning-manifest checks.
+    """
+    if "patch_dependencies" not in manifest:
+        return []
+    require(re.fullmatch(r"system/kernel/devices/[a-z][a-z0-9_-]{0,39}", component)
+            and "sources" not in manifest and not manifest.get("subdir"), "patch dependencies require a full kernel profile")
+    refs = manifest["patch_dependencies"]
+    require(isinstance(refs, list) and refs and all(isinstance(ref, str) for ref in refs), "invalid patch dependencies")
+    require(len(set(refs)) == len(refs), "duplicate patch dependency")
+    source = manifest["source"]
+    check_source(source)
+    kernel = read(regular(root, TOOLCHAIN + "/" + MANIFEST))["source"]
+    check_source(kernel)
+    require(all(source[key] == kernel[key] for key in ("repository", "commit", "tree")), "patch dependency source differs")
+    own_first = {}
+    for entry in manifest["patches"]:
+        for item in entry["files"]:
+            own_first.setdefault(item["path"], item["beforeSha256"])
+    # Public builder callers cannot substitute a same-named own patch stream.
+    require(own_patches == series(root / component, manifest), "own patch series differs")
+    result, occupied = [], set()
+    for ref in refs:
+        require(re.fullmatch(r"drivers/[a-zA-Z0-9_][a-zA-Z0-9_.+-]*", ref), "invalid flat driver dependency")
+        item = read(regular(root, ref + "/" + MANIFEST))
+        require(item.get("source") == "kernel" and item.get("toolchain") == TOOLCHAIN + "/" + MANIFEST
+                and "patch_dependencies" not in item and "sources" not in item and not item.get("overlay")
+                and not item.get("rename"), f"invalid kernel patch dependency: {ref}")
+        subdir = safe(item.get("subdir"))
+        sha(item.get("subtree"), 40)
+        patches = series(root / ref, item)
+        final = {f"{subdir}/{record['path']}": record["afterSha256"]
+                 for entry in item["patches"] for record in entry["files"]}
+        require(final and not occupied.intersection(final), "overlapping patch dependencies")
+        used = set(own_first).intersection(final)
+        require(used, f"unused patch dependency: {ref}")
+        require(all(own_first[path] == final[path] for path in used), f"patch dependency preimage differs: {ref}")
+        occupied.update(final)
+        result.append((ref, item, patches))
+    return result
+
+
 def verify(root, component, args):
     folder = root / component
     for path in folder.rglob("*"):
         require(not path.is_symlink(), f"unexpected symlink: {path}")
     manifest = read(regular(folder, MANIFEST))
+    if "patch_dependencies" in manifest:
+        require(re.fullmatch(r"system/kernel/devices/[a-z][a-z0-9_-]{0,39}", component)
+                and "sources" not in manifest, "patch dependencies require a kernel profile")
     if component == TOOLCHAIN:
         check_kernel(folder, manifest, args.packages)
+        check_archives(manifest, args.packages)
         return
     if "sources" in manifest:
         require("source" not in manifest and component.startswith(("firmware/", "system/")) and not args.export,
@@ -270,7 +441,7 @@ def verify(root, component, args):
         check_sources(folder, manifest, args)
         return
     source = manifest["source"]
-    if "packages" in manifest:
+    if "packages" in manifest or "archives" in manifest:
         check_downloads(manifest, args.packages)
     if "host" in manifest:
         check_downloads({"packages": [item["archive"] for item in manifest["host"]["packages"]
@@ -283,6 +454,9 @@ def verify(root, component, args):
         if source == "kernel":
             source = read(root / TOOLCHAIN / MANIFEST)["source"]
     check_source(source)
+    if "submodules" in source:
+        require(re.fullmatch(r"system/kernel/devices/[a-z][a-z0-9_-]{0,39}", component),
+                "source submodules require a kernel profile")
     if manifest["source"] != "kernel" and (folder / "build/build.sh").exists():
         script = (folder / "build/build.sh").read_text(encoding="utf-8")
         require(source["repository"] in script and
@@ -292,10 +466,22 @@ def verify(root, component, args):
         safe(manifest["subdir"])
         sha(manifest["subtree"], 40)
     patches = series(folder, manifest)
+    dependencies = patch_dependencies(root, component, manifest, patches)
     if args.git:
-        check_git(args.git, source, manifest, patches)
+        if dependencies:
+            states = {}
+            for _, dependency, prerequisite in dependencies:
+                check_git(args.git, source, dependency, prerequisite, states=states)
+            check_git(args.git, source, manifest, patches, states=states)
+        else:
+            check_git(args.git, source, manifest, patches)
     if args.before or args.after:
-        check_images(args.before or args.after, manifest, bool(args.after))
+        if dependencies:
+            base = {f"{dependency['subdir']}/{item['path']}": item["afterSha256"]
+                    for _, dependency, _ in dependencies for step in dependency["patches"] for item in step["files"]}
+            check_images(args.before or args.after, manifest, bool(args.after), base=base)
+        else:
+            check_images(args.before or args.after, manifest, bool(args.after))
     if args.export:
         require(component.startswith("drivers/") and
                 ("overlay" in manifest or manifest["source"] != "kernel"),
@@ -307,7 +493,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("component", nargs="?", help="repository-relative component path")
     parser.add_argument("--git", type=Path, help="local upstream Git repository")
-    parser.add_argument("--packages", type=Path, help="directory with the pinned .deb files")
+    parser.add_argument("--packages", type=Path, help="directory with the pinned packages and vendor archives")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--before", type=Path, help="check files before the patch series")
     group.add_argument("--after", type=Path, help="check files after the patch series")
@@ -321,8 +507,8 @@ def main():
     if args.export and not args.git:
         parser.error("--export requires --git")
     if args.packages and (args.component is None or
-                          "packages" not in read(regular(ROOT / args.component, MANIFEST))):
-        parser.error("--packages requires a component with pinned packages")
+                          not {"packages", "archives"}.intersection(read(regular(ROOT / args.component, MANIFEST)))):
+        parser.error("--packages requires a component with pinned packages or archives")
     names = [args.component] if args.component else sorted(available)
     if args.component and args.component.startswith("drivers/") and args.component != TOOLCHAIN:
         names.insert(0, TOOLCHAIN)

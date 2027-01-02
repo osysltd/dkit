@@ -31,7 +31,9 @@ class Advertising(unittest.TestCase):
         self.assertEqual(value['missing_consent'], ['emulation'])
         self.assertEqual(value['limits']['advertisement_seconds'], 10)
         self.assertEqual(value['peers'], [])
-        for value in (plan(peers=[(PEER, 'public')]), {**plan(), 'backend': 'whad'},
+        for backend in ('bluez', 'whad', 'both'):
+            self.assertEqual(operations.checked({**plan(), 'backend': backend})['backend'], backend)
+        for value in (plan(peers=[(PEER, 'public')]), {**plan(), 'backend': 'unknown'},
                       plan(limits={'advertisement_seconds': 31}), plan(limits={'advertisement_seconds': 0}),
                       {**plan(), 'advertisement': {'profile': 'rotate'}},
                       {**plan(), 'advertisement': {'profile': 'synthetic', 'raw': 'ff'}},
@@ -52,6 +54,37 @@ class Advertising(unittest.TestCase):
         self.assertNotIn('classic collect', cli.COMMANDS['bt-emulate'])
         self.assertIn('classic collect', cli.COMMANDS['bt-audit'])
         self.assertIn('classic permissions', cli.COMMANDS['bt-audit'])
+
+    def test_playlist_schema_and_seeded_schedule_are_bounded(self):
+        value = advertising.checked({'profiles': [{'profile': 'synthetic'}, {'profile': 'name'}],
+                                     'order': 'random', 'seed': 7, 'step_seconds': 2})
+        first = list(advertising.schedule(value, 7))
+        self.assertEqual(first, list(advertising.schedule(value, 7)))
+        self.assertEqual(sum(seconds for _, seconds in first), 7)
+        self.assertEqual([seconds for _, seconds in first], [2, 2, 2, 1])
+        self.assertEqual({entry['name'] for entry in value['profiles']}, {'DKITTEST'})
+        sequential = advertising.checked({'profiles': [{'profile': 'synthetic'}, {'profile': 'name'}],
+                                          'step_seconds': 2})
+        self.assertEqual([entry['profile'] for entry, _ in advertising.schedule(sequential, 6)],
+                         ['synthetic', 'name', 'synthetic'])
+        for invalid in ({'profiles': []}, {'profiles': [{'profile': 'name'}] * 13},
+                        {'profiles': [{'profile': 'name'}], 'profile': 'name'},
+                        {'profiles': [{'profile': 'name'}], 'order': 'forever'},
+                        {'profiles': [{'profile': 'name'}], 'seed': True},
+                        {'profiles': [{'profile': 'name'}], 'step_seconds': 0},
+                        {'profile': 'name', 'rotate_address': 'yes'}):
+            with self.subTest(value=invalid), self.assertRaises(Invalid):
+                advertising.checked(invalid)
+
+    def test_rotation_is_explicit_and_never_promised_by_bluez_or_both(self):
+        value = advertising.checked({'profile': 'name', 'rotate_address': True})
+        for backend in ('bluez', 'both'):
+            with self.assertRaises(Invalid):
+                advertising.validate_backend(value, backend)
+        advertising.validate_backend(value, 'whad')
+        slots = list(advertising.schedule(value, 3))
+        self.assertEqual(len(slots), 3)
+        self.assertEqual([seconds for _, seconds in slots], [1, 1, 1])
 
     def test_success_preserves_adapter_bonds_and_exposes_a_bluez_timeout(self):
         bus = FakeBus(Pairable=True, Discoverable=True)

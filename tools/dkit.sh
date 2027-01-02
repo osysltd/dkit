@@ -48,7 +48,7 @@ update_dkit() (
 	trap 'exit 130' INT
 	trap 'exit 143' HUP TERM
 	GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --branch main --single-branch -- \
-		https://github.com/osysltd/volla-x23-droidian.git "$work/source" ||
+		https://github.com/osysltd/dkit.git "$work/source" ||
 		{ app_error "Could not fetch dkit from GitHub."; exit 1; }
 	installer="$work/source/tools/install.sh"
 	[ -f "$installer" ] && [ ! -L "$installer" ] && [ ! -L "$work/source/tools" ] ||

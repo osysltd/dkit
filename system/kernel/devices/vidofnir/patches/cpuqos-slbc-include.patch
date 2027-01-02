@@ -1,0 +1,11 @@
+--- a/drivers/misc/mediatek/cache-auditor/cpuqos_v3/Makefile
++++ b/drivers/misc/mediatek/cache-auditor/cpuqos_v3/Makefile
+@@ -1,7 +1,7 @@
+ subdir-ccflags-y += -I$(srctree)/include/
+ subdir-ccflags-y += -I$(srctree)/kernel/
+ 
+-ifeq ($(CONFIG_MTK_SLBC),$(filter $(CONFIG_MTK_SLBC),m))
++ifneq ($(filter y m,$(CONFIG_MTK_SLBC)),)
+ subdir-ccflags-y += -I$(srctree)/drivers/misc/mediatek/slbc/
+ endif
+ 

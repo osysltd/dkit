@@ -1,0 +1,46 @@
+--- a/src/timer.cpp
++++ b/src/timer.cpp
+@@ -140,18 +140,23 @@
+ }
+ 
+ void Timer::start() {
+-    this->started = true;
+ 		if (this->base == 4) {
+ 	    NVIC_DisableIRQ(TIMER4_IRQn);
++	    NRF_TIMER4->INTENCLR = 1 << (16+this->id);
+ 	    NRF_TIMER4->CC[this->id] = TimerModule::instance->getTimestamp() + this->duration;
+-	    NRF_TIMER4->INTENSET |= 1 << (16+this->id);
++	    NRF_TIMER4->EVENTS_COMPARE[this->id] = 0;
++	    this->started = true;
++	    NRF_TIMER4->INTENSET = 1 << (16+this->id);
+ 	    NVIC_ClearPendingIRQ(TIMER4_IRQn);
+ 	    NVIC_EnableIRQ(TIMER4_IRQn);
+ 		}
+ 		else if (this->base == 3) {
+ 			NVIC_DisableIRQ(TIMER3_IRQn);
++	    NRF_TIMER3->INTENCLR = 1 << (16+this->id);
+ 	    NRF_TIMER3->CC[this->id] = TimerModule::instance->getTimestamp() + this->duration;
+-	    NRF_TIMER3->INTENSET |= 1 << (16+this->id);
++	    NRF_TIMER3->EVENTS_COMPARE[this->id] = 0;
++	    this->started = true;
++	    NRF_TIMER3->INTENSET = 1 << (16+this->id);
+ 	    NVIC_ClearPendingIRQ(TIMER3_IRQn);
+ 	    NVIC_EnableIRQ(TIMER3_IRQn);
+ 		}
+@@ -161,12 +166,14 @@
+     this->started = false;
+     //NVIC_DisableIRQ(TIMER4_IRQn);
+ 		if (this->base == 4) {
++	    NRF_TIMER4->INTENCLR = 1 << (16+this->id);
+ 	    NRF_TIMER4->CC[this->id] = 0;
+-	    NRF_TIMER4->INTENCLR = 1 << (16+this->id);
++	    NRF_TIMER4->EVENTS_COMPARE[this->id] = 0;
+ 		}
+ 		else if (this->base == 3) {
+-			NRF_TIMER3->CC[this->id] = 0;
+ 	    NRF_TIMER3->INTENCLR = 1 << (16+this->id);
++	    NRF_TIMER3->CC[this->id] = 0;
++	    NRF_TIMER3->EVENTS_COMPARE[this->id] = 0;
+ 		}
+     //NVIC_ClearPendingIRQ(TIMER4_IRQn);
+     //NVIC_EnableIRQ(TIMER4_IRQn);

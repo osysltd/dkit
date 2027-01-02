@@ -144,13 +144,25 @@ class Lifetime(unittest.TestCase):
         owner = whad_lifetime.Owner()
         actions = []
         owner.device = types.SimpleNamespace(close=lambda: actions.append('close'))
+        class Success:
+            pass
+        def stop(message, keep=None):
+            self.assertEqual(message, 'stop')
+            actions.append('stop')
+            return Success()
         central = types.SimpleNamespace(start=lambda: (_ for _ in ()).throw(OSError('connect failed')),
-                                        stop=lambda: actions.append('stop'))
+                                        started=False, send_command=stop,
+                                        hub=types.SimpleNamespace(ble=types.SimpleNamespace(create_stop=lambda: 'stop')))
         library = types.SimpleNamespace(Central=lambda device: central)
-        with patch.object(whad_backend, 'library', lambda: library), patch.object(whad_backend, 'open_device', lambda: owner):
+        helpers, results = types.ModuleType('whad.helpers'), types.ModuleType('whad.hub.generic.cmdresult')
+        helpers.message_filter = lambda result: result
+        results.CommandResult, results.Success = object, Success
+        with patch.object(whad_backend, 'library', lambda: library), patch.object(whad_backend, 'open_device', lambda: owner), \
+             patch.dict(sys.modules, {'whad.helpers': helpers, 'whad.hub.generic.cmdresult': results}):
             with self.assertRaises(gatt.Lost):
                 whad_backend.Client('00:00:00:00:00:01', False)
         self.assertEqual(actions[-2:], ['stop', 'close'])
+        self.assertEqual(actions.count('stop'), 2) # retry and final cleanup both require a reply
         self.assertFalse(port._held)
 
     def test_capability_lock_released_on_success_and_failure(self):

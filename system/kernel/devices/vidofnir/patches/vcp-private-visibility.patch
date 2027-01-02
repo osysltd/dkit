@@ -1,0 +1,35 @@
+--- a/drivers/misc/mediatek/vcp/rv/vcp_excep.c
++++ b/drivers/misc/mediatek/vcp/rv/vcp_excep.c
+@@ -40,7 +40,7 @@
+ 	uint32_t size;
+ };
+ 
+-struct reg_save_st reg_save_list[] = {
++static struct reg_save_st reg_save_list[] = {
+ 	/* size must 16 byte alignment */
+ 	{0x1EC24000, 0x170},
+ 	{0x1EC30000, 0x180},
+--- a/drivers/misc/mediatek/vcp/rv/vcp_helper.c
++++ b/drivers/misc/mediatek/vcp/rv/vcp_helper.c
+@@ -2202,7 +2202,7 @@
+ 	return 0;
+ }
+ 
+-void mbox_setup_pin_table(unsigned int mbox)
++static void mbox_setup_pin_table(unsigned int mbox)
+ {
+ 	int i, last_ofs = 0, last_idx = 0, last_slot = 0, last_sz = 0;
+ 
+--- a/drivers/misc/mediatek/vcp/rv/vcp_logger.c
++++ b/drivers/misc/mediatek/vcp/rv/vcp_logger.c
+@@ -114,8 +114,8 @@
+ static DEFINE_MUTEX(vcp_logger_mutex);
+ static char *vcp_last_logger;
+ /*global value*/
+-unsigned int r_pos_debug;
+-unsigned int log_ctl_debug;
++static unsigned int r_pos_debug;
++static unsigned int log_ctl_debug;
+ static struct mutex vcp_logger_mutex;
+ 
+ /* ipi message buffer */

@@ -1,0 +1,17 @@
+--- a/src/core.cpp
++++ b/src/core.cpp
+@@ -966,9 +966,11 @@
+                 response = new whad::generic::Error();
+                 break;
+             }
+-            if (channel >= 0 && channel <= 100) {
+-                this->esbController->setChannel(channel);
+-            }
++            if (channel < 0 || channel > 100) {
++                response = new whad::generic::ParameterError();
++                break;
++            }
++            this->esbController->setChannel(channel);
+ 
+             if (query.getPacket().getSize() > 0)
+             {

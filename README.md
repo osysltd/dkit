@@ -1,11 +1,11 @@
-# Droidian on the SD card of a Volla Phone X23
+# Droidian Toolkit
 
-Installs [Droidian](https://droidian.org) (Debian with the Phosh shell) on the SD
-card of a Volla Phone X23 (`vidofnir`) as a second system. Volla OS stays in the
-internal storage and is not modified; you choose the system in the boot menu.
+Droidian Toolkit (`dkit`) brings together phone diagnostics and tools for Wi-Fi,
+networking, Bluetooth, NFC and smart cards on [Droidian](https://droidian.org).
+The repository includes installation, drivers and firmware for the toolkit.
 
-**Tested with:** Volla OS 16, the Droidian nightly of 2026-11-15 (kernel
-5.10.168) and a 32 GB card.
+The Volla Phone X23 (`vidofnir`) is the supported phone. Its installation guide
+covers setting up Droidian on an SD card alongside Volla OS.
 
 ## Documentation entry point
 
@@ -24,9 +24,9 @@ or result changes, and this README when the routes change.
 
 | Task | Guide |
 | --- | --- |
-| Install Droidian on an SD card, which **will be erased** | [Installation requirements and procedure](docs/install.md) |
-| Install or update dkit | [dkit installation](tools/README.md#install), [SD-bundle setup](tools/README.md#install-from-the-sd-card) |
-| Recover an installation or diagnose a running phone | [Installation recovery](docs/install.md#if-something-goes-wrong), [Phone troubleshooting](tools/apps/phone/README.md#troubleshooting) |
+| Install Droidian on a Volla Phone X23 SD card, which **will be erased** | [Volla Phone X23 installation](docs/volla-phone-x23.md) |
+| Install or update dkit | [dkit installation](tools/README.md#install), [X23 SD-bundle setup](docs/volla-phone-x23.md#install-dkit-from-the-sd-card) |
+| Recover an installation or diagnose a running phone | [X23 installation recovery](docs/volla-phone-x23.md#if-something-goes-wrong), [Known X23 issues](docs/volla-phone-x23.md#known-issues), [Phone troubleshooting](tools/apps/phone/README.md#troubleshooting) |
 | Find a dkit command | [Command reference](docs/commands.md), [dkit tool list](tools/README.md#use) |
 | Wi-Fi and network | [Wi-Fi tools](tools/apps/wifi/README.md), [network tools](tools/apps/network/README.md), [Wi-Fi adapters](drivers/README.md#supported-adapters) |
 | Bluetooth Lab | [Audit, emulation and BLE radio](tools/apps/bluetooth/README.md), [Doctor Bluetooth](docs/bluetooth-doctor.md), [E104-BT5040U dongle](firmware/e104-bt5040u/README.md) |
@@ -42,16 +42,17 @@ or result changes, and this README when the routes change.
 
 | Task | Required reading | Source | Checks |
 | --- | --- | --- | --- |
-| Change OS installation or image preparation | [Installation and recovery](docs/install.md) | [Boot Manager installer](install-droidian.sh), [Windows preparation](Prepare-Upload.ps1) | [Boot Manager installer test](tests/repository/test_installer.sh), [upload preparation test](tests/repository/test_upload.py) |
+| Change X23 OS installation or image preparation | [X23 installation and recovery](docs/volla-phone-x23.md) | [Boot Manager installer](install-droidian.sh), [Windows preparation](Prepare-Upload.ps1) | [Boot Manager installer test](tests/repository/test_installer.sh), [upload preparation test](tests/repository/test_upload.py) |
 | Add a dkit tool or change its installation | [Tool setup](tools/README.md#install), [tool development](tools/README.md#add-a-tool) | [Applications](tools/apps), [dkit installer](tools/install.sh) | [Installer test](tests/core/test_install.sh), [file layout test](tests/repository/test_files.sh) and the affected tool's test group |
 | Change phone diagnostics or radio self-tests | [Phone diagnostics](tools/apps/phone/README.md#diagnostics-and-services), [Doctor Bluetooth](docs/bluetooth-doctor.md), [Doctor NFC](docs/nfc-doctor.md) | [Doctor dispatcher](tools/apps/phone/doctor.sh) and the implementation linked from the affected guide | [Doctor checks](tests/phone/test_doctor.sh), [Bluetooth self-test](tests/bluetooth/test_self_test.py), [NFC Doctor fixtures](tests/cards/test_nfc_doctor.py) |
 | Build a module, firmware image or package | [Build entry points](docs/build.md), [input integrity](build/README.md) | The owning component's recipe linked from the build guide | [Offline tests](docs/testing.md) and the component's checks |
+| Build a device-specific Droidian kernel | [Kernel build](system/kernel/README.md), [X23 profile](system/kernel/devices/vidofnir/README.md), [input integrity](build/README.md) | [Kernel profiles](system/kernel/devices) | Kernel profile and patch-dependency checks linked from the build guide |
 | Change or reorganize documentation | [Documentation contract](AGENTS.md#documentation) and the guides that own the affected topics | The owning guides and their source consumers | Paths, anchors, ownership and any machine-read sections |
 
 ## Approved images
 
 The Windows preparation script reads these two pinned download links and the
-byte sizes and SHA-256 values below. Follow the [installation guide](docs/install.md)
+byte sizes and SHA-256 values below. Follow the [X23 installation guide](docs/volla-phone-x23.md)
 to prepare and verify the images.
 
 - [Droidian nightly 2026-11-15 ZIP](https://github.com/droidian-images/droidian/releases/download/nightly/droidian-OFFICIAL-phosh-phone-volla_vidofnir-api32-arm64-next_20261115.zip)

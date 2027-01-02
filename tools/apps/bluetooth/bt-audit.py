@@ -295,7 +295,7 @@ def table_of(folder, trackers):
             return
         keys = [key for key, _ in sorted(table.devices.items(), key=ble.order)]
         if keys and sys.stdin.isatty():
-            print('\nLook at one of your own devices: the phone connects to it and reads what it gives away.')
+            print('\nSelect a device for the phone to connect to and read its available data.')
             ble.choose(keys, lambda key: look(devices, key, folder), find)
     finally:
         devices.close()

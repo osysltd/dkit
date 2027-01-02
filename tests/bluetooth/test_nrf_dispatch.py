@@ -35,7 +35,7 @@ class Dispatch(unittest.TestCase):
         wrapper.write_text(source.replace('/opt/whad/bin/', str(self.root) + '/'))
         script = '''source "$1"
 OUT="$2"; DIR="$3/tools"; APP_DIR="$DIR/apps/bluetooth"
-ask() { echo 3; }
+ask() { echo 9; }
 need_whad() { return 0; }
 tracked() { trap 'printf "%s" "$?" > "$OUT/session-status"' EXIT; }
 record() { F="$OUT/capture"; }

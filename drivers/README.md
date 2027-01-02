@@ -21,7 +21,7 @@ the exact adapters and tests observed on a phone.
 
 For a new Droidian installation, include the component folder under
 `Download/drivers` or use the prepared bundle as described in the
-[installation guide](../docs/install.md#3-copy-to-the-phone).
+[Volla Phone X23 installation guide](../docs/volla-phone-x23.md#3-copy-to-the-phone).
 The installer adds a module if it matches the kernel.
 
 On a running Droidian system, [install dkit](../tools/README.md#install) to

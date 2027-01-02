@@ -1,0 +1,117 @@
+--- a/drivers/misc/mediatek/connectivity/Kconfig
++++ b/drivers/misc/mediatek/connectivity/Kconfig
+@@ -310,6 +310,20 @@
+ 	select WIRELESS_EXT
+ 	select WEXT_PRIV
+ 
++config DKIT_BUILTIN_WIFI
++	bool "DKIT in-tree MT6789 Wi-Fi"
++	depends on MTK_COMBO=y && MTK_COMBO_WIFI=y
++	depends on MTK_COMBO_CHIP_CONSYS_6789 && CFG80211=y
++	depends on MTK_BTIF=y && MTK_CCCI_DEVICES
++	depends on MTK_ECCCI_DRIVER=y && MTK_NET_CCMNI=y
++	depends on MTK_MDDP_SUPPORT=y
++	default n
++	help
++	  Link WMT, the Wi-Fi character device and gen4m into this kernel.
++	  Use the existing wmtdetect userspace initialization path.
++	  Platform/EMI setup must precede the driver-init ioctl.
++	  Other connectivity drivers retain their module lifecycle.
++
+ config MTK_PASSPOINT_R1_SUPPORT
+ 	bool "MTK_PASSPOINT_R1_SUPPORT"
+ 	depends on MTK_COMBO_WIFI
+--- a/drivers/misc/mediatek/connectivity/Makefile
++++ b/drivers/misc/mediatek/connectivity/Makefile
+@@ -84,6 +84,12 @@
+     # Do build-in for Makefile checking
+     # export CONFIG_WLAN_DRV_BUILD_IN=y
+ 
++    ifeq ($(CONFIG_DKIT_BUILTIN_WIFI),y)
++        ifeq ($(CONFIG_WLAN_DRV_BUILD_IN),y)
++            $(error DKIT in-tree Wi-Fi conflicts with legacy vendor built-in mode)
++        endif
++    endif
++
+     ifeq ($(CONFIG_WLAN_DRV_BUILD_IN),y)
+         PATH_TO_WMT_DRV      = vendor/mediatek/kernel_modules/connectivity/common
+         PATH_TO_WLAN_CHR_DRV = vendor/mediatek/kernel_modules/connectivity/wlan/adaptor
+--- a/drivers/misc/mediatek/connectivity/common/Kbuild
++++ b/drivers/misc/mediatek/connectivity/common/Kbuild
+@@ -118,7 +118,10 @@
+ 
+ ###############################################################################
+ MODULE_NAME := wmt_drv
+-ifeq ($(CONFIG_WLAN_DRV_BUILD_IN),y)
++ifeq ($(CONFIG_DKIT_BUILTIN_WIFI),y)
++ccflags-y += -DMTK_WCN_REMOVE_KERNEL_MODULE
++obj-y += $(MODULE_NAME).o
++else ifeq ($(CONFIG_WLAN_DRV_BUILD_IN),y)
+ $(warning $(MODULE_NAME) build-in boot.img)
+ obj-y += $(MODULE_NAME).o
+ else
+--- a/drivers/misc/mediatek/connectivity/wlan/adaptor/Makefile
++++ b/drivers/misc/mediatek/connectivity/wlan/adaptor/Makefile
+@@ -51,7 +51,10 @@
+ 
+ ccflags-y += -D CREATE_NODE_DYNAMIC=1
+ 
+-ifeq ($(CONFIG_WLAN_DRV_BUILD_IN),y)
++ifeq ($(CONFIG_DKIT_BUILTIN_WIFI),y)
++ccflags-y += -DMTK_WCN_BUILT_IN_DRIVER
++obj-y += $(MODULE_NAME).o
++else ifeq ($(CONFIG_WLAN_DRV_BUILD_IN),y)
+ $(warning $(MODULE_NAME) build-in boot.img)
+ obj-y += $(MODULE_NAME).o
+ else
+--- a/drivers/misc/mediatek/connectivity/wlan/core/gen4m/Makefile
++++ b/drivers/misc/mediatek/connectivity/wlan/core/gen4m/Makefile
+@@ -400,7 +400,9 @@
+     ccflags-y += -DCFG_WIFI_IP_SET=1
+ endif
+ 
+-ifneq ($(filter MTK_WCN_REMOVE_KERNEL_MODULE,$(KBUILD_SUBDIR_CCFLAGS)),)
++ifeq ($(CONFIG_DKIT_BUILTIN_WIFI),y)
++    ccflags-y += -DCFG_BUILT_IN_DRIVER=1
++else ifneq ($(filter MTK_WCN_REMOVE_KERNEL_MODULE,$(KBUILD_SUBDIR_CCFLAGS)),)
+     ccflags-y += -DCFG_BUILT_IN_DRIVER=1
+ else
+     ccflags-y += -DCFG_BUILT_IN_DRIVER=0
+@@ -579,6 +581,10 @@
+     ccflags-y += $(PLATFORM_FLAGS)
+ endif
+ 
++ifeq ($(CONFIG_DKIT_BUILTIN_WIFI),y)
++obj-y += $(MODULE_NAME).o
++ccflags-y += -DCONFIG_WLAN_DRV_BUILD_IN=1
++else
+ ifeq ($(CONFIG_MTK_WIFI_ONLY),$(filter $(CONFIG_MTK_WIFI_ONLY),m y))
+ obj-$(CONFIG_MTK_WIFI_ONLY) += $(MODULE_NAME).o
+ else
+@@ -594,6 +600,7 @@
+ $(warning $(MODULE_NAME) is kernel module)
+ obj-m += $(MODULE_NAME).o
+ ccflags-y += -DCONFIG_WLAN_DRV_BUILD_IN=0
++endif
+ endif
+ 
+ ifeq ($(CONFIG_MTK_WIFI_PKT_OFLD_SUPPORT), y)
+--- a/drivers/misc/mediatek/connectivity/common/common_detect/drv_init/conn_drv_init.c
++++ b/drivers/misc/mediatek/connectivity/common/common_detect/drv_init/conn_drv_init.c
+@@ -44,6 +44,7 @@
+ 		return i_ret;
+ 	}
+ 
++#ifndef CONFIG_DKIT_BUILTIN_WIFI
+ 	tmp_ret = do_bluetooth_drv_init(chip_id);
+ 	i_ret += tmp_ret;
+ 	if (tmp_ret)
+@@ -59,6 +60,8 @@
+ 	if (tmp_ret)
+ 		WMT_DETECT_PR_ERR("do fm module init failed, ret:%d\n", tmp_ret);
+ 
++#endif
++
+ 	tmp_ret = do_wlan_drv_init(chip_id);
+ 	i_ret += tmp_ret;
+ 	if (tmp_ret)

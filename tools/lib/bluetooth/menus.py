@@ -47,6 +47,15 @@ def numbers(text, most):
         print('Type numbers from 1 to %d with spaces between them.' % most)
 
 
+def integer(text, least, most, default=0):
+    while True:
+        value = ask(text)
+        try:
+            return operations.number(int(value, 0) if value else default, least, most, 'The value')
+        except (ValueError, Invalid):
+            print('Type an integer from %d to %d (decimal or 0x-prefixed hex).' % (least, most))
+
+
 def choose(entries, text='Number, Enter = end: '):
     """entries: [(text, action)]"""
     print()
@@ -111,7 +120,7 @@ class Menu:
         here = sorted(((d['RSSI'], a, d) for a, (_, d) in found.items() if 'RSSI' in d), key=lambda x: -x[0])
         return [(a, d.get('AddressType', 'public'), clean(d.get('Name', '').encode('utf-8', 'replace')), d.get('Class', 0)) for _, a, d in here][:20]
 
-    def device(self, transport, text='Which of your own devices? A number or an address, Enter = end: '):
+    def device(self, transport, text='Device number or address, Enter = back: '):
         """[(address, type)]"""
         if self.backend == 'whad':
             scans = earlier_scans(self.folder, 'ble-radio', 1)
@@ -308,7 +317,7 @@ class Menu:
         print('\nCopies the advertised name and device class. Requires new pairing confirmation on the test phone.')
         print('PBAP: contacts and call history. MAP: messages.')
         print('Mode: data export; saves permitted record contents.' if copies else 'Mode: record counts; does not save record contents.')
-        print('Open Bluetooth settings on your own test phone so it can be discovered.')
+        print('Open Bluetooth settings on the test phone so it can be discovered.')
         peers = self.device('bredr', 'Select the test phone (pairing and data access target): number or address, Enter = end: ')
         more = {'consent': ['personal_data']} if copies else {}
         return self.run('pose', 'classic', peers, identity=self.identity(), **more)[0]
@@ -325,14 +334,200 @@ class Menu:
     def permissions(self):
         return self.classic_access('permissions', ('pbap', 'map'))
 
+    def monitor(self):
+        from lib.bluetooth import advertisement_watch
+        action = number('  1  Monitor now\n  2  Monitor in background\n  3  Background status\n  4  Stop background monitor\nNumber, Enter = 1: ', 4, 0)
+        if action in (2, 3):
+            value = operations.checked(operations.draft('monitor', 'le', self.backend, monitor={}))
+            return advertisement_watch.background(self.tool, value, 'status' if action == 2 else 'stop')
+        if self.backend == 'bluez':
+            self.open()
+        seconds = number('Duration in seconds (1-3600), Enter = 300: ', 3600, 299) + 1
+        settings = {'notify': ask('Desktop notifications? Enter = yes, n = no: ').lower() not in ('n', 'no')}
+        if action == 1:
+            value = operations.draft('monitor', 'le', self.backend, monitor=settings, limits={'monitor_seconds': seconds})
+            value['adapter'] = self.adapter.address if self.adapter else None
+            return advertisement_watch.background(self.tool, operations.checked(value), 'start', folder=self.folder)
+        return self.run('monitor', 'le', [], monitor=settings, limits={'monitor_seconds': seconds})[0]
+
+    def health_probe(self):
+        """Select a readable value through the WHAD inventory path."""
+        self.backend = 'whad'
+        peers = self.device('le')
+        found = [attribute for attribute in self.look('le', peers)['attributes'] if 'read' in attribute['properties']]
+        if not found:
+            print('A readable GATT value is needed to check the test device before and after each case.')
+            return None
+        for index, attribute in enumerate(found, 1):
+            print('%3d  %s' % (index, attribute['characteristic']))
+        probe = self.at(found[number('Health-check value, Enter = 1: ', len(found), 0)])
+        return peers, probe
+
+    def link_test(self):
+        from lib.bluetooth import link_tests, whad_backend
+        selected = self.health_probe()
+        if selected is None:
+            return DONE
+        peers, probe = selected
+        print('Fixed non-crypto cases; fully backed LL lengths. Firmware controls SN/NESN.')
+        print('Optional initial connection settings apply before the baseline, not to the PDU cases.')
+        mode = number('  1  All nine families\n  2  Select families\nFamilies, Enter = 1: ', 2, 0)
+        families = list(link_tests.TESTS)
+        if mode == 1:
+            for index, name in enumerate(families, 1):
+                print('%3d  %s' % (index, name))
+            chosen = sorted(numbers('Family numbers, Enter = cancel: ', len(families)))
+            if not chosen:
+                raise End
+            families = [families[index] for index in chosen]
+        default = 2 * len(families)
+        count = number('Cases (1-24), Enter = %d: ' % default, 24, default - 1) + 1
+        spec = {'tests': families, 'probe': probe, 'count': count}
+        if ask('Configure initial connection? Enter = no, yes = configure: ').lower() == 'yes':
+            while True:
+                values = {key: ask(prompt) for key, prompt in (
+                    ('channel_map', 'Data channel map (5 bytes hex), Enter = firmware default: '),
+                    ('hop_interval', 'Initial interval (1-3200), Enter = firmware default: '),
+                    ('hop_increment', 'Initial hop (1-31), Enter = firmware default: '))}
+                try:
+                    options = {key: text if key == 'channel_map' else int(text, 0)
+                               for key, text in values.items() if text}
+                    spec['connection'] = whad_backend.connection_options(options)
+                    break
+                except (ValueError, Invalid) as error:
+                    print(error)
+        return self.run('link-test', 'le', peers, link_test=link_tests.checked(spec))[0]
+
+    def rf_packets(self):
+        from lib.bluetooth import rf_packets
+        self.backend = 'whad'
+        print('Synthetic RF packet fixtures on an isolated setup. No peer ACK or protocol-network support is implied.')
+        print('Controller acceptance requires separate receiver evidence; this is not a continuous carrier test.')
+        transport = ('phy', 'esb', 'dot15d4')[number('  1  PHY GFSK\n  2  ESB packets\n  3  802.15.4 MAC\nTransport, Enter = 1: ', 3, 0)]
+        low, high = rf_packets.BOUNDS[transport]
+        key, range_key = ('frequencies_mhz', 'range_mhz') if transport == 'phy' else ('channels', 'channel_range')
+        mode = number('  1  Explicit list\n  2  Inclusive range\nTargets, Enter = 1: ', 2, 0)
+        if mode == 0:
+            while True:
+                answer = ask('%s (%d-%d), Enter = cancel: ' % ('MHz' if transport == 'phy' else 'Channels', low, high))
+                if not answer:
+                    raise End
+                try:
+                    values = [int(text, 0) for text in answer.replace(',', ' ').split()]
+                    spec = rf_packets.checked({key: values}, transport)
+                    break
+                except (ValueError, Invalid) as error:
+                    print(error)
+        else:
+            start = integer('Range start (%d-%d), Enter = %d: ' % (low, high, low), low, high, low)
+            stop = integer('Range stop (%d-%d), Enter = %d: ' % (start, high, start), start, high, start)
+            step = integer('Range step, Enter = 1: ', 1, high - low + 1, 1)
+            spec = rf_packets.checked({range_key: {'start': start, 'stop': stop, 'step': step}}, transport)
+        spec['order'] = ('sequential', 'random')[number('  1  Sequential\n  2  Random\nOrder, Enter = 1: ', 2, 0)]
+        spec['seed'] = integer('Order seed, Enter = 0: ', 0, (1 << 63) - 1, 0)
+        seconds = number('Duration (1-30 seconds), Enter = 3: ', 30, 2) + 1
+        rate = number('Submissions per second (1-5), Enter = 5: ', 5, 4) + 1
+        return self.run('rf-packets', transport, [], rf_packets=spec,
+                        limits={'rf_seconds': seconds, 'per_second': rate})[0]
+
+    def connection_probe(self):
+        from lib.bluetooth import connection_probe
+        selected = self.health_probe()
+        if selected is None:
+            return DONE
+        peers, probe = selected
+        print('One unsynchronized initial connection fixture; this is not a timed or stateful attack reproduction.')
+        print('Normal health connections run separately before and after the raw fixture. Use your owned fixture.')
+        for index, name in enumerate(connection_probe.PRESETS, 1):
+            print('%3d  %s' % (index, name))
+        preset = connection_probe.PRESETS[number('Required preset, Enter = cancel: ', len(connection_probe.PRESETS))]
+        channel = number('Required channel  1=37  2=38  3=39, Enter = cancel: ', 3) + 37
+        while True:
+            recovery = ask('How do you restore your owned fixture? Enter = cancel: ')
+            if not recovery:
+                raise End
+            try:
+                recovery = operations.text(recovery, 300, 'Fixture recovery')
+                break
+            except Invalid as error:
+                print(error)
+        return self.run('connection-probe', 'le', peers,
+                        connection_probe=connection_probe.checked({'probe': probe, 'preset': preset, 'channel': channel}),
+                        recovery={'fixture_reset': recovery})[0]
+
+    def interference(self):
+        print('\nReactive BLE RF test: use an isolated setup. The firmware matches only four bytes, not a full peer identity.')
+        print('The host deadline is not a firmware watchdog. Receiver effect must be checked separately.')
+        channel = number('Advertising channel  1=37  2=38  3=39, Enter = 1: ', 3, 0) + 37
+        pattern = octets('Four-byte test-fixture match in hex, Enter = cancel: ')
+        while True:
+            text = ask('Byte offset from LL header (0-35), Enter = 0: ') or '0'
+            if text.isascii() and text.isdecimal() and int(text) <= 35:
+                position = int(text)
+                break
+            print('Type an integer from 0 to 35.')
+        seconds = number('Duration in seconds (1-10), Enter = 3: ', 10, 2) + 1
+        return self.run('interference', 'le', [], interference={'channel': channel, 'pattern': pattern,
+                        'position': position}, limits={'interference_seconds': seconds})[0]
+
     def advertise(self):
-        self.open()
+        from lib.bluetooth import advertisement_profiles
+        default = 1 if self.tool == 'ble-radio' else 0
+        self.backend = ('bluez', 'whad', 'both')[number('  1  Built-in Bluetooth\n  2  WHAD dongle\n  3  Both radios\nBackend, Enter = %d: ' % (default + 1), 3, default)]
+        if self.backend in ('bluez', 'both'):
+            self.open()
         print('\nOne broadcast, not addressed to a peer. Use your isolated test setup.')
         print('No pairing or GATT service is offered. Receiver observations must be checked separately.')
-        profile = ('synthetic', 'swift-pair')[number('  1  Synthetic (DKIT)\n  2  Swift Pair format\nProfile, Enter = 1: ', 2, 0)]
+        profiles_ = advertisement_profiles.PROFILES
+        for index, profile in enumerate(profiles_, 1):
+            print('%3d  %s' % (index, profile))
+        mode = number('  1  One profile\n  2  Ordered playlist\n  3  Random playlist\nMode, Enter = 1: ', 3, 0)
+        if mode == 0:
+            value = self.advertisement_fixture(profiles_[number('Profile, Enter = 1: ', len(profiles_), 0)])
+        else:
+            selected = sorted(numbers('Profile numbers separated by spaces, Enter = cancel: ', len(profiles_)))
+            if not selected:
+                raise End
+            value = {'profiles': [self.advertisement_fixture(profiles_[index]) for index in selected],
+                     'order': 'sequential' if mode == 1 else 'random', 'seed': 0,
+                     'step_seconds': number('Seconds per step (1-30), Enter = 3: ', 30, 2) + 1}
+        if self.backend == 'whad' and ask('Rotate test advertising addresses? Enter = no, yes = rotate: ').lower() == 'yes':
+            value['rotate_address'] = True
         seconds = number('Duration in seconds (1-30), Enter = 10: ', 30, 9) + 1
-        return self.run('advertise', 'le', [], advertisement={'profile': profile, 'name': 'DKITTEST'},
+        return self.run('advertise', 'le', [], advertisement=value,
                         limits={'advertisement_seconds': seconds})[0]
+
+    @staticmethod
+    def advertisement_fixture(profile):
+        from lib.bluetooth import advertisement_profiles
+        value = {'profile': profile, 'name': 'DKITTEST'}
+        if profile in advertisement_profiles.MODELS:
+            size = advertisement_profiles.MODELS[profile]
+            while True:
+                model = ask('Test model ID (%d bytes hex), Enter = zero/test ID: ' % size) or '00' * size
+                try:
+                    operations.octets(model, size, 'model')
+                    if len(model) == size * 2:
+                        value['model'] = model
+                        break
+                except Invalid:
+                    pass
+                print('Type exactly %d hex bytes.' % size)
+        if profile == 'apple-proximity-pair':
+            value['state'] = ('new', 'paired', 'tag')[number('State  1=new  2=paired  3=tag, Enter = 1: ', 3, 0)]
+            value['color'] = integer('Color (0-255), Enter = 0: ', 0, 255)
+        if profile in ('apple-nearby-info', 'apple-nearby-action', 'apple-malformed'):
+            value['action'] = integer('Action, Enter = 0: ', 0, 15 if profile.endswith('info') else 255)
+            value['flags'] = integer('Flags, Enter = profile default: ', 0, 255, 0xC0 if profile.endswith('action') else 0)
+        if profile == 'apple-nearby-info':
+            value['status'] = integer('Status (0-15), Enter = 0: ', 0, 15)
+        if profile == 'apple-malformed':
+            value['variant'] = ('action-info-tail', 'truncated-action')[number('Malformed TLV  1=tail  2=truncated, Enter = 1: ', 2, 0)]
+        if profile == 'lovespouse':
+            print('Use an isolated, consenting test fixture; there is no peer-address filter in this broadcast.')
+            value['command'] = octets('Explicit fixture command (3 bytes hex), Enter = cancel: ')
+            value['envelope'] = ('extended', 'compact')[number('Envelope  1=extended  2=compact, Enter = 1: ', 2, 0)]
+        return advertisement_profiles.checked(value)
 
     def collect(self):
         print('\nPBAP/MAP data export: contacts, call history and messages permitted by your test phone.')
@@ -358,8 +553,12 @@ def main(tool, folder=None, which=None):
             ('BLE GATT device', m.emulate_le), ('BLE test adverts', m.advertise),
             ('Classic pose + export', lambda: m.pose(True)), ('Classic pose + counts', m.pose),
             ('Classic SPP/OPP device', m.emulate_classic), ('JSON test plan', m.plan), ('Capabilities', m.able), recover],
-        'ble-radio': test + [('BLE GATT device', m.emulate_le), ('Malformed GATT writes', m.robustness),
-                            ('Capture connection', m.capture), ('JSON test plan', m.plan), ('Capabilities', m.able), recover]}[tool]
+        'ble-radio': [('Raw BLE frame tests', m.link_test), ('Initial connection probe', m.connection_probe),
+                      ('Reactive RF test', m.interference), ('RF packet tests', m.rf_packets),
+                      ('Malformed GATT writes', m.robustness), ('Access policy', m.access),
+                      ('Transactions', m.transact), ('Services (BLE)', m.inventory), ('BLE GATT device', m.emulate_le),
+                      ('BLE test adverts', m.advertise), ('BLE advert monitor', m.monitor),
+                      ('Capture connection', m.capture), ('JSON test plan', m.plan), ('Capabilities', m.able), recover]}[tool]
     try:
         return getattr(m, which)() if which else choose(entries)
     except End:

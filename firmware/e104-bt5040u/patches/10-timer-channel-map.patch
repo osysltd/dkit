@@ -1,0 +1,11 @@
+--- a/src/timer.cpp
++++ b/src/timer.cpp
+@@ -45,7 +45,7 @@
+     this->timers[i] = new Timer(i, 4);
+   }
+ 	for (int i=0;i<NUMBER_OF_TIMERS_3;i++) {
+-		this->timers[NUMBER_OF_TIMERS_4+i] = new Timer(NUMBER_OF_TIMERS_4+i, 3);
++		this->timers[NUMBER_OF_TIMERS_4+i] = new Timer(i, 3);
+ 	}
+ }
+ 

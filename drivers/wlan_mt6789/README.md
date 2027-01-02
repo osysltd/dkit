@@ -32,7 +32,7 @@ Only listen to networks you own or are allowed to test.
 
 For a new Droidian installation, include [`wlan_mt6789_monitor.ko`](wlan_mt6789_monitor.ko)
 under `Download/drivers/wlan_mt6789` as shown in the
-[installation guide](../../docs/install.md#3-copy-to-the-phone), or use the prepared bundle.
+[Volla Phone X23 installation guide](../../docs/volla-phone-x23.md#3-copy-to-the-phone), or use the prepared bundle.
 The installer compares the kernel
 version of the module with that of `boot.img`. If they differ, it prints a
 warning and Droidian keeps the stock driver.

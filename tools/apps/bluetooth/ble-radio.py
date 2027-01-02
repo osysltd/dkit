@@ -279,7 +279,7 @@ def table_of(interface, folder):
     if not devices or not sys.stdin.isatty():
         sys.exit(0)
     signal.signal(signal.SIGINT, signal.default_int_handler)
-    print('\nLook at one of your own devices: the dongle connects to it and reads all it gives away.')
+    print('\nSelect a device for the dongle to connect to and read its available data.')
 
     def step(device, *args):
         """The device goes over the input, so that it is not in the list of processes."""

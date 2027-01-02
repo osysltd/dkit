@@ -15,7 +15,7 @@ def initialize(action, stage):
     WHAD 1.2.18 wraps an open timeout in NotReady from Empty, and a UART
     write error in DeviceError from OSError. Retain those explicit causes.
     """
-    if stage not in ('device_create', 'central_init', 'peripheral_init', 'scanner_init'):
+    if stage not in ('device_create', 'central_init', 'peripheral_init', 'scanner_init', 'advertiser_init', 'interference_init', 'rf_packets_init'):
         raise ValueError('invalid WHAD initialization stage')
     try:
         return action()

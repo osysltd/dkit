@@ -1,0 +1,28 @@
+--- a/drivers/misc/mediatek/scp/rv/Makefile
++++ b/drivers/misc/mediatek/scp/rv/Makefile
+@@ -12,7 +12,10 @@
+ scp-$(CONFIG_MTK_TINYSYS_SCP_SUPPORT) += scp_dvfs.o
+ scp-$(CONFIG_MTK_TINYSYS_SCP_SUPPORT) += scp_hwvoter_dbg.o
+ 
+-ccflags-y += -D DEBUG_DO -fno-pic -mcmodel=large
++ccflags-y += -D DEBUG_DO -fno-pic
++ifeq ($(CONFIG_MTK_TINYSYS_SCP_SUPPORT),m)
++ccflags-y += -mcmodel=large
++endif
+ ccflags-y += -I$(srctree)/drivers/misc/mediatek/scp/include
+ ccflags-y += -I$(srctree)/drivers/misc/mediatek/include
+ ccflags-y += -I$(srctree)/drivers/clk/mediatek/
+--- a/drivers/misc/mediatek/vcp/rv/Makefile
++++ b/drivers/misc/mediatek/vcp/rv/Makefile
+@@ -10,7 +10,10 @@
+ vcp-$(CONFIG_MTK_TINYSYS_VCP_SUPPORT) += vcp_feature_table.o
+ vcp-$(CONFIG_MTK_TINYSYS_VCP_SUPPORT) += vcp_awake.o
+ 
+-ccflags-y += -D DEBUG_DO -fno-pic -mcmodel=large
++ccflags-y += -D DEBUG_DO -fno-pic
++ifeq ($(CONFIG_MTK_TINYSYS_VCP_SUPPORT),m)
++ccflags-y += -mcmodel=large
++endif
+ ccflags-y += -I$(srctree)/drivers/misc/mediatek/vcp/include
+ ccflags-y += -I$(srctree)/drivers/misc/mediatek/include
+ ccflags-y += -I$(srctree)/drivers/misc/mediatek/vcp/rv

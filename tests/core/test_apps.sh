@@ -105,7 +105,7 @@ mkdir "$T/update-bin"
 sed -i 's|^PATH=|PATH="$T/update-bin":|' "$R/dkit.sh"
 cat > "$T/update-bin/git" <<'EOF'
 #!/bin/bash
-[[ "$*" == *'clone --quiet --depth 1 --branch main --single-branch -- https://github.com/osysltd/volla-x23-droidian.git '* ]] || exit 99
+[[ "$*" == *'clone --quiet --depth 1 --branch main --single-branch -- https://github.com/osysltd/dkit.git '* ]] || exit 99
 printf '%s\n' "${!#}" > "$T/checkout"
 [ "${FAIL_CLONE:-no}" = no ] || exit 128
 mkdir -p "${!#}/tools"

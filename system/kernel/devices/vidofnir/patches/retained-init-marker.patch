@@ -1,0 +1,167 @@
+--- a/init/main.c
++++ b/init/main.c
+@@ -112,6 +112,10 @@
+ 
+ #include <kunit/test.h>
+ 
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && defined(CONFIG_ARM64) && IS_BUILTIN(CONFIG_MTK_AEE_IPANIC)
++#include "../drivers/misc/mediatek/include/mt-plat/mboot_params.h"
++#endif
++
+ static int kernel_init(void *);
+ 
+ extern void init_IRQ(void);
+@@ -1202,8 +1206,16 @@
+ 	if (initcall_blacklisted(fn))
+ 		return -EPERM;
+ 
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && defined(CONFIG_ARM64) && IS_BUILTIN(CONFIG_MTK_AEE_IPANIC)
++	if (is_global_init(current) && system_state < SYSTEM_RUNNING)
++		aee_rr_rec_dkit_init((unsigned long)fn, AEE_DKIT_INIT_ENTERED);
++#endif
+ 	do_trace_initcall_start(fn);
+ 	ret = fn();
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && defined(CONFIG_ARM64) && IS_BUILTIN(CONFIG_MTK_AEE_IPANIC)
++	if (is_global_init(current) && system_state < SYSTEM_RUNNING)
++		aee_rr_rec_dkit_init((unsigned long)fn, AEE_DKIT_INIT_RETURNED);
++#endif
+ 	do_trace_initcall_finish(fn, ret);
+ 
+ 	msgbuf[0] = 0;
+@@ -1313,6 +1325,10 @@
+ 	do_ctors();
+ 	usermodehelper_enable();
+ 	do_initcalls();
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && defined(CONFIG_ARM64) && IS_BUILTIN(CONFIG_MTK_AEE_IPANIC)
++	if (is_global_init(current) && system_state < SYSTEM_RUNNING)
++		aee_rr_rec_dkit_init(0, AEE_DKIT_INIT_DONE);
++#endif
+ }
+ 
+ static void __init do_pre_smp_initcalls(void)
+--- a/drivers/misc/mediatek/aee/mrdump/mboot_params.c
++++ b/drivers/misc/mediatek/aee/mrdump/mboot_params.c
+@@ -28,6 +28,11 @@
+ #include <linux/vmalloc.h>
+ 
+ #include <mt-plat/aee.h>
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && defined(CONFIG_ARM64) && IS_BUILTIN(CONFIG_MTK_AEE_IPANIC)
++#include <asm/cacheflush.h>
++#include <asm/sections.h>
++#include <mt-plat/mboot_params.h>
++#endif
+ #include "mboot_params_internal.h"
+ #include "mrdump_helper.h"
+ #include "mrdump_mini.h"
+@@ -44,6 +49,10 @@
+ #define ARRAY_LEN_8 8
+ 
+ static int mboot_params_init_done;
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && defined(CONFIG_ARM64) && IS_BUILTIN(CONFIG_MTK_AEE_IPANIC)
++/* Assigned only by the existing cached-DRAM mapping branch. */
++static bool dkit_marker_dram;
++#endif
+ static unsigned int old_wdt_status;
+ static int mboot_params_clear;
+ 
+@@ -531,6 +540,9 @@
+ 	if (!mbootlog_buf)
+ 		pr_notice("mboot_params: mbootlog_buf(SYS_LAST_KMSG) invalid");
+ 	mboot_params_init_done = 1;
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && defined(CONFIG_ARM64) && IS_BUILTIN(CONFIG_MTK_AEE_IPANIC)
++	aee_rr_rec_dkit_init(0, AEE_DKIT_INIT_ARMED);
++#endif
+ 	return 0;
+ }
+ 
+@@ -689,6 +701,9 @@
+ 			pr_info("mboot_params: using dram:0x%llx(0x%llx)\n",
+ 				start, size);
+ 			bufp = remap_lowmem(start, size);
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && defined(CONFIG_ARM64) && IS_BUILTIN(CONFIG_MTK_AEE_IPANIC)
++		dkit_marker_dram = bufp != NULL;
++#endif
+ 		} else {
+ 			pr_info("mboot_params: unknown def type:%d\n",
+ 					sram.def_type);
+@@ -2214,6 +2229,60 @@
+ 	aee_rr_rec_scp_pc(pc);
+ 	aee_rr_rec_scp_lr(lr);
+ }
++
++
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && defined(CONFIG_ARM64) && IS_BUILTIN(CONFIG_MTK_AEE_IPANIC)
++/* Temporary diagnostic ID: d89-marker-01; not a binary hash or attestation. */
++#define DKIT_INIT_CAPTURE_ID 0xd89001ULL
++#define DKIT_INIT_OFFSET_LIMIT (1UL << 28)
++
++void aee_rr_rec_dkit_init(unsigned long fn, unsigned int state)
++{
++	unsigned long offset = 0;
++	u64 value;
++	u64 observed;
++	size_t field_end;
++
++	if (!mboot_params_init_done || !mboot_params_buffer || !dkit_marker_dram)
++		return;
++	if (mboot_params_buffer->sz_buffer != MBOOT_PARAMS_DRAM_SIZE)
++		return;
++	if (mboot_params_buffer->off_linux < sizeof(*mboot_params_buffer))
++		return;
++	if ((size_t)mboot_params_buffer->off_linux + sizeof(struct last_reboot_reason) >
++	    mboot_params_buffer->sz_buffer)
++		return;
++	field_end = (size_t)mboot_params_buffer->off_linux +
++		offsetof(struct last_reboot_reason, last_init_func) + sizeof(unsigned long);
++	if (sizeof(unsigned long) != sizeof(u64) ||
++	    field_end > mboot_params_buffer->sz_buffer ||
++	    !IS_ALIGNED((unsigned long)&RR_LINUX->last_init_func, sizeof(u64)))
++		return;
++	if (READ_ONCE(RR_LINUX->last_init_func) == ~0UL)
++		return;
++	if (state == AEE_DKIT_INIT_ENTERED || state == AEE_DKIT_INIT_RETURNED) {
++		if (fn < (unsigned long)_stext || fn >= (unsigned long)_end)
++			return;
++		offset = fn - (unsigned long)_stext;
++		if (offset >= DKIT_INIT_OFFSET_LIMIT || !IS_ALIGNED(offset, 4))
++			return;
++	} else if (state != AEE_DKIT_INIT_ARMED && state != AEE_DKIT_INIT_DONE) {
++		return;
++	} else if (fn) {
++		return;
++	}
++	value = (0xd9ULL << 56) | (DKIT_INIT_CAPTURE_ID << 32) |
++		((u64)offset << 4) | state;
++	/* The owner mapped this DRAM reserve as cached PAGE_KERNEL. */
++	if (state == AEE_DKIT_INIT_ARMED)
++		__clean_dcache_area_poc(mboot_params_buffer, mboot_params_buffer->sz_buffer);
++	WRITE_ONCE(RR_LINUX->last_init_func, (unsigned long)value);
++	__clean_dcache_area_poc(&RR_LINUX->last_init_func, sizeof(unsigned long));
++	observed = READ_ONCE(RR_LINUX->last_init_func);
++	if (observed != value)
++		pr_notice("dkit init marker readback unavailable\n");
++}
++#endif
+ 
+ void aee_rr_rec_last_init_func(unsigned long val)
+ {
+--- a/drivers/misc/mediatek/include/mt-plat/mboot_params.h
++++ b/drivers/misc/mediatek/include/mt-plat/mboot_params.h
+@@ -191,6 +191,17 @@
+ extern void aee_rr_rec_hps_cb_cpu_bitmask(unsigned int val);
+ extern void aee_rr_rec_hps_cb_footprint(unsigned int val);
+ extern void aee_rr_rec_hps_cb_fp_times(unsigned long long val);
++
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && defined(CONFIG_ARM64) && IS_BUILTIN(CONFIG_MTK_AEE_IPANIC)
++enum aee_dkit_init_state {
++	AEE_DKIT_INIT_ARMED = 1,
++	AEE_DKIT_INIT_ENTERED = 2,
++	AEE_DKIT_INIT_RETURNED = 3,
++	AEE_DKIT_INIT_DONE = 4,
++};
++void aee_rr_rec_dkit_init(unsigned long fn, unsigned int state);
++#endif
++
+ extern void aee_rr_rec_last_init_func(unsigned long val);
+ extern void aee_rr_rec_last_sync_func(unsigned long val);
+ extern void aee_rr_rec_last_async_func(unsigned long val);

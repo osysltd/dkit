@@ -1,17 +1,5 @@
 # the scripts run on Linux and Android, a Windows checkout must not add CR
-.gitattributes text eol=lf
-.gitignore text eol=lf
-*.sh     text eol=lf
-*.ps1    text eol=lf
-*.py     text eol=lf
-*.patch  text eol=lf
-*.json   text eol=lf
-*.nfc    text eol=lf
-*.txt    text eol=lf
-*.md     text eol=lf
-*.js     text eol=lf
-*.c      text eol=lf
-Makefile text eol=lf
+* text=auto eol=lf
 *.ko     binary
 *.so     binary
 *.bin    binary

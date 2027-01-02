@@ -1,0 +1,18 @@
+--- a/drivers/misc/mediatek/cmdq/mailbox/Makefile
++++ b/drivers/misc/mediatek/cmdq/mailbox/Makefile
+@@ -63,12 +63,15 @@
+ obj-$(CONFIG_MTK_CMDQ_MBOX_EXT) += mtk-cmdq-drv-ext.o
+ mtk-cmdq-drv-ext-y := mtk-cmdq-mailbox-ext.o mtk-cmdq-helper-ext.o cmdq-util.o
+ 
+ obj-$(CONFIG_MTK_CMDQ_MBOX_EXT) += cmdq-test.o
+ 
+ ifeq ($(CONFIG_MTK_CMDQ_MBOX_EXT), y)
++ifeq ($(MTK_PLATFORM),mt6789)
++obj-y += cmdq-platform-mt6789.o
++endif
+ obj-$(CONFIG_MTK_CMDQ_MBOX_EXT_MT6768) += cmdq-platform-mt6768.o
+ obj-$(CONFIG_MTK_CMDQ_MBOX_EXT_MT6765) += cmdq-platform-mt6765.o
+ obj-$(CONFIG_MTK_CMDQ_MBOX_EXT_MT6761) += cmdq-platform-mt6761.o
+ obj-$(CONFIG_MTK_CMDQ_MBOX_EXT_MT6739) += cmdq-platform-mt6739.o
+ else
+ ifneq ($(wildcard $(srctree)/$(src)/cmdq-platform-mt6833.c),)

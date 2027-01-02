@@ -1,0 +1,69 @@
+{
+  "format": 1,
+  "profile": "vidofnir",
+  "release": "5.10.168-dkit-volla-vidofnir",
+  "original": {
+    "bytes": 31311209,
+    "sha256": "67e3a6ff8f8633b4b5630ea2bf0ef1482bb5f119ad480e786d7dcec24a4642c1"
+  },
+  "segments": [
+    {
+      "name": "prefix",
+      "encoding": "newc",
+      "stored": {
+        "bytes": 4965908,
+        "sha256": "4c0e47a9cb363050bc59a98353ad9a501639bfc3f10ee88d6f312e7ba201206a"
+      },
+      "expanded": {
+        "bytes": 4965908,
+        "sha256": "4c0e47a9cb363050bc59a98353ad9a501639bfc3f10ee88d6f312e7ba201206a"
+      }
+    },
+    {
+      "name": "vendor",
+      "encoding": "lz4-legacy",
+      "stored": {
+        "bytes": 6690928,
+        "sha256": "fa925838b87ba6e8865eebdb1606a207784c0f133abde6b56ec67fd962f37e37"
+      },
+      "expanded": {
+        "bytes": 24214528,
+        "sha256": "d6434e5b0474977e336cd29c4cea066af3a63d68ab5cb2184d086bcd4b8fabdc"
+      }
+    },
+    {
+      "name": "generic",
+      "encoding": "lz4-legacy",
+      "stored": {
+        "bytes": 19654373,
+        "sha256": "625dba94edd1f3004cb4f91dd5e7dc28d2bcad82df209c15950062c0c54a244b"
+      },
+      "expanded": {
+        "bytes": 48412672,
+        "sha256": "fb9e4956ae128977fd4b4f64991612f244cbec3bde2c422195207c65c9d73142"
+      }
+    }
+  ],
+  "patches": [
+    {
+      "path": "patches/vidofnir-prefix-release.patch",
+      "bytes": 965,
+      "sha256": "2ce0fb94839addf18456c2716e66375a5c9c7b506baebc5233039f862b2893fe",
+      "files": [
+        {
+          "path": "scripts/dkit-start",
+          "beforeSha256": "53bd16dda926edf571d045a1d4098dece3b632654f5f9cdcffb32bc93da85c20",
+          "afterSha256": "2e4c8afe926b614b43dc36d961dee5d8d73c73c7514cbe538a9c65d2edfda15f"
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "boot_manager_entry_sha256": "ec9fee16a9d1a5f91317d03db5ee0e2292e87345fa53c1347290cb8d77f275a5",
+    "stock_kernel_sha256": "b633d208354ad964cdf1fa98eb7c73c5cbc3beeae14b13049a94b92a862002f3",
+    "approved_zip_sha256": "718861ef31f780d7419fca7d5b0a84c7307d590468248c4431b5477c0985a6d6",
+    "boot_img_sha256": "70d0cadba1021b91bec0675658d736b188e0571a4cb874653e1c4209e5779dd7",
+    "vendor_boot_img_sha256": "5638b37956a1a4f16182ca08707941b1b6906746caac9a2d782bfa4ad9072fcf",
+    "observation": "Exact original Boot Manager input; generic and vendor regions byte-equal to the approved Droidian 20261115 image set. Prefix contains installed additions and original stock driver bytes. No Git revision asserted for original boot assets."
+  }
+}

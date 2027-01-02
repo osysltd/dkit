@@ -1,0 +1,3 @@
+# WMT and Wi-Fi initialization is performed by the existing wmt_loader.
+on property:vendor.connsys.driver.ready=yes
+    start wlan_assistant

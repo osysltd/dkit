@@ -1,0 +1,51 @@
+--- a/drivers/gpu/drm/mediatek/mml/mtk-mml-tp-mt6893.c
++++ b/drivers/gpu/drm/mediatek/mml/mtk-mml-tp-mt6893.c
+@@ -20,7 +20,7 @@
+ #define MML_IR_MAX_FRAME	(3840 * 2176)
+ #define MML_IR_MAX_WIDTH	3200
+ 
+-int mml_force_rsz;
++static int mml_force_rsz;
+ module_param(mml_force_rsz, int, 0644);
+ 
+ enum topology_dual {
+@@ -29,7 +29,7 @@
+ 	MML_DUAL_ALWAYS,
+ };
+ 
+-int mml_dual;
++static int mml_dual;
+ module_param(mml_dual, int, 0644);
+ 
+ enum topology_scenario {
+--- a/drivers/gpu/drm/mediatek/mml/mtk-mml-tp-mt6879.c
++++ b/drivers/gpu/drm/mediatek/mml/mtk-mml-tp-mt6879.c
+@@ -14,7 +14,7 @@
+ #define TOPOLOGY_PLATFORM	"mt6879"
+ #define AAL_MIN_WIDTH		50	/* TODO: define in tile? */
+ 
+-int mml_force_rsz;
++static int mml_force_rsz;
+ module_param(mml_force_rsz, int, 0644);
+ 
+ enum topology_scenario {
+--- a/drivers/gpu/drm/mediatek/mml/mtk-mml-tp-mt6895.c
++++ b/drivers/gpu/drm/mediatek/mml/mtk-mml-tp-mt6895.c
+@@ -26,7 +26,7 @@
+ 
+ #define MML_IR_MAX_OPP		1	/* use OPP index 0(229Mhz) 1(273Mhz) */
+ 
+-int mml_force_rsz;
++static int mml_force_rsz;
+ module_param(mml_force_rsz, int, 0644);
+ 
+ enum topology_dual {
+@@ -35,7 +35,7 @@
+ 	MML_DUAL_ALWAYS,
+ };
+ 
+-int mml_dual;
++static int mml_dual;
+ module_param(mml_dual, int, 0644);
+ 
+ int mml_path_swap;

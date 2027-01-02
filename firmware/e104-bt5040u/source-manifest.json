@@ -80,6 +80,252 @@
           "afterSha256": "119bdd8d6f8840a04ecdac1ac3c913e4c0c64875b3f8f849bd4ba878119dae0f"
         }
       ]
+    },
+    {
+      "path": "patches/07-radio-disable.patch",
+      "bytes": 2153,
+      "sha256": "a1a1c0a91a9142e25510beda972f01ce0f732a17933417d1fbc20f97435ea724",
+      "files": [
+        {
+          "path": "src/radio.cpp",
+          "beforeSha256": "658607096cb1aa2e0fe71a6aca824d9af318b178909f4f27611b4a216338e09e",
+          "afterSha256": "f50e5fe4af1f6b0470a57251733f71ec15b5eccadbb858f4979b9c07980fb4ca"
+        }
+      ]
+    },
+    {
+      "path": "patches/08-send-transition.patch",
+      "bytes": 749,
+      "sha256": "1432317a8c678536efa93bdd6dfa9b737974cb1f8777a209934cfeda9180cd82",
+      "files": [
+        {
+          "path": "src/radio.cpp",
+          "beforeSha256": "f50e5fe4af1f6b0470a57251733f71ec15b5eccadbb858f4979b9c07980fb4ca",
+          "afterSha256": "0fc90d624f8fd3c28b8ea7644702d70579ef4a1856a9e536620db07bfdcd41ba"
+        }
+      ]
+    },
+    {
+      "path": "patches/09-esb-stop-timers.patch",
+      "bytes": 385,
+      "sha256": "afb8c5647e43cf3a0a64086fc1e7d1f9107a7d91917313537293b5e251b06148",
+      "files": [
+        {
+          "path": "src/controllers/esbcontroller.cpp",
+          "beforeSha256": "e188966999b2dec4e31a07ecd484101292e30ec1352cbdbb301a0299c61c0b77",
+          "afterSha256": "7f9cfa2758ac4417883674a4405575ba86685dbe5d380341ce548930fb08817b"
+        }
+      ]
+    },
+    {
+      "path": "patches/10-timer-channel-map.patch",
+      "bytes": 288,
+      "sha256": "6672f558a44b88ede0f662479b49a95790048e4153c5c60a53d2fe1cb450ac02",
+      "files": [
+        {
+          "path": "src/timer.cpp",
+          "beforeSha256": "8be696a86c38688ffe7da28d14c7d1b3cbbc45f8993c442b2064c670a027bacb",
+          "afterSha256": "f4a80df841d4b9f72e528ff1f4a9edad3c113bab876410a9b5631cb2a2a4b1fe"
+        }
+      ]
+    },
+    {
+      "path": "patches/11-timer-stale-event.patch",
+      "bytes": 1613,
+      "sha256": "33bdbc6509879c38aa4d088d4be1c8e2571d7b3989293f89733445017abc1a51",
+      "files": [
+        {
+          "path": "src/timer.cpp",
+          "beforeSha256": "f4a80df841d4b9f72e528ff1f4a9edad3c113bab876410a9b5631cb2a2a4b1fe",
+          "afterSha256": "f2f288fa228ed01387870de11fd546db72fe7a94d64f0012bd8f99a6846c0f54"
+        }
+      ]
+    },
+    {
+      "path": "patches/12-controller-tx-backing.patch",
+      "bytes": 8799,
+      "sha256": "cd0481ae4bda7756a25dcdcb254ce516ceb1148466e45d0d459f2d4802cd6a7b",
+      "files": [
+        {
+          "path": "src/radio.h",
+          "beforeSha256": "874c21213686e4f60239ac81a39f268b76e2dab6adda89f79eb5eea2e5b09956",
+          "afterSha256": "d114cab14d06d7564467e7fb8ca43c39aa051fe296f988e730973e6ccfb48120"
+        },
+        {
+          "path": "src/radio.cpp",
+          "beforeSha256": "0fc90d624f8fd3c28b8ea7644702d70579ef4a1856a9e536620db07bfdcd41ba",
+          "afterSha256": "73a6a2d46397a1a58b87da88c716a27d7bace7af15d73a5bcf9fcc95472c8f3c"
+        },
+        {
+          "path": "src/controllers/genericcontroller.h",
+          "beforeSha256": "fe191452e1433401ae7899f822ceb52c24bcbae842c26a46c2b5ca260dbaafac",
+          "afterSha256": "9a21463c3f6aee6cfd3b1a109429a0f0207a306e523a3331ffce5dedad2dd33e"
+        },
+        {
+          "path": "src/controllers/genericcontroller.cpp",
+          "beforeSha256": "12b2f18e7327eafdfa3ea5a4fd1ba5000702a65f3699b7ac0b47d31d62390697",
+          "afterSha256": "99a0cd00134c5b7649cd1fd2bb30dfbc3ebe43700d29175d93bdb1e393f941c6"
+        },
+        {
+          "path": "src/controllers/esbcontroller.h",
+          "beforeSha256": "ac4e2d0369c452d8e4f0362d7d31aab01301a7e9c37ec52382d6ffa789b6c1b0",
+          "afterSha256": "39a39f45f0c74fd48947abc3a7dde06a68240d6d4712cea33006450b60bb0d93"
+        },
+        {
+          "path": "src/controllers/esbcontroller.cpp",
+          "beforeSha256": "7f9cfa2758ac4417883674a4405575ba86685dbe5d380341ce548930fb08817b",
+          "afterSha256": "514428717f5d4f79f3dfe0bdffe0a9323fec6a1d9a58f0506aecd90892087339"
+        },
+        {
+          "path": "src/core.cpp",
+          "beforeSha256": "95bb20a9625467d0ba1262b11833468538bcc6f624d3b967a348d3699cdf98d3",
+          "afterSha256": "34edb2130e4ddf0b78f197b194f4847d3824d4d9d57d97e271e7ab2c91d78b97"
+        }
+      ]
+    },
+    {
+      "path": "patches/13-esb-channel.patch",
+      "bytes": 554,
+      "sha256": "d877f754407af3f95244007282dd6df985aba3d832386da5f09553a05c3282e2",
+      "files": [
+        {
+          "path": "src/core.cpp",
+          "beforeSha256": "34edb2130e4ddf0b78f197b194f4847d3824d4d9d57d97e271e7ab2c91d78b97",
+          "afterSha256": "278401295eae1c6505e0bb105c097f71d32f83bfce226c20a56a504e504b9526"
+        }
+      ]
+    },
+    {
+      "path": "patches/14-build-identity.patch",
+      "bytes": 341,
+      "sha256": "128c204fd7744c6f1a4a1f583717fb646a856e72fb7b0495da1e03f7c21c840b",
+      "files": [
+        {
+          "path": "src/version.h",
+          "beforeSha256": "058ee102ff655e6b38b54497b0ba8952cd26de82d62d3da8ace348f1dc6f2bbf",
+          "afterSha256": "13068edc81534b8bc2737c52aec51bf38881f05057c23e160274956937f31b25"
+        }
+      ]
     }
-  ]
+  ],
+  "archives": [
+    {
+      "path": "nRF5_SDK_17.1.0_ddde560.zip",
+      "url": "https://files.nordicsemi.com/artifactory/nRF5-SDK/external/nRF5_SDK_v17.x.x/nRF5_SDK_17.1.0_ddde560.zip",
+      "version": "17.1.0",
+      "bytes": 131838843,
+      "sha256": "5bfe38e744c39fd7f30e10077ba12df306ef91f368894795d6a3e7a62dc68061"
+    },
+    {
+      "path": "arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi.tar.xz",
+      "url": "https://developer.arm.com/-/media/Files/downloads/gnu/14.3.rel1/binrel/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi.tar.xz",
+      "version": "14.3.rel1",
+      "bytes": 149789432,
+      "sha256": "8f6903f8ceb084d9227b9ef991490413014d991874a1e34074443c2a72b14dbd"
+    }
+  ],
+  "build": {
+    "board": "BOARD_PCA10059",
+    "target": "nrf52840_xxaa",
+    "flash": {
+      "start": 4096,
+      "length": 913408
+    },
+    "ram": {
+      "start": 536870920,
+      "length": 261888
+    },
+    "heap": 8192,
+    "stack": 8192,
+    "submoduleSources": [
+      {
+        "path": "whad-lib",
+        "repository": "https://github.com/whad-team/whad-lib",
+        "commit": "db0949fe25e06e338a82dc42cbc56802714c3fde",
+        "tree": "654e2beeae78de003c2f8c073c05f6836689abc1",
+        "submodules": {
+          "nanopb": "ae4959ec848503796f63319a7f3ae345b41f354a"
+        }
+      },
+      {
+        "path": "whad-lib/nanopb",
+        "repository": "https://github.com/nanopb/nanopb",
+        "commit": "ae4959ec848503796f63319a7f3ae345b41f354a",
+        "tree": "1834a40accdcae5a30bfb1d6d9104a334143fb81",
+        "submodules": {},
+        "symlinks": {
+          "spm_headers/nanopb/pb.h": "../../pb.h",
+          "spm_headers/nanopb/pb_common.h": "../../pb_common.h",
+          "spm_headers/nanopb/pb_decode.h": "../../pb_decode.h",
+          "spm_headers/nanopb/pb_encode.h": "../../pb_encode.h"
+        }
+      }
+    ],
+    "dfu": {
+      "status": "pinned-standalone-packager",
+      "provider": "Nordic pc-nrfutil 6.1.7 standalone Linux x86_64",
+      "command": [
+        "pkg",
+        "generate",
+        "--hw-version",
+        "52",
+        "--sd-req",
+        "0x00",
+        "--debug-mode",
+        "--application",
+        "nrf52840_xxaa.hex",
+        "butterfly-fwupgrade.zip"
+      ],
+      "tool": {
+        "method": "official_release_standalone",
+        "version": "6.1.7",
+        "source": {
+          "repository": "https://github.com/NordicSemiconductor/pc-nrfutil",
+          "commit": "804bc0ffa9929d4c74238eb7abdfb62ad660e122",
+          "tree": "c7bb843a5a51bd3ff2ddbe43a0770eb581c6c986"
+        },
+        "input": {
+          "path": "nrfutil-6.1.7-linux",
+          "url": "https://github.com/NordicSemiconductor/pc-nrfutil/releases/download/v6.1.7/nrfutil-linux",
+          "bytes": 26071480,
+          "sha256": "f45cf2f552d2ccbe5dc045a1e0725415d7e65c7ebd813ad4555f21c448cf8065"
+        },
+        "provenance": {
+          "publisher": "NordicSemiconductor GitHub release v6.1.7",
+          "upstream_published_binary_digest": null,
+          "binary_sha256_origin": "self_computed_after_official_TLS_release_download",
+          "source_binary_rebuild_equivalence": "not_established",
+          "bundle_dependency_SBOM": "not_published_in_release_metadata"
+        },
+        "license": {
+          "name": "Nordic Semiconductor custom five-clause license",
+          "url": "https://raw.githubusercontent.com/NordicSemiconductor/pc-nrfutil/804bc0ffa9929d4c74238eb7abdfb62ad660e122/LICENSE",
+          "bytes": 1929,
+          "sha256": "afe8f69a289b1da0c811b1b9b04e23204d82e87c90d0d7657aaf406326407ce9",
+          "path": "LICENSE.nrfutil.txt"
+        }
+      },
+      "policy": {
+        "hardwareVersion": 52,
+        "softdeviceRequirements": [
+          0
+        ],
+        "debugMode": true,
+        "applicationVersion": 4294967295,
+        "bootValidation": "generated-crc",
+        "unsigned": true
+      }
+    },
+    "identity": {
+      "author": "Romain Cayre",
+      "version": [
+        1,
+        1,
+        6
+      ],
+      "url": "https://github.com/whad-team/butterfly#dkit-d4480d8ffbdeb0949fe98affa371ff8552c8a5e04d6599e347b8e2481354253f",
+      "inputsSha256": "d4480d8ffbdeb0949fe98affa371ff8552c8a5e04d6599e347b8e2481354253f",
+      "inputPatchCount": 13
+    }
+  }
 }

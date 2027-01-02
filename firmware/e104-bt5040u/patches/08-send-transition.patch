@@ -1,0 +1,27 @@
+--- a/src/radio.cpp
++++ b/src/radio.cpp
+@@ -1185,11 +1185,7 @@
+ }
+ 
+ bool Radio::send(uint8_t *data,int size,int frequency, uint8_t channel) {
+-	NVIC_DisableIRQ(RADIO_IRQn);
+-	NRF_RADIO->SHORTS = 0;
+-	NRF_RADIO->EVENTS_DISABLED = 0;
+-	NRF_RADIO->TASKS_DISABLE = 1;
+-	while(NRF_RADIO->EVENTS_DISABLED == 0);
++	this->disable();
+ 
+ 	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk | RADIO_SHORTS_DISABLED_RXEN_Msk;
+ 	if (this->rssi) {
+@@ -1216,9 +1212,10 @@
+ 	this->state = TX;
+ 	NRF_RADIO->INTENSET =  0x00000008;
+ 
+-	NVIC_EnableIRQ(RADIO_IRQn);
+ 	NRF_RADIO->EVENTS_READY = 0;
+ 	NRF_RADIO->EVENTS_END = 0;
++	NVIC_ClearPendingIRQ(RADIO_IRQn);
++	NVIC_EnableIRQ(RADIO_IRQn);
+ 	NRF_RADIO->TASKS_TXEN = 1;
+ 
+ 	return false;

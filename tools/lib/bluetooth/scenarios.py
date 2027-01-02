@@ -37,7 +37,10 @@ class Context:
         random, patience = self.peer['address_type'] == 'random', self.plan['limits']['request_seconds']
         if self.plan['backend'] == 'whad':
             from lib.bluetooth import whad_backend
-            return whad_backend.Client(self.peer['address'], random, patience)
+            options = {}
+            if self.plan['scenario'] == 'link-test' and 'connection' in self.plan['link_test']:
+                options['connection'] = self.plan['link_test']['connection']
+            return whad_backend.Client(self.peer['address'], random, patience, **options)
         if paired:
             return bluez_backend.PairedClient(self.bus, self.adapter, self.peer['address'], patience)
         return att.RawClient(self.peer['address'], random, self.adapter.address, patience)
@@ -63,7 +66,7 @@ def execute(context):
     if plan['missing_consent']:
         raise Invalid('This needs your consent to %s.' % ' and to '.join(operations.CONSENTS[m] for m in plan['missing_consent']), 'no_consent')
     versions = {}
-    if plan['backend'] == 'bluez':
+    if plan['backend'] in ('bluez', 'both'):
         c.bus = c.bus or bluez_backend.Bus()
         c.adapter = bluez_backend.choose_adapter(c.bus, plan['adapter'])
         plan['adapter'] = c.adapter.address
@@ -71,6 +74,9 @@ def execute(context):
         locks = [(c.adapter.radio, 'capture' if plan['scenario'] == 'capture' else 'control')]
         if plan['capture']:
             locks.append((c.adapter.radio, 'capture'))
+        if plan['backend'] == 'both':
+            locks.append((DONGLE, 'control'))
+            versions['whad'] = WHAD_VERSION
     else:
         if plan['adapter'] not in (None, DONGLE):
             raise Invalid('The dongle is the adapter %s.' % DONGLE)
@@ -80,7 +86,7 @@ def execute(context):
         run = assessment.Run(c.tool, plan, c.folder, c.runtime, locks, changes, versions, c.say)
         with run:
             c.run = run
-            if plan['backend'] == 'bluez':
+            if plan['backend'] in ('bluez', 'both'):
                 run.session.know('adapter_model', c.adapter.values.get('Modalias'), 'bluez') if c.adapter.values.get('Modalias') else None
             if plan['capture']:
                 capture.LocalRecorder(run, c.adapter, plan['limits'])
@@ -303,7 +309,34 @@ def collect(c):
     emulation.collect(c.run, c.session, c.adapter, address, c.plan, True)
 
 
-SCENARIOS = {'advertise': advertising.serve, 'inventory': inventory, 'access': access_rules, 'permissions': access_rules, 'transact': transact, 'pairing': pairing, 'capture': record,
+def monitor(context):
+    from lib.bluetooth import advertisement_watch
+    return advertisement_watch.run(context)
+
+
+def link_test(context):
+    from lib.bluetooth import link_tests
+    return link_tests.run(context)
+
+
+def interference(context):
+    from lib.bluetooth import interference as rf_test
+    return rf_test.run(context)
+
+
+def rf_packets(context):
+    from lib.bluetooth import rf_packets as packet_test
+    return packet_test.run(context)
+
+
+def connection_probe(context):
+    from lib.bluetooth import connection_probe as initial_test
+    return initial_test.run(context)
+
+
+SCENARIOS = {'monitor': monitor, 'link-test': link_test, 'interference': interference,
+             'rf-packets': rf_packets, 'connection-probe': connection_probe,
+             'advertise': advertising.serve, 'inventory': inventory, 'access': access_rules, 'permissions': access_rules, 'transact': transact, 'pairing': pairing, 'capture': record,
              'robustness': robust, 'emulate': emulate, 'pose': pose, 'collect': collect}
 
 

@@ -3,6 +3,7 @@
 
     python flash.py              finds the dongle by itself
     python flash.py --port COM5  uses this serial port
+    python flash.py --package DIR --force  selects a verified new candidate pair
 
 Runs on Linux, in Droidian and on Windows. It needs Python 3 and pyserial.
 Two bootloaders are supported: the one the dongle is sold with (Nordic Open
@@ -22,13 +23,15 @@ import tempfile
 import time
 import zlib
 
+import firmware_inputs
+
 try:
     import serial
     from serial.tools.list_ports import comports
 except ImportError:
     sys.exit("pyserial is missing. Droidian: sudo apt install python3-serial   PC: pip install pyserial")
 
-# ButteRFly 1.1.6 with the patches in the folder patches, see README.md
+# Delivered six-patch recovery pair; new repaired builds are explicit --package inputs.
 FOLDER = os.path.dirname(os.path.abspath(__file__))
 INIT = ("butterfly-1.1.6-dkit.dat", "c6c6614802436cc45cf339a64e5fa8b2f2a7387c85dce51ba0f354a3b48b3c61")
 APP = ("butterfly-1.1.6-dkit.bin", "98922edce935750df471323d548c9c4f9abbba62172690dfb427e11a83474752")
@@ -55,53 +58,112 @@ def load(name, checksum):
 class NordicDfu:
     PING, PRN, MTU, SELECT, CREATE, WRITE, CRC, EXECUTE = 0x09, 0x02, 0x07, 0x06, 0x01, 0x08, 0x03, 0x04
     COMMAND, DATA = 1, 2
+    REPLIES = {PING: ("PING", 1), PRN: ("PRN", 0), MTU: ("MTU", 2),
+               SELECT: ("SELECT", 12), CREATE: ("CREATE", 0), CRC: ("CRC", 8), EXECUTE: ("EXECUTE", 0)}
+    # Used replies have a 3-byte header and at most SELECT's three uint32s.
+    MAX_RESPONSE = 3 + max(length for _, length in REPLIES.values())
+    MAX_WIRE = 2 * MAX_RESPONSE + 2   # worst-case escaping, leading/trailing END
+    RESPONSE_TIMEOUT = 10.0          # the serial port's existing response budget
 
     def __init__(self, port):
         self.port = port
+        self.mtu, self.room = None, 0
 
     def send(self, packet):
-        self.port.write(packet.replace(b"\xdb", b"\xdb\xdd").replace(b"\xc0", b"\xdb\xdc") + b"\xc0")
+        encoded = packet.replace(b"\xdb", b"\xdb\xdd").replace(b"\xc0", b"\xdb\xdc") + b"\xc0"
+        if self.mtu is not None and len(encoded) > self.mtu:
+            raise OSError("packet exceeds the negotiated MTU")
+        self.port.write(encoded)
 
     def receive(self):
-        raw = b""
-        while not raw.endswith(b"\xc0"):
-            byte = self.port.read(1)
-            if not byte:
-                raise OSError("the dongle does not answer")
-            if byte != b"\xc0" or raw:
-                raw += byte
-        return raw[:-1].replace(b"\xdb\xdc", b"\xc0").replace(b"\xdb\xdd", b"\xdb")
+        raw, escaped = bytearray(), False
+        original_timeout = self.port.timeout
+        deadline = time.monotonic() + self.RESPONSE_TIMEOUT
+        try:
+            for _ in range(self.MAX_WIRE):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise OSError("response timeout")
+                self.port.timeout = remaining if original_timeout is None else min(original_timeout, remaining)
+                byte = self.port.read(1)
+                if time.monotonic() >= deadline:
+                    raise OSError("response timeout")
+                if not byte:
+                    raise OSError("the dongle does not answer")
+                if byte == b"\xc0":
+                    if escaped:
+                        raise OSError("unfinished SLIP escape")
+                    if raw:
+                        return bytes(raw)
+                    continue
+                if escaped:
+                    if byte not in (b"\xdc", b"\xdd"):
+                        raise OSError("invalid SLIP escape")
+                    raw.append(0xC0 if byte == b"\xdc" else 0xDB)
+                    escaped = False
+                elif byte == b"\xdb":
+                    escaped = True
+                else:
+                    raw.extend(byte)
+                if len(raw) > self.MAX_RESPONSE:
+                    raise OSError("response exceeds the supported DFU frame size")
+            raise OSError("response exceeds the DFU wire byte budget")
+        finally:
+            self.port.timeout = original_timeout
 
     def request(self, op, payload=b""):
-        self.send(bytes([op]) + payload)
-        answer = self.receive()
+        if op not in self.REPLIES:
+            raise OSError("unsupported DFU request 0x%02x" % op)
+        step, expected = self.REPLIES[op]
+        if op == self.SELECT and payload in (bytes([self.COMMAND]), bytes([self.DATA])):
+            step = ("COMMAND" if payload[0] == self.COMMAND else "DATA") + " SELECT"
+        try:
+            self.send(bytes([op]) + payload)
+            answer = self.receive()
+        except OSError as error:
+            raise OSError("DFU %s: %s" % (step, error)) from error
+        if len(answer) < 3:
+            raise OSError("DFU %s: short response header" % step)
         if answer[:2] != bytes([0x60, op]):
-            raise OSError("unexpected answer %s" % answer.hex())
+            raise OSError("DFU %s: unexpected answer %s" % (step, answer.hex()))
         if answer[2] != 1:
-            raise OSError("the dongle refused step 0x%02x with error %s" % (op, answer[2:].hex()))
+            raise OSError("DFU %s: the dongle refused step 0x%02x with error %s" % (step, op, answer[2:].hex()))
+        if len(answer) - 3 != expected:
+            raise OSError("DFU %s: expected %d response bytes, got %d" % (step, expected, len(answer) - 3))
         return answer[3:]
 
     def object(self, kind, chunk, sent):
         """One object: create it, write it, compare the checksum, execute it."""
+        if not chunk:
+            raise OSError("DFU object is empty")
+        if self.room <= 0:
+            raise OSError("DFU object: MTU has no writable payload room")
         self.request(self.CREATE, struct.pack("<BI", kind, len(chunk)))
         for i in range(0, len(chunk), self.room):
             self.send(bytes([self.WRITE]) + chunk[i:i + self.room])
         offset, crc = struct.unpack("<II", self.request(self.CRC))
         sent += chunk
         if (offset, crc) != (len(sent), zlib.crc32(sent)):
-            raise OSError("the data arrived damaged")
+            raise OSError("DFU CRC: the data arrived damaged")
         self.request(self.EXECUTE)
         return sent
 
     def update(self, init, app):
         if self.request(self.PING, b"\x01") != b"\x01":
-            raise OSError("wrong answer to the first request")
+            raise OSError("DFU PING: wrong answer to the first request")
         self.request(self.PRN, struct.pack("<H", 0))
         mtu = struct.unpack("<H", self.request(self.MTU))[0]
+        if mtu < 7:                       # CREATE: opcode +kind +uint32 size +END
+            raise OSError("DFU MTU cannot hold a CREATE command")
+        self.mtu = mtu
         self.room = (mtu - 1) // 2 - 1      # every byte may need two in transit
-        self.request(self.SELECT, bytes([self.COMMAND]))
+        capacity = struct.unpack("<III", self.request(self.SELECT, bytes([self.COMMAND])))[0]
+        if capacity < len(init):
+            raise OSError("DFU COMMAND SELECT: init packet exceeds the object capacity")
         self.object(self.COMMAND, init, b"")
         size = struct.unpack("<III", self.request(self.SELECT, bytes([self.DATA])))[0]
+        if size == 0:
+            raise OSError("DFU DATA SELECT: object capacity is zero")
         sent = b""
         while len(sent) < len(app):
             sent = self.object(self.DATA, app[len(sent):len(sent) + size], sent)
@@ -195,10 +257,11 @@ def flash_adafruit(app):
 # --- which state is the dongle in?
 
 def find():
-    for p in comports():
-        if (p.vid, p.pid) in (BUTTERFLY, NORDIC) or p.vid == ADAFRUIT:
-            return p
-    return None
+    found = [p for p in comports() if (p.vid, p.pid) in (BUTTERFLY, NORDIC) or p.vid == ADAFRUIT]
+    if len(found) > 1:
+        sys.exit("More than one supported dongle port was found. Disconnect the others, "
+                 "or select a Nordic bootloader explicitly with --port PORT.")
+    return found[0] if found else None
 
 
 def wait_for(test, seconds):
@@ -240,11 +303,21 @@ def start_bootloader(p):
 
 
 def main():
-    args = argparse.ArgumentParser(description="Writes ButteRFly 1.1.6 to an E104-BT5040U dongle")
-    args.add_argument("--port", help="serial port of a dongle in the Nordic bootloader")
-    args.add_argument("--force", action="store_true", help="write it again if ButteRFly is already there")
-    args = args.parse_args()
-    init, app = load(*INIT), load(*APP)
+    parser = argparse.ArgumentParser(description="Writes a verified ButteRFly application to E104-BT5040U; default is the delivered recovery pair")
+    parser.add_argument("--port", help="serial port of a dongle in the Nordic bootloader")
+    parser.add_argument("--force", action="store_true", help="write it again if ButteRFly is already there")
+    parser.add_argument("--package", metavar="DIR", help="completed current candidate package directory; validates the pair before any device access")
+    args = parser.parse_args()
+    if args.package:
+        try:
+            init, app = firmware_inputs.load_package(args.package, os.path.join(FOLDER, 'source-manifest.json'))
+            # Validate the existing supported UF2 target check before reset,
+            # even if this invocation later discovers a Nordic bootloader.
+            make_uf2(app)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, struct.error) as error:
+            parser.error("Invalid firmware package: " + str(error))
+    else:
+        init, app = load(*INIT), load(*APP)
 
     if args.port:
         flash_nordic(args.port, init, app)
@@ -272,7 +345,10 @@ def main():
     if not done:
         sys.exit("The firmware was written, but ButteRFly did not start. Plug the dongle in again and run "
                  "this script once more: it says if ButteRFly is there.")
-    print("Done: ButteRFly 1.1.6 is running on %s" % done.device)
+    if args.package:
+        print("Done: selected package written; ButteRFly USB returned on %s. Verify firmware metadata before RF use." % done.device)
+    else:
+        print("Done: delivered recovery ButteRFly 1.1.6 is running on %s" % done.device)
 
 
 if __name__ == "__main__":

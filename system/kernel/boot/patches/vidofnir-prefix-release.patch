@@ -1,0 +1,25 @@
+--- a/scripts/dkit-start
++++ b/scripts/dkit-start
+@@ -25,6 +25,12 @@
+ 	# monitor-mode Wi-Fi driver, if one was embedded. This happens once: the
+ 	# stock driver stays next to it as *.ko.stock, and with that file present
+ 	# the driver is left alone, also if the stock one was put back.
++	(
++		dkit_prefix_release="$(uname -r 2>/dev/null)" || dkit_prefix_release=
++		case "$dkit_prefix_release" in
++			5.10.168-dkit-volla-vidofnir) ;;
++			'') echo "x23: kernel release unavailable; monitor-mode driver copy skipped" ;;
++			*)
+ 	for k in "$d"/usr/lib/modules/*/kernel/drivers/misc/mediatek/connectivity/wlan/core/gen4m/wlan_drv_gen4m_6789.ko; do
+ 		[ -f "$k" ] && [ ! -e "$k.stock" ] || continue
+ 		if [ -f /x23-wlan.ko.gz ]; then zcat /x23-wlan.ko.gz > "$k.new"
+@@ -35,6 +41,9 @@
+ 		rm -f "$k.new" "$k.stock"
+ 		echo "x23: monitor-mode Wi-Fi driver NOT installed, the stock one stays"
+ 	done
++				;;
++		esac
++	)
+ 
+ 	sync
+ 	[ "$ro" = no ] || mount -o remount,ro "$d"

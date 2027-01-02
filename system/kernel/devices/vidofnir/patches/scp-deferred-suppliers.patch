@@ -1,0 +1,15 @@
+--- a/drivers/misc/mediatek/scp/rv/scp_helper.c
++++ b/drivers/misc/mediatek/scp/rv/scp_helper.c
+@@ -2869,7 +2869,12 @@
+ #endif
+ }
+ 
++/* Builtin suppliers may be deferred until late_initcall. */
++#if IS_ENABLED(CONFIG_DKIT_BUILTIN_WIFI) && !defined(MODULE)
++late_initcall_sync(scp_init);
++#else
+ device_initcall_sync(scp_init);
++#endif
+ module_exit(scp_exit);
+ 
+ MODULE_DESCRIPTION("MEDIATEK Module SCP driver");

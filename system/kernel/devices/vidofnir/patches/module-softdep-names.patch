@@ -1,0 +1,76 @@
+--- a/drivers/misc/mediatek/slbc/slbc_mt6895.c
++++ b/drivers/misc/mediatek/slbc/slbc_mt6895.c
+@@ -1064,6 +1064,6 @@
+ 
+ late_initcall(slbc_module_init);
+ 
+-MODULE_SOFTDEP("pre: tinysys-scmi.ko");
++MODULE_SOFTDEP("pre: tinysys-scmi");
+ MODULE_DESCRIPTION("SLBC Driver mt6983 v0.1");
+ MODULE_LICENSE("GPL");
+--- a/drivers/misc/mediatek/sspm/v3/sspm_helper.c
++++ b/drivers/misc/mediatek/sspm/v3/sspm_helper.c
+@@ -245,7 +245,7 @@
+ 	pr_info("[SSPM] sspm platform driver Exit.\n");
+ }
+ 
+-MODULE_SOFTDEP("pre: tinysys-scmi.ko");
++MODULE_SOFTDEP("pre: tinysys-scmi");
+ MODULE_DESCRIPTION("MEDIATEK Module SSPM platform driver");
+ MODULE_LICENSE("GPL v2");
+ 
+--- a/drivers/misc/mediatek/dcm/mt6789_dcm_internal.c
++++ b/drivers/misc/mediatek/dcm/mt6789_dcm_internal.c
+@@ -622,7 +622,7 @@
+ static void __exit mt6789_dcm_exit(void)
+ {
+ }
+-MODULE_SOFTDEP("pre:mtk_dcm.ko");
++MODULE_SOFTDEP("pre: mtk_dcm");
+ module_init(mt6789_dcm_init);
+ module_exit(mt6789_dcm_exit);
+ 
+--- a/drivers/misc/mediatek/dcm/mt6853_dcm_internal.c
++++ b/drivers/misc/mediatek/dcm/mt6853_dcm_internal.c
+@@ -559,7 +559,7 @@
+ static void __exit mt6853_dcm_exit(void)
+ {
+ }
+-MODULE_SOFTDEP("pre:mtk_dcm.ko");
++MODULE_SOFTDEP("pre: mtk_dcm");
+ module_init(mt6853_dcm_init);
+ module_exit(mt6853_dcm_exit);
+ 
+--- a/drivers/misc/mediatek/dcm/mt6873_dcm_internal.c
++++ b/drivers/misc/mediatek/dcm/mt6873_dcm_internal.c
+@@ -574,7 +574,7 @@
+ static void __exit mt6873_dcm_exit(void)
+ {
+ }
+-MODULE_SOFTDEP("pre:mtk_dcm.ko");
++MODULE_SOFTDEP("pre: mtk_dcm");
+ module_init(mt6873_dcm_init);
+ module_exit(mt6873_dcm_exit);
+ 
+--- a/drivers/misc/mediatek/dcm/mt6879_dcm_internal.c
++++ b/drivers/misc/mediatek/dcm/mt6879_dcm_internal.c
+@@ -623,7 +623,7 @@
+ static void __exit mt6879_dcm_exit(void)
+ {
+ }
+-MODULE_SOFTDEP("pre:mtk_dcm.ko");
++MODULE_SOFTDEP("pre: mtk_dcm");
+ module_init(mt6879_dcm_init);
+ module_exit(mt6879_dcm_exit);
+ 
+--- a/drivers/misc/mediatek/dcm/mt6895_dcm_internal.c
++++ b/drivers/misc/mediatek/dcm/mt6895_dcm_internal.c
+@@ -617,7 +617,7 @@
+ static void __exit mt6895_dcm_exit(void)
+ {
+ }
+-MODULE_SOFTDEP("pre:mtk_dcm.ko");
++MODULE_SOFTDEP("pre: mtk_dcm");
+ module_init(mt6895_dcm_init);
+ module_exit(mt6895_dcm_exit);
+ 

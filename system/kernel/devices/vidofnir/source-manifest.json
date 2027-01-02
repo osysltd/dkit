@@ -1,0 +1,539 @@
+{
+  "source": {
+    "repository": "https://github.com/droidian-devices/linux-android-volla-vidofnir.git",
+    "commit": "51a647e4f350877a48a595916bd0ee77d2f63f7f",
+    "tree": "b1c81cdf6807533b64346c591868a288088bba18",
+    "submodules": [
+      {
+        "path": "droidian/common_fragments",
+        "repository": "https://github.com/droidian-devices/common_fragments.git",
+        "commit": "7b24ad82964da64db98a1a56cd7ca51268b7f093",
+        "tree": "6540ec85a1df7ad461ee6a972d3b3bdc7618a9ad"
+      }
+    ]
+  },
+  "patch_dependencies": [
+    "drivers/wlan_mt6789"
+  ],
+  "patches": [
+    {
+      "path": "patches/advertising-cache.patch",
+      "bytes": 814,
+      "sha256": "2f6312b5bd38ced46321b8d881edc2cec4455259eae122273d2e8a297baf3559",
+      "files": [
+        {
+          "path": "net/bluetooth/hci_request.c",
+          "beforeSha256": "28134c53cb35c2191be287389e75e953eb7a7386a7be791f7c6fdbb8e1a09e25",
+          "afterSha256": "ec287e2b7e8d0070d90de55c2e33d6dd06ec451a9d3fadd039cde1e56c34fa30"
+        }
+      ]
+    },
+    {
+      "path": "patches/builtin-wifi.patch",
+      "bytes": 3933,
+      "sha256": "c571a0eb6842bc3656605cf0d1bcf6bb1cbc91f674cdff71144d572ce6b8c509",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/connectivity/Kconfig",
+          "beforeSha256": "fae1a4e6a90bc14ea153d004d96bb021227f8816e8f1aec87ae27b9020a0c2fd",
+          "afterSha256": "97e7a63c9ece06e37d32681b3eaa512a320677892aa842045a1e7192775de372"
+        },
+        {
+          "path": "drivers/misc/mediatek/connectivity/Makefile",
+          "beforeSha256": "696a14f705607466f144f1379af805b9689282952c47e1cc0d65c48c8d1f7a7d",
+          "afterSha256": "584dcb136cacb98d16a7cc55510d476eb92db95cda7fccd4f2f3dfb06a0e5f94"
+        },
+        {
+          "path": "drivers/misc/mediatek/connectivity/common/Kbuild",
+          "beforeSha256": "36f2fafb865b487892453f9c9e93a4ee1f0c53a38277a724df40a5e476307c04",
+          "afterSha256": "2067373be07b7d18bdb7e298c375b36539d3ed052dffb25b212da4d9b1e6a49b"
+        },
+        {
+          "path": "drivers/misc/mediatek/connectivity/wlan/adaptor/Makefile",
+          "beforeSha256": "201bbe94b675cf784dfb8820dde3deec4049acd54730d8c1897eb37155a38813",
+          "afterSha256": "7a59898b90b218cf19f52dda489c6cb467014b8bc6d62e72d8384f0981445276"
+        },
+        {
+          "path": "drivers/misc/mediatek/connectivity/wlan/core/gen4m/Makefile",
+          "beforeSha256": "a816d01ab9238e9a0c2db16060b8cb0e74ef9b5d3c8e6dcd063cc11258880745",
+          "afterSha256": "f139ab6db707d076717f6595a31b030f6c3ba746d29dde924c66724fd5970419"
+        },
+        {
+          "path": "drivers/misc/mediatek/connectivity/common/common_detect/drv_init/conn_drv_init.c",
+          "beforeSha256": "bacd7379699880921b6352e4cbdc24ffa1eb5f13456fa5f8573fc16561b821e1",
+          "afterSha256": "050594172c73683434ad80d6d8c3b44a622505c3960c333b232fafdf163d0d82"
+        }
+      ]
+    },
+    {
+      "path": "patches/usb-qh-lifetime.patch",
+      "bytes": 8097,
+      "sha256": "515039fe856a81c1493b8f5eaf47507788b45020bd940e235fcabc7ff9c1897e",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/usb20/musb_host.h",
+          "beforeSha256": "0870723bb770e47da3cfadd2cb3ca6a89084e6bc834495052271be3eb1ed5c23",
+          "afterSha256": "8a15119bdca35d52982a637a622e95cc52e2e44b96b9d3fc691b590826002f21"
+        },
+        {
+          "path": "drivers/misc/mediatek/usb20/musb_host.c",
+          "beforeSha256": "de5d1a4a78213d4dc9d55310503552e90f85f8e1b852be51df34c0871cbbb13b",
+          "afterSha256": "f131e986aa40c9758bad237af9cd2f19fbe0267fb7e67a808f380ceaad6350db"
+        },
+        {
+          "path": "drivers/misc/mediatek/usb20/mtk_qmu.c",
+          "beforeSha256": "7f192677a864ed73905156434b5226bdf5cba30cb2002d883960d690ab18cbf3",
+          "afterSha256": "5bdb532eef3de410855cdacd8d6df572d2a53973dcd1ef72558322756ffa19c9"
+        }
+      ]
+    },
+    {
+      "path": "patches/usb-enqueue-lock.patch",
+      "bytes": 717,
+      "sha256": "8b5de6332472b8f8d0311db76a35e52b3ead4d184bc5388b86056e51b275bef1",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/usb20/musb_host.c",
+          "beforeSha256": "f131e986aa40c9758bad237af9cd2f19fbe0267fb7e67a808f380ceaad6350db",
+          "afterSha256": "458a0ff48496f8c867629a39832abfb463e92f8fa41ca7272c9b6f845316aee1"
+        }
+      ]
+    },
+    {
+      "path": "patches/camera-aee-options.patch",
+      "bytes": 696,
+      "sha256": "2e39bba02c1544540608edb6dc88b3e2fc4e0bf9fb750e2263b6b438269dfb80",
+      "files": [
+        {
+          "path": "drivers/media/platform/mtk-isp/camsys/isp7_1/cam/mtk_cam-seninf-hw.h",
+          "beforeSha256": "3861c36c609558cbd56530a246365972d65236171c45373c0dbfb1f089159c03",
+          "afterSha256": "7ae599861b442d6cb0b4d16e574fb90c4353ae87b979d22a42b37d0cd5870030"
+        }
+      ]
+    },
+    {
+      "path": "patches/vow-aee-include.patch",
+      "bytes": 344,
+      "sha256": "3b2c2287ce5b1c099c9b6bf5ae18aaa8a37eb2a7d75c00438def923b85a10d5b",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/vow/Makefile",
+          "beforeSha256": "bccf51279d260035b1908072cd7645d62cd534e159f264f6ad45517d92a8a634",
+          "afterSha256": "7baca58dcefca2ca4405adf4f887761674a32faae21da4e73017add9180d9fe0"
+        }
+      ]
+    },
+    {
+      "path": "patches/hcp-iommu-header.patch",
+      "bytes": 326,
+      "sha256": "6a69c27c5a1037484bb288443f4104b2b32bf6a24d69f697e034ef82a1fbe08d",
+      "files": [
+        {
+          "path": "drivers/media/platform/mtk-isp/mtk-hcp/mtk-hcp.c",
+          "beforeSha256": "ff63a09373dbf3ec105cf4f505df97e6f9aefc7992d93c67cbbc62ab82c7f60b",
+          "afterSha256": "5b9398c055cd6facda07b4150bca6a55e7f4665eca74440743f761208da61869"
+        }
+      ]
+    },
+    {
+      "path": "patches/ccu-iommu-binding.patch",
+      "bytes": 276,
+      "sha256": "1ced519e82c7cfcec50c1acabf2439ca4d42c959382b7b4231d674dcdd4695e2",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/ccu/src/isp6s/ccu_mva.h",
+          "beforeSha256": "97b2df7d7ddd49df21f6d92cb5b76e58f9048e741daf1e938472ac87050fc68d",
+          "afterSha256": "cbf0f095abd63d6f43804e007435fdc376069f0acf797de67c429b4d9add4f04"
+        }
+      ]
+    },
+    {
+      "path": "patches/emi-init-result.patch",
+      "bytes": 296,
+      "sha256": "8e49642fa646c91c03815d965b2090a867f4f024c95c948aecf42a4a25072ea0",
+      "files": [
+        {
+          "path": "drivers/memory/mediatek/emi-cen.c",
+          "beforeSha256": "2841e15190ab127cc24eed57179bda9661a622f336d9227b3186379dc74553e3",
+          "afterSha256": "a0b59a56a9f40f451fe1b21f4dd56e0cead5fbbc1e4d614e798cccc8fb6e85d8"
+        }
+      ]
+    },
+    {
+      "path": "patches/cpuqos-slbc-include.patch",
+      "bytes": 397,
+      "sha256": "aedd49ac1faf0d9488c474d89fc50f474496217307b7e9adf40f26a3f57c14b4",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/cache-auditor/cpuqos_v3/Makefile",
+          "beforeSha256": "6cb71a59d650a09672df565b747f6aede0884a757b5711261db31cdc74a7a617",
+          "afterSha256": "50e662eebaa6336e7c1b0c986d15bef882bde009eb4f4a4bcbcb1abd4288cd34"
+        }
+      ]
+    },
+    {
+      "path": "patches/mml-platform-parameters.patch",
+      "bytes": 1243,
+      "sha256": "d4588c02c205f75ebad8ba93d16d07b7e789c6c09147c1b0a620b1124a56d715",
+      "files": [
+        {
+          "path": "drivers/gpu/drm/mediatek/mml/mtk-mml-tp-mt6893.c",
+          "beforeSha256": "45915a8b90c27887c3cec8b9f71f4027ea1f4fe1b5d006e6be5b4bfbf2a8ff03",
+          "afterSha256": "e3b26eb5291ec80bb5ffb88c6c99e981f45e3967d90396c1126192de332639f6"
+        },
+        {
+          "path": "drivers/gpu/drm/mediatek/mml/mtk-mml-tp-mt6879.c",
+          "beforeSha256": "c3ffe1a09e7a6ceb8d1c101e65e4713d3f1a4cf285483ab3a484c7b8508f0131",
+          "afterSha256": "14e26360b6dcb07401fbf21c93fa916724fa8693a2d252993f4b972fe50d85f1"
+        },
+        {
+          "path": "drivers/gpu/drm/mediatek/mml/mtk-mml-tp-mt6895.c",
+          "beforeSha256": "4acd532e129288e7884cf7bcfb368342ec8f98630a49d2578ed7c7d93fd3d210",
+          "afterSha256": "711cb04667dc16224760b059ed27ad0f42b7545aef8310ff9300c8d05a222d54"
+        }
+      ]
+    },
+    {
+      "path": "patches/scp-audio-buffer-namespace.patch",
+      "files": [
+        {
+          "path": "sound/soc/mediatek/audio_scp/scp_audio_buf.c",
+          "beforeSha256": "37efe4f4ba48e8f2aee89007d22a15eaeee9568b7bca4937c7aa98f9b8bfc3c6",
+          "afterSha256": "22248b94bec9ae97afb714d70f021aa3a841cf89c4d1b21219a907f64a50d50f"
+        }
+      ],
+      "bytes": 26135,
+      "sha256": "a0e35aee47d83b594171c1669e6cd4a211da7dfc40eed4a4820452e98b486e34"
+    },
+    {
+      "path": "patches/scp-audio-callers-namespace.patch",
+      "files": [
+        {
+          "path": "sound/soc/mediatek/audio_scp/scp_audio_buf.h",
+          "beforeSha256": "61b5e572a1e1d311381810ce2bde6e5a1e2408dd66bd80ce6e4977c001e9435a",
+          "afterSha256": "9fcb05113d9962897e60c8972c6be012982f5060f0b33ba2b4c17a30259a776e"
+        },
+        {
+          "path": "sound/soc/mediatek/audio_scp/mtk-scp-audio-mem-control.c",
+          "beforeSha256": "04ac080f0a836ae1c70c03cf916cc1ea52d31a691ed4f8e17ecf5c5ffc4371e3",
+          "afterSha256": "3427563b8273dc2b63c6297441e363f757d745143b81a55cdfd4dfa734888b9a"
+        },
+        {
+          "path": "sound/soc/mediatek/audio_scp/mtk-scp-audio-pcm.c",
+          "beforeSha256": "82a1786af38a3d16796fbb93349011094e4e848972883baa7d2066e7498dfefe",
+          "afterSha256": "d7749369494a7072dc962bd839a754a08f0a3416546517c68e623080fcea9040"
+        }
+      ],
+      "bytes": 19100,
+      "sha256": "efd163156fb6543f6c71fa406a7113e14ca6cb6dda7c7a639c0351bffa40f4f9"
+    },
+    {
+      "path": "patches/vcp-private-visibility.patch",
+      "bytes": 1006,
+      "sha256": "20d8edf86256479ba694426e069b190fbe8e9e99198c8aed26119303459d7d8d",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/vcp/rv/vcp_excep.c",
+          "beforeSha256": "a122e748ada22151751049a677813d0efa89fc1eb0f53a0008ab115a848bcf5e",
+          "afterSha256": "aef0780a269349b38757cf0e076968d91485394a64c92ccc428ff98c807cdbc9"
+        },
+        {
+          "path": "drivers/misc/mediatek/vcp/rv/vcp_helper.c",
+          "beforeSha256": "2633937bb1920dfa1de8dedf69b2818bd8f0a45952b50545597dce201719d96e",
+          "afterSha256": "2ca14d7678494abc5352e9ecbf78cf20c4003d64ec82c10e9d813c2a9179ff80"
+        },
+        {
+          "path": "drivers/misc/mediatek/vcp/rv/vcp_logger.c",
+          "beforeSha256": "2cd9045f25737e96dec05670507badb78cca49fedf2ea0ca7507a46187237828",
+          "afterSha256": "cef7b26bbc8853c94faf134c32b01e8d7c98c7c632a9d9df840b019acfa7d4a8"
+        }
+      ]
+    },
+    {
+      "path": "patches/scp-vcp-state-namespace.patch",
+      "bytes": 17925,
+      "sha256": "2f04e287859592146b4bf792fcb45f6d709e8e3d195a7ea110d92e0eca89aa06",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/scp/rv/scp_dvfs.c",
+          "beforeSha256": "55aec2eb8d53e0c2ebb8ac9d78137ca6570da702f617788fd873dc85b249104a",
+          "afterSha256": "fc567c7ed1d432f02cb7c4a0070988ce4ffd00754555f4a8c95c9a29685cc0fd"
+        },
+        {
+          "path": "drivers/misc/mediatek/scp/rv/scp_feature_define.h",
+          "beforeSha256": "843e187704442d156ff5b3d559598c93f3a2f018f842f8e3d3a88d9a99b753d6",
+          "afterSha256": "dd55e2758b63bb40778107328eceff97bc391985066ef6b299bdbb916cd10391"
+        },
+        {
+          "path": "drivers/misc/mediatek/scp/rv/scp_feature_table.c",
+          "beforeSha256": "6f300aafaba5d486f084c994ce3792ff086e7f5f54d0fcd9970f6f069e59f812",
+          "afterSha256": "54a31a30113521b4f83384c17f57f077bc816822c065c095e9a6a456206bbd7e"
+        },
+        {
+          "path": "drivers/misc/mediatek/scp/rv/scp_helper.c",
+          "beforeSha256": "62e8361738630c60ff5596faa85c36f0d15f2b6eb97f510fb66b54304d67731b",
+          "afterSha256": "53dc320914d6eee580f0255f086e38cade21ea97ba4270c9487d5388c659a4a8"
+        },
+        {
+          "path": "drivers/misc/mediatek/vcp/rv/vcp_awake.c",
+          "beforeSha256": "5dcc71d8755de616e3b773d7739a0d0fb972860c1022e84409ed33ea24ae4cca",
+          "afterSha256": "8db2ed1d4bf5c3c0453dea50cd7c949b7c06d6e8045fc8cdeb0b0355c2f7e43c"
+        },
+        {
+          "path": "drivers/misc/mediatek/vcp/rv/vcp_excep.c",
+          "beforeSha256": "aef0780a269349b38757cf0e076968d91485394a64c92ccc428ff98c807cdbc9",
+          "afterSha256": "ea4cb94735523f50b5e39a1d2097c808219b26a603bf00a15942f9281f10a59b"
+        },
+        {
+          "path": "drivers/misc/mediatek/vcp/rv/vcp_excep.h",
+          "beforeSha256": "01dd152c55c92dcadb7c3a14da2152223dd5759609d61915a6394816234286e6",
+          "afterSha256": "f77bb7cbf9128cca3cb4105d8a6b09d7ed40ca72b2ea2ce5db411b6c0585cbcb"
+        },
+        {
+          "path": "drivers/misc/mediatek/vcp/rv/vcp_helper.c",
+          "beforeSha256": "2ca14d7678494abc5352e9ecbf78cf20c4003d64ec82c10e9d813c2a9179ff80",
+          "afterSha256": "9868bb550b6bfad0d7286538e0411a5a8782275c197358eef7a76c514d9b894f"
+        },
+        {
+          "path": "drivers/misc/mediatek/vcp/rv/vcp_ipi_pin.h",
+          "beforeSha256": "45d302aeff0b31cbb56a19e16409b3a7fd0c84f90618fc8e4b9509516cb09a21",
+          "afterSha256": "90922d9a71084d966459289c0980efb2e8fd6e8e4cc6fdac5f7ef516e7a99e49"
+        }
+      ]
+    },
+    {
+      "path": "patches/emi-mpu-v2-selection.patch",
+      "bytes": 1121,
+      "sha256": "3cb92a9bfeb66afc6fa2d60af25b34141c97562d318a2ceb90dbe218d624d3c9",
+      "files": [
+        {
+          "path": "drivers/memory/mediatek/Kconfig",
+          "beforeSha256": "b5716da786c3fbf88282479f6b8c36731f687959644a882bc6c1d4db40ae16c4",
+          "afterSha256": "18e4770a75a3c194aae5232f02271ea1f37eca8ffeb9de843ef343fad006339f"
+        },
+        {
+          "path": "drivers/memory/mediatek/Makefile",
+          "beforeSha256": "0c5737365081caffee81b5151421b7df9571d6a1f6a59b97fd7695b2e2f8c2cb",
+          "afterSha256": "7760fe988b755b5473aa293eaef0c846dd4c185d4c95d3c43390d18b553450d2"
+        }
+      ]
+    },
+    {
+      "path": "patches/scp-vcp-builtin-code-model.patch",
+      "bytes": 1118,
+      "sha256": "4fb605c9d7094a9c081b601506dcc737ec7f682a442d136be59fff26165b0cd1",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/scp/rv/Makefile",
+          "beforeSha256": "e5955709cbd938b69db0c8a475d966421a26240ded245730a7941b0b529f83fa",
+          "afterSha256": "749ab64ac91c2d6f96106d42503aa9f7d5f173561bb68285d9e57fc37aa2bd4f"
+        },
+        {
+          "path": "drivers/misc/mediatek/vcp/rv/Makefile",
+          "beforeSha256": "bc516304fffc7eae962898c7e9194ef525560bba9d7194280e9c6e1fda72d264",
+          "afterSha256": "51a3bed797a126cfdfb219ebf7101c29c4ffa94b9f764b2b9f8d6cc93780c244"
+        }
+      ]
+    },
+    {
+      "path": "patches/mediatek-common-traversal.patch",
+      "bytes": 288,
+      "sha256": "7c296d24f81610429125be02ba65c2c53fdb8567236e5a544345dc4af804206d",
+      "files": [
+        {
+          "path": "sound/soc/mediatek/Makefile",
+          "beforeSha256": "565d98baee57e1f1396f6a961cd5b790d3c25bad4e16b1facc41ce629696e54f",
+          "afterSha256": "38a67eff9f0153106d126917eaa3067339e4d1e6b7c2df0d72912516c94e3749"
+        }
+      ]
+    },
+    {
+      "path": "patches/module-softdep-names.patch",
+      "bytes": 2191,
+      "sha256": "978a0aadd7ee62a8bd51f9ec19127dfb7752faffefd3fb12e6c3e711dde9fb50",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/slbc/slbc_mt6895.c",
+          "beforeSha256": "09130cb9a3897c380ecde335d188b65e4b647b2d10eebb64b7d6c7d5f99ccfdf",
+          "afterSha256": "2fe67e11859ff40a8d3140772de26bf859ff62cd7c05d31d9d2aecbc4ccbba96"
+        },
+        {
+          "path": "drivers/misc/mediatek/sspm/v3/sspm_helper.c",
+          "beforeSha256": "b0e4e33a39c5f14094fcdb2402c3e6458af6dbfc62b0f6cee5c90c7671fd1005",
+          "afterSha256": "6828274dda7ce9c6d1dfacc427434da58de55cc416959c7bb8151d331cef280c"
+        },
+        {
+          "path": "drivers/misc/mediatek/dcm/mt6789_dcm_internal.c",
+          "beforeSha256": "de71b3ea8d41f69eac1668576874437e527012315a7e6763efc845be58b5ac5e",
+          "afterSha256": "c7ac5ba0e8b3a878c1e58b09aee360c62ae9d2e4dc32ece61166b13f9c2eed36"
+        },
+        {
+          "path": "drivers/misc/mediatek/dcm/mt6853_dcm_internal.c",
+          "beforeSha256": "6b9d60aaf5e162dd0d40e2d3fd0348d84915891cf83f064eef5cf2610c55b740",
+          "afterSha256": "28a13e6d6fc03f9ce621e458004dd789285eacea64d5d61e8531f283b9c7830a"
+        },
+        {
+          "path": "drivers/misc/mediatek/dcm/mt6873_dcm_internal.c",
+          "beforeSha256": "cc832ec6ffab646e16164ede7042de23ad05f35bfe5f05808a0fd7eea805893d",
+          "afterSha256": "68bf9c4e9db5006bd73e6366dd3b30666360eb86bd0642132917e3845043e5cd"
+        },
+        {
+          "path": "drivers/misc/mediatek/dcm/mt6879_dcm_internal.c",
+          "beforeSha256": "1ef47914e22d2204290e9689d777656a66acfc7ce70c2286ef63441ac4eeef16",
+          "afterSha256": "5629b581a8e53ac94d9ee5e43535362b12be6f45e48718c2a68bd0c7e2cc9443"
+        },
+        {
+          "path": "drivers/misc/mediatek/dcm/mt6895_dcm_internal.c",
+          "beforeSha256": "91bee1acfa2361ce2b650af1d85a0bb0e5906c43c6e57ec2531419339bf90948",
+          "afterSha256": "096f434b178c42a78746d83c0c92d9a6beff9c45f418465e86b13302e33ee7dc"
+        }
+      ]
+    },
+    {
+      "path": "patches/cmdq-mt6789-builtin.patch",
+      "bytes": 750,
+      "sha256": "06a6a068abda9487e1e3995de163eeff0f522b15323d5043e05324cb89ce2abb",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/cmdq/mailbox/Makefile",
+          "beforeSha256": "e00b34b0f204c42b0efc492bf65bea0751716ec85625a2c25c78b615abfccf2d",
+          "afterSha256": "ebb3ba079f7be37bf80581e2cc72233c11358750288d1f0e5db426ad5e5d47b7"
+        }
+      ]
+    },
+    {
+      "path": "patches/pinctrl-early-lists.patch",
+      "bytes": 560,
+      "sha256": "5dd274673183ba4838770b3fa325a0f8baadeaaecdea59697c4b2251dc6faa41",
+      "files": [
+        {
+          "path": "droidian/modules.load",
+          "beforeSha256": "10ee3e0d8c79963dab703bfc83daed2c82f471296fe37def9d4c973a7b9c0a28",
+          "afterSha256": "71ae6c35fa7d87f9c4733b8ecb17cc7e5b01566664fd6fc3f51e56a7596a07b3"
+        },
+        {
+          "path": "droidian/modules.load.recovery",
+          "beforeSha256": "a98292dab9d5d7c32c57042fc56227e6efe057c9d4fbefa43ec375d4659aba23",
+          "afterSha256": "7fbc08d1bffe7db22393b61cec4ee40e1928b2186149d026eda5de2db77c763b"
+        }
+      ]
+    },
+    {
+      "path": "patches/retained-init-marker.patch",
+      "bytes": 5956,
+      "sha256": "74050797d27c5920d10e4820e7a84c129b435ca5c296b2289b4ee448b256bead",
+      "files": [
+        {
+          "path": "init/main.c",
+          "beforeSha256": "53aaaf49cb2259c4477a548311ac4e64965ce565cfbf57221a9fe02950a7072a",
+          "afterSha256": "d3e9eeb5d090a1138fbfc6d2a32c891e7390e266cc8a9c9c1e079ce6ed36710f"
+        },
+        {
+          "path": "drivers/misc/mediatek/aee/mrdump/mboot_params.c",
+          "beforeSha256": "e395de9dd27d63a539e6e6b908b2767190a09d55c66e0201e98798625bb2f056",
+          "afterSha256": "1a483b48dfe31665aaec9097704daf4d7ee454cd7f476250aa78001b098f1ed5"
+        },
+        {
+          "path": "drivers/misc/mediatek/include/mt-plat/mboot_params.h",
+          "beforeSha256": "4ebbe6fc0b0512830854b36090809ed463e9231bd08295474ab9e809bba8df88",
+          "afterSha256": "9c7fdf56a24ecad011dbe1d1a0c8b84cf56b391e32427f17ae7f6cda5f3f0f66"
+        }
+      ]
+    },
+    {
+      "path": "patches/charger-tcpc-readiness.patch",
+      "bytes": 441,
+      "sha256": "c3417ad90b50c8def1f59e6b2825a0591de92332317a7da926be2e47a11cfcae",
+      "files": [
+        {
+          "path": "drivers/power/supply/pd_policy_manager.c",
+          "beforeSha256": "8de3d394c9878342cdab1a567adf4cbad64a60cd1b926fce3fce06be76627356",
+          "afterSha256": "25ecc45a8ab39cff0fb6bce828df22788878007091b47b7ddfde7bff1caff51e"
+        }
+      ]
+    },
+    {
+      "path": "patches/scp-deferred-suppliers.patch",
+      "bytes": 412,
+      "sha256": "a8fe712dda4ad0b509a905d913bfba4928fad8e1a07d6da373f2e4db8f323f12",
+      "files": [
+        {
+          "path": "drivers/misc/mediatek/scp/rv/scp_helper.c",
+          "beforeSha256": "53dc320914d6eee580f0255f086e38cade21ea97ba4270c9487d5388c659a4a8",
+          "afterSha256": "162f4b4c1dc5c19cd519c855c800437bd3d045e460d42c11c474fabded0c97e9"
+        }
+      ]
+    }
+  ],
+  "build": {
+    "toolchain_component": "drivers/toolchain",
+    "compiler_archive": "clang-android-12.0-r416183b.deb",
+    "compiler_bin": "usr/lib/llvm-android-12.0-r416183b/bin",
+    "config_archive": "linux-headers-5.10.168-volla-vidofnir.deb",
+    "config_path": "usr/src/linux-headers-5.10.168-volla-vidofnir/.config",
+    "config_sha256": "f7d87e3e36e9ae09fafa8ffbdb6c2375c6e6a9025a47a33047b5bd82159da7ca",
+    "config_fragment": "builtin.config",
+    "release": "5.10.168-dkit-volla-vidofnir",
+    "make_variables": {
+      "ARCH": "arm64",
+      "LLVM": "1",
+      "LLVM_IAS": "1",
+      "CROSS_COMPILE": "aarch64-linux-gnu-",
+      "CLANG_TRIPLE": "aarch64-linux-gnu-",
+      "PYTHON": "python3",
+      "EXTRAVERSION": "-dkit",
+      "LOCALVERSION": "-volla-vidofnir"
+    },
+    "builtin_modules": [
+      "wmt_drv",
+      "wmt_chrdev_wifi",
+      "wlan_drv_gen4m_6789"
+    ],
+    "required_modules": [
+      "mt7601u",
+      "rt2800usb",
+      "rtl8xxxu",
+      "emi-mpu-v2",
+      "emi-mpu-hook-v1"
+    ],
+    "external_modules": [
+      {
+        "component": "drivers/wlan_8188eu",
+        "module": "8188eu",
+        "make_variables": {
+          "CONFIG_RTL8188EU": "m"
+        }
+      }
+    ]
+  },
+  "early_modules": {
+    "normal": {
+      "path": "droidian/modules.load",
+      "bytes": 2727,
+      "sha256": "71ae6c35fa7d87f9c4733b8ecb17cc7e5b01566664fd6fc3f51e56a7596a07b3"
+    },
+    "recovery": {
+      "path": "droidian/modules.load.recovery",
+      "bytes": 2909,
+      "sha256": "7fbc08d1bffe7db22393b61cec4ee40e1928b2186149d026eda5de2db77c763b"
+    }
+  },
+  "runtime_files": [
+    {
+      "path": "android/init.wmt_drv.rc",
+      "target": "vendor/etc/init/init.wmt_drv.rc"
+    },
+    {
+      "path": "android/init.wlan_drv.rc",
+      "target": "vendor/etc/init/init.wlan_drv.rc"
+    },
+    {
+      "path": "runtime/mount_hook.py",
+      "target": "mount_hook.py"
+    },
+    {
+      "path": "runtime/android.mount.conf",
+      "target": "lxc/android.mount.conf"
+    }
+  ]
+}

@@ -1,0 +1,318 @@
+--- a/drivers/misc/mediatek/usb20/musb_host.h
++++ b/drivers/misc/mediatek/usb20/musb_host.h
+@@ -36,6 +36,10 @@
+ 	u8 addr_reg;		/* device address register */
+ 	u8 h_addr_reg;		/* hub address register */
+ 	u8 h_port_reg;		/* hub port register */
++
++	/* Storage pins and retirement are protected by musb->lock. */
++	unsigned int users;
++	bool retired;
+ 
+ 	u8 is_ready;		/* safe to modify hw_ep */
+ 	u8 type;		/* XFERTYPE_* */
+@@ -90,7 +94,8 @@
+ #if IS_ENABLED(CONFIG_MTK_MUSB_QMU_SUPPORT)
+ extern void musb_ep_set_qh(struct musb_hw_ep *ep, int isRx, struct musb_qh *qh);
+ extern struct musb_qh *musb_ep_get_qh(struct musb_hw_ep *ep, int isRx);
+-extern void musb_advance_schedule(struct musb *musb, struct urb *urb,
++/* True only while the caller's original QH snapshot remains current. */
++extern bool musb_advance_schedule(struct musb *musb, struct urb *urb,
+ 				  struct musb_hw_ep *hw_ep, int is_in);
+ #endif
+ enum {
+--- a/drivers/misc/mediatek/usb20/musb_host.c
++++ b/drivers/misc/mediatek/usb20/musb_host.c
+@@ -583,10 +583,43 @@
+ 	}
+ }
+ 
++/* All QH users and retirement are serialized by musb->lock. */
++static void musb_qh_get(struct musb_qh *qh)
++{
++	qh->users++;
++}
++
++static void musb_qh_put(struct musb_qh *qh)
++{
++	if (--qh->users == 0 && qh->retired)
++		kfree(qh);
++}
++
++static void musb_qh_retire(struct musb_qh *qh)
++{
++	struct musb_hw_ep *ep = qh->hw_ep;
++
++	/* Never detach a replacement queue owned by another endpoint. */
++	if (ep) {
++		if (ep->in_qh == qh)
++			ep->in_qh = NULL;
++		if (ep->out_qh == qh)
++			ep->out_qh = NULL;
++	}
++	if (qh->hep->hcpriv == qh)
++		qh->hep->hcpriv = NULL;
++	qh->retired = true;
++	if (!qh->users)
++		kfree(qh);
++}
++
+ /* Context: caller owns controller lock, IRQs are blocked */
+-static void musb_giveback(struct musb *musb, struct urb *urb, int status)
++static bool musb_giveback(struct musb *musb, struct musb_qh *qh,
++		struct urb *urb, int status)
+ __releases(musb->lock) __acquires(musb->lock)
+ {
++	bool alive;
++
+ 	DBG(3, "complete %p %pS (%d), dev%d ep%d%s, %d/%d\n",
+ 	    urb, urb->complete, status,
+ 	    usb_pipedevice(urb->pipe),
+@@ -594,11 +627,15 @@
+ 	    usb_pipein(urb->pipe) ? "in" : "out",
+ 		urb->actual_length, urb->transfer_buffer_length);
+ 
++	musb_qh_get(qh);
+ 	usb_hcd_unlink_urb_from_ep(musb_to_hcd(musb), urb);
+ 	spin_unlock(&musb->lock);
+ 	trace_musb_host_urb_giveback(urb);
+ 	usb_hcd_giveback_urb(musb_to_hcd(musb), urb, status);
+ 	spin_lock(&musb->lock);
++	alive = !qh->retired;
++	musb_qh_put(qh);
++	return alive;
+ }
+ 
+ /* For bulk/interrupt endpoints only */
+@@ -682,19 +719,25 @@
+  * Context: caller owns controller lock, IRQs are blocked
+  */
+ #if IS_ENABLED(CONFIG_MTK_MUSB_QMU_SUPPORT)
+-void musb_advance_schedule(struct musb *musb
++bool musb_advance_schedule(struct musb *musb
+ 	, struct urb *urb, struct musb_hw_ep *hw_ep, int is_in)
+ #else
+-static void musb_advance_schedule
++static bool musb_advance_schedule
+ 		(struct musb *musb, struct urb *urb,
+ 		struct musb_hw_ep *hw_ep, int is_in)
+ #endif
+ {
+ 	struct musb_qh *qh = musb_ep_get_qh(hw_ep, is_in);
+-	struct musb_hw_ep *ep = qh->hw_ep;
+-	int ready = qh->is_ready;
++	struct musb_hw_ep *ep;
++	int ready;
+ 	int status;
+ 	u64 urb_val;
++	bool snapshot_current = true;
++
++	if (!qh)
++		return false;
++	ep = qh->hw_ep;
++	ready = qh->is_ready;
+ 
+ 	/* special case to handle QH memory leak */
+ 	urb_val = (u64)(uintptr_t)urb;
+@@ -733,17 +776,13 @@
+ 
+ 	if (ready)
+ 		qh->is_ready = 0;
+-	musb_giveback(musb, urb, status);
+-
+-	/* QH might be freed after giveback, check again */
+-	if ((is_in && !hw_ep->in_qh)
+-			|| (!is_in && !hw_ep->out_qh)
+-	   ) {
+-		DBG(0, "QH already freed\n");
+-		return;
+-	}
++	if (!musb_giveback(musb, qh, urb, status))
++		return false;
+ 	if (ready)
+ 		qh->is_ready = ready;
++	/* The caller's descriptor snapshot cannot follow another binding. */
++	if (musb_ep_get_qh(hw_ep, is_in) != qh)
++		return false;
+ 
+ check_recycle_qh:
+ 	/* reclaim resources (and bandwidth) ASAP; deschedule it, and
+@@ -778,7 +817,6 @@
+ 
+ 		/* Clobber old pointers to this qh */
+ 		musb_ep_set_qh(ep, is_in, NULL);
+-		qh->hep->hcpriv = NULL;
+ 
+ 		if (musb_host_dynamic_fifo &&
+ 				qh->type != USB_ENDPOINT_XFER_CONTROL)
+@@ -799,7 +837,8 @@
+ 			if (qh->mux == 1) {
+ 				head = qh->ring.prev;
+ 				list_del(&qh->ring);
+-				kfree(qh);
++				snapshot_current = false;
++				musb_qh_retire(qh);
+ 				qh = first_qh(head);
+ 				break;
+ 			}
+@@ -810,7 +849,8 @@
+ 			 * de-allocated if it's tracked and allocated;
+ 			 * and where we'd update the schedule tree...
+ 			 */
+-			kfree(qh);
++			snapshot_current = false;
++			musb_qh_retire(qh);
+ 			qh = NULL;
+ 			break;
+ 		}
+@@ -829,6 +869,7 @@
+ 		musb_start_urb(musb, is_in, qh);
+ #endif
+ 	}
++	return snapshot_current;
+ }
+ 
+ u16 musb_h_flush_rxfifo(struct musb_hw_ep *hw_ep, u16 csr)
+@@ -2968,7 +3009,7 @@
+ 		 * odd, rare, error prone, but legal.
+ 		 */
+ 		DBG(0, "run here??\n");
+-		kfree(qh);
++		musb_qh_retire(qh);
+ 		qh = NULL;
+ 		ret = 0;
+ 	} else {
+@@ -2995,8 +3036,7 @@
+ 		spin_lock_irqsave(&musb->lock, flags);
+ 		usb_hcd_unlink_urb_from_ep(hcd, urb);
+ 		DBG(0, "%s - free qh after enqueue done!\n", __func__);
+-		qh->hep->hcpriv = NULL;
+-		kfree(qh);
++		musb_qh_retire(qh);
+ 		spin_unlock_irqrestore(&musb->lock, flags);
+ 	}
+ 	return ret;
+@@ -3140,19 +3180,11 @@
+ 	    || urb->urb_list.prev != &qh->hep->urb_list
+ 	    || musb_ep_get_qh(qh->hw_ep, is_in) != qh) {
+ 		int ready = qh->is_ready;
+-		struct musb_hw_ep *hw_ep = qh->hw_ep;
+ 
+ 		if (ready)
+ 			qh->is_ready = 0;
+-		musb_giveback(musb, urb, 0);
+-
+-		/* QH might be freed after giveback, check again */
+-		if ((is_in && !hw_ep->in_qh)
+-				|| (!is_in && !hw_ep->out_qh)
+-		   ) {
+-			DBG(0, "QH already freed\n");
++		if (!musb_giveback(musb, qh, urb, 0))
+ 			goto done;
+-		}
+ 
+ 		if (ready)
+ 			qh->is_ready = ready;
+@@ -3175,10 +3207,9 @@
+ 				dump_stack();
+ 			}
+ 
+-			qh->hep->hcpriv = NULL;
+ 			list_del(&qh->ring);
+ 
+-			kfree(qh);
++			musb_qh_retire(qh);
+ 		}
+ 	} else {
+ #if IS_ENABLED(CONFIG_MTK_MUSB_QMU_SUPPORT)
+@@ -3249,6 +3280,7 @@
+ 				qh, is_in, qh->hw_ep->epnum, hep);
+ 	}
+ 
++	musb_qh_get(qh);
+ #if IS_ENABLED(CONFIG_MTK_MUSB_QMU_SUPPORT)
+ 	/* abort HW transaction on this ep */
+ 	if (qh->is_use_qmu)
+@@ -3280,6 +3312,11 @@
+ 				qh->hw_ep, is_in);
+ 		}
+ 
++		if (qh->retired)
++			goto put_qh;
++		if (musb_ep_get_qh(qh->hw_ep, is_in) != qh)
++			goto drain;
++
+ 		/* Then nuke all the others ... and advance the
+ 		 * queue on hw_ep (e.g. bulk ring) when we're done.
+ 		 */
+@@ -3287,6 +3324,10 @@
+ 			urb = next_urb(qh);
+ 			urb->status = -ESHUTDOWN;
+ 			musb_advance_schedule(musb, urb, qh->hw_ep, is_in);
++			if (qh->retired)
++				goto put_qh;
++			if (musb_ep_get_qh(qh->hw_ep, is_in) != qh)
++				goto drain;
+ 		}
+ 	} else {
+ 		if (qh->type != USB_ENDPOINT_XFER_CONTROL) {
+@@ -3298,14 +3339,17 @@
+ 		 * other transfers, and since !qh->is_ready nothing
+ 		 * will activate any of these as it advances.
+ 		 */
+-		while (!list_empty(&hep->urb_list))
+-			musb_giveback(musb, next_urb(qh), -ESHUTDOWN);
+-
+-		hep->hcpriv = NULL;
++drain:
++		while (!list_empty(&hep->urb_list)) {
++			if (!musb_giveback(musb, qh, next_urb(qh), -ESHUTDOWN))
++				goto put_qh;
++		}
+ 		list_del(&qh->ring);
+ 
+-		kfree(qh);
+-	}
++		musb_qh_retire(qh);
++	}
++put_qh:
++	musb_qh_put(qh);
+ exit:
+ 	spin_unlock_irqrestore(&musb->lock, flags);
+ }
+--- a/drivers/misc/mediatek/usb20/mtk_qmu.c
++++ b/drivers/misc/mediatek/usb20/mtk_qmu.c
+@@ -1400,14 +1400,9 @@
+ 			if (musb_ep_get_qh(hw_ep, USB_DIR_IN))
+ 				qh->iso_idx = 0;
+ 
+-			musb_advance_schedule(musb, urb, hw_ep, USB_DIR_IN);
+-
+-			if (!hw_ep->in_qh) {
+-				DBG(0,
+-					"hw_ep:%d, QH NULL after advance_schedule\n"
+-					, ep_num);
++			if (!musb_advance_schedule(musb, urb, hw_ep, USB_DIR_IN))
+ 				return;
+-			}
++
+ 		}
+ 	}
+ 	/* QMU should keep take HWO gpd , so there is error*/
+@@ -1549,14 +1544,9 @@
+ 			if (musb_ep_get_qh(hw_ep, USB_DIR_OUT))
+ 				qh->iso_idx = 0;
+ 
+-			musb_advance_schedule(musb, urb, hw_ep, USB_DIR_OUT);
+-
+-			if (!hw_ep->out_qh) {
+-				DBG(0,
+-					"hw_ep:%d, QH NULL after advance_schedule\n"
+-						, ep_num);
++			if (!musb_advance_schedule(musb, urb, hw_ep, USB_DIR_OUT))
+ 				return;
+-			}
++
+ 		}
+ 	}
+ }

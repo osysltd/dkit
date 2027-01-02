@@ -1,16 +1,16 @@
-# Tools
+# Droidian Toolkit tools
 
-**dkit** (device kit): test tools with icons for Wi-Fi, Bluetooth, networks and cards on a
-phone with Droidian. [`install.sh`](install.sh) installs them and puts their icons into the
-folder **Tools** of the app list. Made for and tested on the Volla Phone X23, see
-[another phone](#another-phone).
+Droidian Toolkit (`dkit`) provides phone diagnostics and tools for Wi-Fi,
+Bluetooth, networks and cards. [`install.sh`](install.sh) installs them and
+adds their icons to the **Tools** folder in the app list. The Volla Phone X23
+is the supported phone. See [another phone](#another-phone) for generic behavior.
 
 Only test networks, devices and cards you own or are allowed to test.
 
 ## Install
 
 If you prepared Droidian with the Windows bundle, follow the
-[SD card instructions below](#install-from-the-sd-card).
+[Volla Phone X23 SD card instructions](../docs/volla-phone-x23.md#install-dkit-from-the-sd-card).
 For other installations, copy the repository to the phone without the images.
 Run the installer in Droidian with internet access:
 
@@ -29,6 +29,19 @@ drivers from the folder `drivers` and copies the firmware from the folder `firmw
 Keep these folders next to `tools`. With names, the tools that are already there get their new
 version, too, because they share code, but no new packages and settings. The installer also
 closes `~/dkit-data` for other users; the files in it stay as they are.
+
+E104 firmware flashing is separate from tool installation. The installed flasher's
+default uses the original recovery pair. To select a complete candidate package
+from the [firmware build-to-flash procedure](../firmware/e104-bt5040u/README.md#flash-a-completed-candidate-package), use:
+
+```sh
+sudo python3 /opt/e104-bt5040u/flash.py --package /absolute/built-package-directory --force
+```
+
+Keep the complete generated package outside the copied `/opt/e104-bt5040u`
+runtime directory. Follow the [firmware guide](../firmware/e104-bt5040u/README.md)
+for hardware prerequisites, validation, cancellation and recovery. Installing
+tools copies the flasher, its validator and manifest; it does not flash a dongle.
 
 New directories for desktop entries, SVG icons and shell completions remain
 accessible to regular users even when the installer starts with a restrictive umask.
@@ -60,42 +73,18 @@ Removing Bcap on/off stops its background service only when the recorded invocat
 and unit configuration still match. A service with unknown ownership or changed
 configuration is preserved and removal reports a failure for review.
 
+Removal also checks active transient BLE monitor services before removing tool
+files. A monitor that does not match the app's executable and transient-unit
+requirements is preserved and blocks removal. See [monitor stop and removal](apps/bluetooth/README.md#passive-advertisement-monitor)
+for the owning procedure; monitor records remain in the selected data directory.
+
 `--remove` leaves the packages, the drivers, the tools in `/opt` and your recordings. It stops
 if a tool or `mon on` has changed Wi-Fi: end the tool or run `mon off` first.
-
-### Install from the SD card
-
-In Droidian, connect to the internet and check the SD layout:
-
-```sh
-lsblk -o NAME,PATH,RM,FSTYPE,PARTLABEL,MOUNTPOINTS /dev/mmcblk0
-```
-
-On the X23, identify the first partition `/dev/mmcblk0p1` by its label
-`abm_settings` and filesystem `ext4`. If it already has a mount point, use that
-path. Otherwise mount it read-only:
-
-```sh
-sudo mkdir -p /mnt/boot-manager
-sudo mount -t ext4 -o ro,noload,nodev,nosuid /dev/mmcblk0p1 /mnt/boot-manager
-```
-
-Run the installer from a terminal in Droidian. Replace `rom0/dkit/tools/install.sh`
-with the path printed in `Download/install-droidian.log` if Boot Manager assigned
-a different entry number. If you mounted the partition yourself, unmount it
-after the command finishes.
-
-```sh
-sudo bash /mnt/boot-manager/rom0/dkit/tools/install.sh
-sudo umount /mnt/boot-manager
-```
-
-After the installation, open **Tools** in the app list or run `dkit`.
 
 ### Update dkit
 
 Run `dkit update` with internet access, Git and permission to run the installer
-with sudo. The command fetches [the project's `main` branch](https://github.com/osysltd/volla-x23-droidian)
+with sudo. The command fetches [the project's `main` branch](https://github.com/osysltd/dkit/tree/main)
 and deploys the current tool set. The installer removes obsolete managed files
 and icons and preserves recordings and other user data. Refresh [key lists and
 word lists](../docs/commands.md#key-lists-and-word-lists) separately.
@@ -177,9 +166,9 @@ backends; it does not establish that a device or card supports every operation.
 
 | Icon | Name | What it does |
 |---|---|---|
-| Bluetooth Audit | `bt-audit` | Built-in BLE/Classic discovery, advertisement format hints, GATT/profile access tests, transactions, HCI capture and direct PBAP/MAP permission checks or export. Discovery creates no new bond. [Guide](apps/bluetooth/README.md). |
-| Bluetooth Emulation | `bt-emulate` | Synthetic GATT devices, bounded nonconnectable advertisement fixtures and Classic device emulation for your test clients. Pose workflows can count or export PBAP/MAP records after a new pairing confirmation. [Guide](apps/bluetooth/README.md). |
-| BLE Radio | `ble-radio` | WHAD/nRF52840 BLE discovery and format hints, observed connection starts, PCAP capture/inspection and unpaired GATT tests or emulation. Requires the [dongle firmware](../firmware/e104-bt5040u/README.md) for radio operations. |
+| Bluetooth Audit | `bt-audit` | Built-in BLE/Classic discovery, advertisement monitoring with optional notifications/background service, GATT/profile access tests, transactions, HCI capture and direct PBAP/MAP permission checks or export. Discovery creates no new bond. [Guide](apps/bluetooth/README.md). |
+| Bluetooth Emulation | `bt-emulate` | Synthetic GATT devices, eleven advertisement profiles with manual selectors and bounded playlists through BlueZ, WHAD or both radios, and Classic device emulation. Pose workflows can count or export PBAP/MAP records after a new pairing confirmation. [Profiles and limits](apps/bluetooth/README.md#controlled-advertisement-fixtures). |
+| BLE Radio | `ble-radio` | WHAD/nRF52840 discovery, monitoring, advertisement profiles, observed connection starts, PCAP capture/inspection, unpaired GATT tests/emulation, raw framing checks and bounded reactive RF tests. Requires the [dongle firmware](../firmware/e104-bt5040u/README.md); see the [scope and RF limits](apps/bluetooth/README.md#reactive-ble-rf-test). |
 
 ### Cards
 

@@ -90,6 +90,48 @@ Individual steps can request it. See [Bluetooth tests](../tools/apps/bluetooth/R
 for inventory, test plans, capabilities and recovery. Use `dkit <tool> --help`
 for command syntax and `dkit ble-radio analyze [recording.pcap]` to inspect a recording.
 
+| Command | Scope |
+|---|---|
+| `dkit bt-audit monitor --timeout 300 --notify` | Built-in advertisement observations with optional desktop notifications |
+| `dkit ble-radio monitor --timeout 300 --notify` | WHAD advertisement observations with optional desktop notifications |
+| `dkit bt-audit monitor --background` / `--status` / `--stop` | Explicit bounded user-service monitoring; the same controls apply to Radio |
+| `dkit bt-emulate le advertise --backend both --profile synthetic --timeout 5 --allow emulation` | Coordinate built-in and WHAD advertising in one host emission window |
+| `dkit ble-radio le advertise --profile synthetic --timeout 5 --allow emulation` | Nonconnectable fixture using the WHAD backend by default |
+| `dkit ble-radio link-test --plan plan.json --allow robustness` | Nine fixed non-crypto BLE framing/control families with a readable health probe |
+| `dkit ble-radio connection-probe --plan plan.json --allow robustness --allow emulation` | One unsynchronized initial connection fixture between separate normal health connections |
+| `dkit ble-radio rf-packets --plan plan.json --allow interference` | Finite synthetic PHY/ESB/native 802.15.4 packet plan; transport qualification is checked before RF |
+| `dkit ble-radio interference --plan plan.json --allow interference` | Isolated reactive BLE RF test with a 1-10 second host configuration/emission budget |
+
+Advertisement `--backend` accepts `bluez`, `whad` or `both`. Its shared emission
+window is 1-30 seconds after adapter initialization; slot startup consumes that
+window, and cleanup can finish later. See the [eleven profiles and manual selectors](../tools/apps/bluetooth/README.md#controlled-advertisement-fixtures)
+for profile fields, ordered/random plans and additional consent for explicit
+control or malformed fixtures. These host budgets are not firmware watchdogs.
+
+Read the [monitor procedure](../tools/apps/bluetooth/README.md#passive-advertisement-monitor)
+for fresh-observation counters, private records, background data-directory
+propagation and stop/removal. The [raw framing](../tools/apps/bluetooth/README.md#raw-ble-framing-tests)
+and [reactive RF](../tools/apps/bluetooth/README.md#reactive-ble-rf-test) procedures
+own their distinct prerequisites, plans, cleanup and receiver evidence. The
+raw-frame menu defaults to all nine families and 18 cases; plans can select
+families and explicit managed-connection options. The
+[initial connection probe](../tools/apps/bluetooth/README.md#initial-connection-probe)
+requires one of five named presets and a channel from 37-39; it does not promise
+advertising-TIFS alignment or a managed central session from the raw frame.
+The [synthetic RF packet procedure](../tools/apps/bluetooth/README.md#synthetic-rf-packet-tests)
+owns finite frequency/channel lists and ranges, order/seed, consent and the
+1-30 second host budget. `phy`, `esb` or `dot15d4` is selected in the plan,
+not as a command prefix. All three current pinned packet transports are rejected with
+`firmware_buffer_lifetime_unqualified` before RF configuration/submission;
+the common firmware Disable path does not qualify persistent DMA shutdown.
+Native 802.15.4 MAC/FCS serialization is separately verified without RF;
+hardware transmission and reception remain pending.
+Command-specific `link-test`, `interference`, `rf-packets` and `connection-probe`
+`--help`/`-h` works without WHAD and opens no radio.
+Controller command acceptance does not prove packet reception, a receiver notification,
+a stack defect or an RF effect. `capabilities` distinguishes available runtime/firmware
+operations; [qualification](qualification.md#bluetooth) records hardware evidence separately.
+
 ## Cards
 
 Start [card tools](../tools/README.md#cards) without `sudo`.

@@ -15,14 +15,13 @@ Inspect TCP services and host exposure; save Nmap text output in ~/dkit-data.
   1  Inspect TCP services - open ports and versions (-sV)
   2  Assess all TCP ports - services, OS detection, scripts and traceroute (-A -p-)
   3  Discover IPv4 hosts - responding devices in the connected Wi-Fi subnet (-sn)
-Enter selects 3. Scans require root; scan only authorized hosts and networks.
+Enter selects 3. Scans require root.
 END
 }
 
 run() {
 	case "${1:-}" in --help|-h) app_help; return;; esac
 	n="$(wifi_net)"
-	echo "Scan only networks and devices you own."
 	echo "Mode 2 includes service versions, OS detection, default scripts and traceroute."
 	echo "Local IPv4 subnet: ${n% *}"
 	echo "  1  Inspect TCP ports and service versions"

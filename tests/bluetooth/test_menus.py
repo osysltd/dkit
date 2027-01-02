@@ -62,8 +62,9 @@ class Menus(unittest.TestCase):
                 'Pair + reconnect + unpair', 'JSON test plan',
             ],
             'ble-radio': [
-                'Services (BLE)', 'Access policy', 'Transactions', 'BLE GATT device',
-                'Malformed GATT writes', 'Capture connection', 'JSON test plan', 'Capabilities', 'Recover',
+                'Raw BLE frame tests', 'Initial connection probe', 'Reactive RF test', 'RF packet tests',
+                'Malformed GATT writes', 'Access policy', 'Transactions', 'Services (BLE)', 'BLE GATT device', 'BLE test adverts',
+                'BLE advert monitor', 'Capture connection', 'JSON test plan', 'Capabilities', 'Recover',
             ],
         }
         for tool, labels in cases.items():
@@ -75,7 +76,7 @@ class Menus(unittest.TestCase):
                     self.assertIn('%3d  %s' % (number, label), output.getvalue())
                     self.assertLessEqual(len('%3d  %s' % (number, label)), 32)
         for tool, choice, method in (('bt-audit', '4', 'robustness'), ('bt-audit', '5', 'pairing'),
-                                     ('ble-radio', '4', 'emulate_le'), ('ble-radio', '5', 'robustness')):
+                                     ('ble-radio', '9', 'emulate_le'), ('ble-radio', '5', 'robustness')):
             with self.subTest(tool=tool, choice=choice), \
                  patch.object(menus, 'input', return_value=choice, create=True), \
                  patch.object(menus.Menu, method, return_value=0) as action, contextlib.redirect_stdout(io.StringIO()):

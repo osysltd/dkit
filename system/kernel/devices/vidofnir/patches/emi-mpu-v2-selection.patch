@@ -1,0 +1,32 @@
+--- a/drivers/memory/mediatek/Kconfig
++++ b/drivers/memory/mediatek/Kconfig
+@@ -82,6 +82,15 @@
+ 	  the API for EMI information, the BWL golden setting,
+ 	  and the sysfs for EMI ISU control.
+ 
++config MTK_EMI_MPU_V2
++	tristate "MediaTek EMI MPU V2 and platform hook"
++	depends on MTK_EMI
++	default MTK_EMI
++	help
++	  Build the MPU V2 driver and its platform ISR hook together.
++	  Selecting M keeps their module-loading policy independent of
++	  the main EMI providers. The default follows MTK_EMI.
++
+ config MTK_EMI_MPU_TEST
+ 	tristate "MediaTek EMI MPU test"
+ 	depends on HAVE_MTK_MC
+--- a/drivers/memory/mediatek/Makefile
++++ b/drivers/memory/mediatek/Makefile
+@@ -5,9 +5,9 @@
+ emi-objs := emi-cen.o emi-isu.o emi-dbg.o
+ obj-$(CONFIG_MTK_EMI) += emi-mpu.o
+ obj-$(CONFIG_MTK_EMI) += emi-fake-eng.o
+-obj-$(CONFIG_MTK_EMI) += emi-mpu-v2.o
++obj-$(CONFIG_MTK_EMI_MPU_V2) += emi-mpu-v2.o
+ obj-$(CONFIG_MTK_EMI) += emi-slb.o
+-obj-$(CONFIG_MTK_EMI) += emi-mpu-hook-v1.o
++obj-$(CONFIG_MTK_EMI_MPU_V2) += emi-mpu-hook-v1.o
+ obj-$(CONFIG_MTK_EMI_MPU_TEST) += emi-mpu-test.o
+ obj-$(CONFIG_MTK_EMI_MPU_TEST) += emi-mpu-test-v2.o
+ 

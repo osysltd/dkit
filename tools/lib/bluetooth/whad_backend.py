@@ -53,6 +53,51 @@ def call(owner, action, seconds):
         raise translated(error) from error
 
 
+def connection_options(value):
+    """Bound the public SDK connection fields used by fixed link-test plans.
+
+    A zero channel map would leave the pinned firmware without a usable hop;
+    reserved map bits and zero-valued default-substitution fields are rejected.
+    Single-channel maps and noncompliant small interval/hop values remain
+    explicit fixture tests, rather than a false claim of general conformance.
+    """
+    from lib.bluetooth import operations
+    operations.fields(value, 'link connection', (), ('channel_map', 'hop_interval', 'hop_increment'))
+    out = {}
+    if 'channel_map' in value:
+        shown = operations.octets(value['channel_map'], 5, 'channel_map')
+        if len(shown) != 10 or not 0 < int.from_bytes(bytes.fromhex(shown), 'little') < 1 << 37:
+            raise operations.Invalid('channel_map needs five bytes, at least one data channel and no reserved bits.')
+        out['channel_map'] = shown
+    for name, most in (('hop_interval', 3200), ('hop_increment', 31)):
+        if name in value:
+            out[name] = operations.number(value[name], 1, most, name)
+    return out
+
+
+def stop_acknowledged(connector=None, *, device=None):
+    """One public BLE Stop, including modes configured without SDK Start.
+
+    Central.stop in WHAD1.2.18 drops the base method's return value. Calling
+    the public BLE method directly retains its started/trigger transitions.
+    When not started (or construction failed), require a real Stop reply from
+    the public connector/device command API rather than a guarded no-op.
+    Command acceptance is separate from independent physical RF-stop evidence.
+    """
+    if connector is not None and connector.started:
+        return library().BLE.stop(connector) is True
+    from whad.helpers import message_filter
+    from whad.hub.generic.cmdresult import CommandResult, Success
+    endpoint = connector if connector is not None else device
+    reply = endpoint.send_command(endpoint.hub.ble.create_stop(), keep=message_filter(CommandResult))
+    return isinstance(reply, Success)
+
+
+def require_stop(owner, connector):
+    if call(owner, lambda: stop_acknowledged(connector, device=owner.device), 4) is not True:
+        raise Problem('The firmware refused BLE Stop.', 'whad_stop_refused')
+
+
 def abilities(device=None):
     """What the firmware says it can do, for capabilities.whad()"""
     Central, owner = library().Central, (device or open_device)()
@@ -64,7 +109,26 @@ def abilities(device=None):
     try:
         c = initialize(lambda: owner.call(create, 20), 'central_init')
         tests = {'central': c.can_be_central, 'peripheral': c.can_be_peripheral, 'scan': c.can_scan, 'sniff': c.can_sniff_new_connection}
-        return {name for name, test in tests.items() if test()}
+        found = {name for name, test in tests.items() if test()}
+        if c.can_send() and c.support_raw_pdu():
+            found.add('raw')
+            from lib.bluetooth.advertisement_backend import qualified_firmware
+            if qualified_firmware(getattr(owner.device, 'info', None)):
+                found.add('advertise')
+                if c.can_sniff_advertisements():
+                    found.add('connection_probe')
+        if c.can_reactive_jam():
+            found.add('interference')
+        from lib.bluetooth import rf_packets
+        from lib.bluetooth.advertisement_backend import qualified_firmware
+        info = getattr(owner.device, 'info', None)
+        if qualified_firmware(info):
+            for transport in rf_packets.DOMAINS:
+                if rf_packets.capable(owner.device, transport):
+                    found.add('rf_%s_packets' % transport)
+                    if rf_packets.buffer_lifetime_qualified(transport, info):
+                        found.add('rf_%s_buffers' % transport)
+        return found
     except (gatt.Lost, gatt.NoAnswer, gatt.NotPossible) as e:
         primary = Unavailable('The dongle does not tell what it can do.', 'no_dongle')
         raise primary from e
@@ -73,7 +137,7 @@ def abilities(device=None):
         raise
     finally:
         try:
-            owner.close(lambda: made['central'].stop() if 'central' in made else None)
+            owner.close(lambda: stop_acknowledged(made.get('central'), device=owner.device))
         except Problem as cleanup:
             if primary is not None and (not isinstance(primary, Exception) or isinstance(primary, EOFError)):
                 primary.bluetooth_cleanup_failure = 'dongle'
@@ -88,7 +152,8 @@ class Client:
     supports = {'read', 'read_long', 'write', 'write_long', 'write_command', 'subscribe'}
     name = 'whad'
 
-    def __init__(self, address, random, patience=15, *, device=None):
+    def __init__(self, address, random, patience=15, *, device=None, connection=None):
+        self.connection = connection_options({} if connection is None else connection)
         Central = library().Central
         self.to, self.patience, self.generation, self.mtu, self.news, self.peer = (address, random), patience, 0, 23, [], None
         self.subscription_error = False
@@ -114,9 +179,13 @@ class Client:
             raise
 
     def open(self):
+        options = dict(self.connection)
+        if 'channel_map' in options:
+            from whad.hub.ble import ChannelMap
+            options['channel_map'] = ChannelMap.from_bytes(bytes.fromhex(options['channel_map']))
         def connect():
             self.central.start()
-            return self.central.connect(self.to[0], random=self.to[1], timeout=self.patience)
+            return self.central.connect(self.to[0], random=self.to[1], timeout=self.patience, **options)
         for left in (1, 0): # a connection does not always work at once
             try:
                 self.peer = call(self.owner, connect, self.patience + 5)
@@ -124,18 +193,18 @@ class Client:
             except gatt.Lost:
                 if not left:
                     raise
-                call(self.owner, self.central.stop, 4)
+                require_stop(self.owner, self.central)
         self.mtu = max(23, call(self.owner, self.peer.get_mtu, 5) or 23)
 
     def reconnect(self):
         call(self.owner, self.peer.disconnect, 4)
-        call(self.owner, self.central.stop, 4)
+        require_stop(self.owner, self.central)
         self.generation += 1
         self.open()
 
     def close(self):
         self.owner.close(lambda: self.peer.disconnect() if self.peer else None,
-                         lambda: self.central.stop() if self.central else None)
+                         lambda: stop_acknowledged(self.central, device=self.device))
         if self.subscription_error:
             raise Problem('Notification subscription cleanup failed.', 'subscription_cleanup_failed')
 
@@ -273,12 +342,13 @@ def serve(run, plan, say=print, *, exercise=None, device=None):
         link = dongle['link']
 
         def work():
-            for action in (link.stop, link.enable_scan_mode, link.start, link.stop, lambda: link.enable_peripheral_mode(**shown), link.start):
+            stop = lambda: stop_acknowledged(link)
+            for action in (stop, link.enable_scan_mode, link.start, stop, lambda: link.enable_peripheral_mode(**shown), link.start):
                 if not action():
                     raise gatt.Lost
         call(owner, work, 20)
     owner = (device or open_device)()
-    run.close_with('dongle', lambda: owner.close(lambda: dongle['link'].stop() if 'link' in dongle else None))
+    run.close_with('dongle', lambda: owner.close(lambda: stop_acknowledged(dongle.get('link'), device=owner.device)))
     def create():
         dongle['link'] = Peripheral(owner.device, profile=profile, **shown)
         return dongle['link']

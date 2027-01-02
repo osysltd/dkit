@@ -106,23 +106,38 @@ def parse(data):
         yield name, old == b"/dev/null", hunks
 
 
-def audit_series(repo, commit, subdir, patches):
-    """Calculate intermediate hashes in memory. Never write an upstream file."""
-    states = {}
+def apply_patch(label, data, load, *, expected=None):
+    """Return (records, images), without writes. load(name, created) supplies bytes/None.
+
+    Builders pass the owning manifest's expected records before writing any
+    returned image. Exact positions/context and complete pre/post hashes apply.
+    """
+    records, images = [], {}
+    for name, created, hunks in parse(data):
+        raw = load(name, created)
+        require((raw is None) == created, f"{label}: repeated creation: {name}")
+        lines = (raw or b"").splitlines(keepends=True)
+        for start, old, new in reversed(hunks):
+            require(start <= len(lines) and lines[start:start + len(old)] == old,
+                    f"{label}: exact context differs at {name}:{start + 1}")
+            lines[start:start + len(old)] = new
+        images[name] = b"".join(lines)
+        records.append(dict(path=name, beforeSha256=None if created else digest(raw),
+                            afterSha256=digest(images[name])))
+    if expected is not None:
+        require(records == expected, f"intermediate SHA-256 differs: {label}")
+    return records, images
+
+
+def audit_series(repo, commit, subdir, patches, *, states=None):
+    """Calculate hashes with optional validated prerequisite images at full source paths."""
+    states = {} if states is None else states
     for label, data in patches:
-        records = []
-        for name, created, hunks in parse(data):
+        def load(name, created):
             path = f"{subdir}/{name}" if subdir else name
-            if name not in states:
-                states[name] = original(repo, commit, path, created)
-            raw = states[name]
-            require((raw is None) == created, f"{label}: repeated creation: {name}")
-            lines = (raw or b"").splitlines(keepends=True)
-            for start, old, new in reversed(hunks):
-                require(start <= len(lines) and lines[start:start + len(old)] == old,
-                        f"{label}: exact context differs at {name}:{start + 1}")
-                lines[start:start + len(old)] = new
-            states[name] = b"".join(lines)
-            records.append(dict(path=name, beforeSha256=None if created else digest(raw),
-                                afterSha256=digest(states[name])))
+            if path not in states:
+                states[path] = original(repo, commit, path, created)
+            return states[path]
+        records, images = apply_patch(label, data, load)
+        states.update({f"{subdir}/{name}" if subdir else name: raw for name, raw in images.items()})
         yield records

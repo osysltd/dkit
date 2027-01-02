@@ -1,0 +1,28 @@
+--- a/drivers/misc/mediatek/usb20/musb_host.c
++++ b/drivers/misc/mediatek/usb20/musb_host.c
+@@ -3028,17 +3028,15 @@
+ 		/* FIXME set urb->start_frame for iso/intr, it's tested in
+ 		 * musb_start_urb(), but otherwise only konicawc cares ...
+ 		 */
+-	}
++		goto unlock;
++	}
++
++done:
++	usb_hcd_unlink_urb_from_ep(hcd, urb);
++	DBG(0, "%s - free qh after enqueue done!\n", __func__);
++	musb_qh_retire(qh);
++unlock:
+ 	spin_unlock_irqrestore(&musb->lock, flags);
+-
+-done:
+-	if (ret != 0) {
+-		spin_lock_irqsave(&musb->lock, flags);
+-		usb_hcd_unlink_urb_from_ep(hcd, urb);
+-		DBG(0, "%s - free qh after enqueue done!\n", __func__);
+-		musb_qh_retire(qh);
+-		spin_unlock_irqrestore(&musb->lock, flags);
+-	}
+ 	return ret;
+ }
+ 

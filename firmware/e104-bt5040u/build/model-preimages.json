@@ -1,0 +1,10 @@
+{
+  "src/controllers/genericcontroller.cpp": {
+    "withQuiescenceSha256": "99a0cd00134c5b7649cd1fd2bb30dfbc3ebe43700d29175d93bdb1e393f941c6",
+    "withoutQuiescenceSha256": "fe68c277fc464553cc94ff4565eb807c2de71d9f98e181d586c100877c8cd60d"
+  },
+  "src/controllers/esbcontroller.cpp": {
+    "withQuiescenceSha256": "514428717f5d4f79f3dfe0bdffe0a9323fec6a1d9a58f0506aecd90892087339",
+    "withoutQuiescenceSha256": "1638c2467486d08f1fb0bed891288035c1bae29c03856f372d0e10460ad31804"
+  }
+}

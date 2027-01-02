@@ -22,6 +22,10 @@ from lib.bluetooth.problems import Busy, Unavailable
 PRIVATE = '/dev/PRIVATE-DEVICE PRIVATE-SERIAL PRIVATE-PAYLOAD'
 
 
+class StopSuccess:
+    pass
+
+
 def failure(name, cause=None):
     error = type(name, (Exception,), {})(PRIVATE)
     error.__cause__ = cause
@@ -29,6 +33,12 @@ def failure(name, cause=None):
 
 
 class Startup(unittest.TestCase):
+    def test_advertiser_and_interference_startup_errors_keep_stage_and_privacy(self):
+        for stage in ('advertiser_init', 'interference_init'):
+            with self.subTest(stage=stage), self.assertRaises(Unavailable) as raised:
+                whad_lifetime.initialize(lambda: (_ for _ in ()).throw(failure('WhadDeviceTimeout')), stage)
+            self.check_error(raised.exception, stage, 'timeout')
+
     def setUp(self):
         self.closed = []
         real_close = port.os.close
@@ -40,6 +50,10 @@ class Startup(unittest.TestCase):
         self.patches = [mock.patch.object(port, '_open', lambda: iter([101])),
                         mock.patch.object(port, '_drop', lambda *_: None),
                         mock.patch.object(port.os, 'close', close)]
+        helpers, results = types.ModuleType('whad.helpers'), types.ModuleType('whad.hub.generic.cmdresult')
+        helpers.message_filter = lambda result: result
+        results.CommandResult, results.Success = object, StopSuccess
+        self.patches.append(mock.patch.dict(sys.modules, {'whad.helpers': helpers, 'whad.hub.generic.cmdresult': results}))
         for patch in self.patches:
             patch.start()
 
@@ -86,7 +100,8 @@ class Startup(unittest.TestCase):
                 self.assertIsNone(whad_lifetime._active)
 
     def connector(self, original):
-        device = types.SimpleNamespace(close=mock.Mock())
+        device = types.SimpleNamespace(close=mock.Mock(), send_command=mock.Mock(return_value=StopSuccess()),
+                                       hub=types.SimpleNamespace(ble=types.SimpleNamespace(create_stop=lambda: 'stop')))
         owner = whad_lifetime.Owner()
         owner.device = device
         central = mock.Mock(side_effect=original)
@@ -106,6 +121,7 @@ class Startup(unittest.TestCase):
                 self.check_error(raised.exception, 'central_init', kind)
                 central.assert_called_once_with(device)
                 device.close.assert_called_once_with()
+                device.send_command.assert_called_once()
                 self.assertFalse(port._held)
 
     def test_client_connector_failure_never_connects_or_retries(self):
@@ -119,6 +135,7 @@ class Startup(unittest.TestCase):
         connect.assert_not_called()
         central.assert_called_once_with(device)
         device.close.assert_called_once_with()
+        device.send_command.assert_called_once()
 
     def test_existing_cleanup_and_busy_problem_are_not_reclassified(self):
         primary = Busy('Cleanup is pending.', 'dongle_cleanup_pending')

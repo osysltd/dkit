@@ -1,0 +1,484 @@
+--- a/drivers/misc/mediatek/scp/rv/scp_dvfs.c
++++ b/drivers/misc/mediatek/scp/rv/scp_dvfs.c
+@@ -422,9 +422,9 @@
+ 	 */
+ 	for (i = 0; i < NUM_FEATURE_ID; i++) {
+ 		if (i != VCORE_TEST_FEATURE_ID &&
+-			feature_table[i].enable == 1 &&
+-			feature_table[i].sys_id == core_id)
+-			sum += feature_table[i].freq;
++			scp_feature_table[i].enable == 1 &&
++			scp_feature_table[i].sys_id == core_id)
++			sum += scp_feature_table[i].freq;
+ 	}
+ 
+ 	/*
+@@ -455,7 +455,7 @@
+ 			break;
+ 		}
+ 	}
+-	feature_table[VCORE_TEST_FEATURE_ID].freq = added_freq;
++	scp_feature_table[VCORE_TEST_FEATURE_ID].freq = added_freq;
+ 	pr_notice("[%s]test freq: %d + %d = %d (MHz)\n",
+ 			__func__,
+ 			sum,
+@@ -482,10 +482,10 @@
+ 
+ 	if (sum_core0 > sum_core1) {
+ 		sum = sum_core0;
+-		feature_table[VCORE_TEST_FEATURE_ID].sys_id = SCPSYS_CORE0;
++		scp_feature_table[VCORE_TEST_FEATURE_ID].sys_id = SCPSYS_CORE0;
+ 	} else {
+ 		sum = sum_core1;
+-		feature_table[VCORE_TEST_FEATURE_ID].sys_id = SCPSYS_CORE1;
++		scp_feature_table[VCORE_TEST_FEATURE_ID].sys_id = SCPSYS_CORE1;
+ 	}
+ 
+ 	/*
+@@ -1158,8 +1158,8 @@
+ 
+ 	for (i = 0; i < NUM_FEATURE_ID; i++)
+ 		seq_printf(m, "feature=%d, freq=%d, enable=%d\n",
+-			feature_table[i].feature, feature_table[i].freq,
+-			feature_table[i].enable);
++			scp_feature_table[i].feature, scp_feature_table[i].freq,
++			scp_feature_table[i].enable);
+ 
+ 	for (i = 0; i < NUM_SENSOR_TYPE; i++)
+ 		seq_printf(m, "sensor id=%d, freq=%d, enable=%d\n",
+@@ -1204,7 +1204,7 @@
+ 			if (dvfs_opp == -1) {
+ 				/* deregister dvfs debug feature */
+ 				pr_info("remove the opp setting of command\n");
+-				feature_table[VCORE_TEST_FEATURE_ID].freq = 0;
++				scp_feature_table[VCORE_TEST_FEATURE_ID].freq = 0;
+ 				scp_deregister_feature(
+ 						VCORE_TEST_FEATURE_ID);
+ 				scp_dvfs_debug_flag = dvfs_opp;
+--- a/drivers/misc/mediatek/scp/rv/scp_feature_define.h
++++ b/drivers/misc/mediatek/scp/rv/scp_feature_define.h
+@@ -126,7 +126,7 @@
+ };
+ 
+ 
+-extern struct scp_feature_tb feature_table[NUM_FEATURE_ID];
++extern struct scp_feature_tb scp_feature_table[NUM_FEATURE_ID];
+ extern struct scp_sub_feature_tb sensor_type_table[NUM_SENSOR_TYPE];
+ 
+ #endif
+--- a/drivers/misc/mediatek/scp/rv/scp_feature_table.c
++++ b/drivers/misc/mediatek/scp/rv/scp_feature_table.c
+@@ -9,7 +9,7 @@
+ #include "scp.h"
+ 
+ /*scp feature list*/
+-struct scp_feature_tb feature_table[NUM_FEATURE_ID] = {
++struct scp_feature_tb scp_feature_table[NUM_FEATURE_ID] = {
+ /* VFFP:20 + default:5 */
+ 	{
+ 		.feature	= VOW_FEATURE_ID,
+--- a/drivers/misc/mediatek/scp/rv/scp_helper.c
++++ b/drivers/misc/mediatek/scp/rv/scp_helper.c
+@@ -1593,7 +1593,7 @@
+ 	}
+ 	mutex_lock(&scp_feature_mutex);
+ 
+-	feature_table[id].enable = enable;
++	scp_feature_table[id].enable = enable;
+ #if SCP_DVFS_INIT_ENABLE
+ 	if (scp_dvfs_feature_enable())
+ 		scp_expected_freq = scp_get_freq();
+@@ -2111,9 +2111,9 @@
+ 			return -1;
+ 		}
+ 
+-		if (feature_id != feature_table[i].feature) {
++		if (feature_id != scp_feature_table[i].feature) {
+ 			pr_notice("[SCP] %s: feature id don't match(%d:%d):line %d\n",
+-				__func__, feature_id, feature_table[i].feature,
++				__func__, feature_id, scp_feature_table[i].feature,
+ 				__LINE__);
+ 			return -1;
+ 		}
+@@ -2129,7 +2129,7 @@
+ 				__func__, i, __LINE__);
+ 			return -1;
+ 		}
+-		feature_table[i].freq = frequency;
++		scp_feature_table[i].freq = frequency;
+ 
+ 		ret = of_property_read_u32_index(pdev->dev.of_node,
+ 			"scp_feature_tbl",
+@@ -2141,7 +2141,7 @@
+ 				__func__, i, __LINE__);
+ 			return -1;
+ 		}
+-		feature_table[i].sys_id = core_id;
++		scp_feature_table[i].sys_id = core_id;
+ 	}
+ 	return 0;
+ }
+--- a/drivers/misc/mediatek/vcp/rv/vcp_awake.c
++++ b/drivers/misc/mediatek/vcp/rv/vcp_awake.c
+@@ -58,7 +58,7 @@
+ 	}
+ 
+ 	vcp_awake_count = (int *)&vcp_awake_counts[vcp_id];
+-	core_id = core_ids[vcp_id];
++	core_id = vcp_core_ids[vcp_id];
+ 
+ 	if (is_vcp_ready(vcp_id) == 0) {
+ 		pr_notice("%s: %s not enabled\n", __func__, core_id);
+@@ -103,7 +103,7 @@
+ 	}
+ 
+ 	vcp_awake_count = (int *)&vcp_awake_counts[vcp_id];
+-	core_id = core_ids[vcp_id];
++	core_id = vcp_core_ids[vcp_id];
+ 
+ 	if (is_vcp_ready(vcp_id) == 0) {
+ 		pr_notice("%s: %s not enabled\n", __func__, core_id);
+--- a/drivers/misc/mediatek/vcp/rv/vcp_excep.c
++++ b/drivers/misc/mediatek/vcp/rv/vcp_excep.c
+@@ -62,10 +62,10 @@
+ //static unsigned int vcp_A_dump_length;
+ static unsigned int vcp_A_task_context_addr;
+ 
+-struct vcp_status_reg *c0_m = NULL;
+-struct vcp_status_reg *c0_t1_m = NULL;
+-struct vcp_status_reg *c1_m = NULL;
+-struct vcp_status_reg *c1_t1_m = NULL;
++struct vcp_status_reg *vcp_c0_m = NULL;
++struct vcp_status_reg *vcp_c0_t1_m = NULL;
++struct vcp_status_reg *vcp_c1_m = NULL;
++struct vcp_status_reg *vcp_c1_t1_m = NULL;
+ void (*vcp_do_tbufdump)(uint32_t*, uint32_t*) = NULL;
+ 
+ static struct mutex vcp_excep_mutex;
+@@ -116,75 +116,75 @@
+ 		return;
+ 	}
+ 
+-	c0_m->status = readl(R_CORE0_STATUS);
+-	c0_m->pc = readl(R_CORE0_MON_PC);
+-	c0_m->lr = readl(R_CORE0_MON_LR);
+-	c0_m->sp = readl(R_CORE0_MON_SP);
+-	c0_m->pc_latch = readl(R_CORE0_MON_PC_LATCH);
+-	c0_m->lr_latch = readl(R_CORE0_MON_LR_LATCH);
+-	c0_m->sp_latch = readl(R_CORE0_MON_SP_LATCH);
++	vcp_c0_m->status = readl(R_CORE0_STATUS);
++	vcp_c0_m->pc = readl(R_CORE0_MON_PC);
++	vcp_c0_m->lr = readl(R_CORE0_MON_LR);
++	vcp_c0_m->sp = readl(R_CORE0_MON_SP);
++	vcp_c0_m->pc_latch = readl(R_CORE0_MON_PC_LATCH);
++	vcp_c0_m->lr_latch = readl(R_CORE0_MON_LR_LATCH);
++	vcp_c0_m->sp_latch = readl(R_CORE0_MON_SP_LATCH);
+ 	if (vcpreg.twohart) {
+-		c0_t1_m->pc = readl(R_CORE0_T1_MON_PC);
+-		c0_t1_m->lr = readl(R_CORE0_T1_MON_LR);
+-		c0_t1_m->sp = readl(R_CORE0_T1_MON_SP);
+-		c0_t1_m->pc_latch = readl(R_CORE0_T1_MON_PC_LATCH);
+-		c0_t1_m->lr_latch = readl(R_CORE0_T1_MON_LR_LATCH);
+-		c0_t1_m->sp_latch = readl(R_CORE0_T1_MON_SP_LATCH);
++		vcp_c0_t1_m->pc = readl(R_CORE0_T1_MON_PC);
++		vcp_c0_t1_m->lr = readl(R_CORE0_T1_MON_LR);
++		vcp_c0_t1_m->sp = readl(R_CORE0_T1_MON_SP);
++		vcp_c0_t1_m->pc_latch = readl(R_CORE0_T1_MON_PC_LATCH);
++		vcp_c0_t1_m->lr_latch = readl(R_CORE0_T1_MON_LR_LATCH);
++		vcp_c0_t1_m->sp_latch = readl(R_CORE0_T1_MON_SP_LATCH);
+ 	}
+ 	if (vcpreg.core_nums == 2) {
+-		c1_m->status = readl(R_CORE1_STATUS);
+-		c1_m->pc = readl(R_CORE1_MON_PC);
+-		c1_m->lr = readl(R_CORE1_MON_LR);
+-		c1_m->sp = readl(R_CORE1_MON_SP);
+-		c1_m->pc_latch = readl(R_CORE1_MON_PC_LATCH);
+-		c1_m->lr_latch = readl(R_CORE1_MON_LR_LATCH);
+-		c1_m->sp_latch = readl(R_CORE1_MON_SP_LATCH);
++		vcp_c1_m->status = readl(R_CORE1_STATUS);
++		vcp_c1_m->pc = readl(R_CORE1_MON_PC);
++		vcp_c1_m->lr = readl(R_CORE1_MON_LR);
++		vcp_c1_m->sp = readl(R_CORE1_MON_SP);
++		vcp_c1_m->pc_latch = readl(R_CORE1_MON_PC_LATCH);
++		vcp_c1_m->lr_latch = readl(R_CORE1_MON_LR_LATCH);
++		vcp_c1_m->sp_latch = readl(R_CORE1_MON_SP_LATCH);
+ 	}
+ 
+ 	if (vcpreg.core_nums == 2 && vcpreg.twohart) {
+-		c1_t1_m->pc = readl(R_CORE1_T1_MON_PC);
+-		c1_t1_m->lr = readl(R_CORE1_T1_MON_LR);
+-		c1_t1_m->sp = readl(R_CORE1_T1_MON_SP);
+-		c1_t1_m->pc_latch = readl(R_CORE1_T1_MON_PC_LATCH);
+-		c1_t1_m->lr_latch = readl(R_CORE1_T1_MON_LR_LATCH);
+-		c1_t1_m->sp_latch = readl(R_CORE1_T1_MON_SP_LATCH);
+-	}
+-
+-	pr_notice("[VCP] c0_status = %08x\n", c0_m->status);
+-	pr_notice("[VCP] c0_pc = %08x\n", c0_m->pc);
++		vcp_c1_t1_m->pc = readl(R_CORE1_T1_MON_PC);
++		vcp_c1_t1_m->lr = readl(R_CORE1_T1_MON_LR);
++		vcp_c1_t1_m->sp = readl(R_CORE1_T1_MON_SP);
++		vcp_c1_t1_m->pc_latch = readl(R_CORE1_T1_MON_PC_LATCH);
++		vcp_c1_t1_m->lr_latch = readl(R_CORE1_T1_MON_LR_LATCH);
++		vcp_c1_t1_m->sp_latch = readl(R_CORE1_T1_MON_SP_LATCH);
++	}
++
++	pr_notice("[VCP] c0_status = %08x\n", vcp_c0_m->status);
++	pr_notice("[VCP] c0_pc = %08x\n", vcp_c0_m->pc);
+ 	pr_notice("[VCP] c0_pc2 = %08x\n", readl(R_CORE0_MON_PC));
+-	pr_notice("[VCP] c0_lr = %08x\n", c0_m->lr);
+-	pr_notice("[VCP] c0_sp = %08x\n", c0_m->sp);
+-	pr_notice("[VCP] c0_pc_latch = %08x\n", c0_m->pc_latch);
+-	pr_notice("[VCP] c0_lr_latch = %08x\n", c0_m->lr_latch);
+-	pr_notice("[VCP] c0_sp_latch = %08x\n", c0_m->sp_latch);
++	pr_notice("[VCP] c0_lr = %08x\n", vcp_c0_m->lr);
++	pr_notice("[VCP] c0_sp = %08x\n", vcp_c0_m->sp);
++	pr_notice("[VCP] c0_pc_latch = %08x\n", vcp_c0_m->pc_latch);
++	pr_notice("[VCP] c0_lr_latch = %08x\n", vcp_c0_m->lr_latch);
++	pr_notice("[VCP] c0_sp_latch = %08x\n", vcp_c0_m->sp_latch);
+ 	if (vcpreg.twohart) {
+-		pr_notice("[VCP] c0_t1_pc = %08x\n", c0_t1_m->pc);
++		pr_notice("[VCP] c0_t1_pc = %08x\n", vcp_c0_t1_m->pc);
+ 		pr_notice("[VCP] c0_t1_pc2 = %08x\n", readl(R_CORE0_T1_MON_PC));
+-		pr_notice("[VCP] c0_t1_lr = %08x\n", c0_t1_m->lr);
+-		pr_notice("[VCP] c0_t1_sp = %08x\n", c0_t1_m->sp);
+-		pr_notice("[VCP] c0_t1_pc_latch = %08x\n", c0_t1_m->pc_latch);
+-		pr_notice("[VCP] c0_t1_lr_latch = %08x\n", c0_t1_m->lr_latch);
+-		pr_notice("[VCP] c0_t1_sp_latch = %08x\n", c0_t1_m->sp_latch);
++		pr_notice("[VCP] c0_t1_lr = %08x\n", vcp_c0_t1_m->lr);
++		pr_notice("[VCP] c0_t1_sp = %08x\n", vcp_c0_t1_m->sp);
++		pr_notice("[VCP] c0_t1_pc_latch = %08x\n", vcp_c0_t1_m->pc_latch);
++		pr_notice("[VCP] c0_t1_lr_latch = %08x\n", vcp_c0_t1_m->lr_latch);
++		pr_notice("[VCP] c0_t1_sp_latch = %08x\n", vcp_c0_t1_m->sp_latch);
+ 	}
+ 	if (vcpreg.core_nums == 2) {
+-		pr_notice("[VCP] c1_status = %08x\n", c1_m->status);
+-		pr_notice("[VCP] c1_pc = %08x\n", c1_m->pc);
++		pr_notice("[VCP] c1_status = %08x\n", vcp_c1_m->status);
++		pr_notice("[VCP] c1_pc = %08x\n", vcp_c1_m->pc);
+ 		pr_notice("[VCP] c1_pc2 = %08x\n", readl(R_CORE1_MON_PC));
+-		pr_notice("[VCP] c1_lr = %08x\n", c1_m->lr);
+-		pr_notice("[VCP] c1_sp = %08x\n", c1_m->sp);
+-		pr_notice("[VCP] c1_pc_latch = %08x\n", c1_m->pc_latch);
+-		pr_notice("[VCP] c1_lr_latch = %08x\n", c1_m->lr_latch);
+-		pr_notice("[VCP] c1_sp_latch = %08x\n", c1_m->sp_latch);
++		pr_notice("[VCP] c1_lr = %08x\n", vcp_c1_m->lr);
++		pr_notice("[VCP] c1_sp = %08x\n", vcp_c1_m->sp);
++		pr_notice("[VCP] c1_pc_latch = %08x\n", vcp_c1_m->pc_latch);
++		pr_notice("[VCP] c1_lr_latch = %08x\n", vcp_c1_m->lr_latch);
++		pr_notice("[VCP] c1_sp_latch = %08x\n", vcp_c1_m->sp_latch);
+ 	}
+ 	if (vcpreg.core_nums == 2 && vcpreg.twohart) {
+-		pr_notice("[VCP] c1_t1_pc = %08x\n", c1_t1_m->pc);
++		pr_notice("[VCP] c1_t1_pc = %08x\n", vcp_c1_t1_m->pc);
+ 		pr_notice("[VCP] c1_t1_pc2 = %08x\n", readl(R_CORE1_T1_MON_PC));
+-		pr_notice("[VCP] c1_t1_lr = %08x\n", c1_t1_m->lr);
+-		pr_notice("[VCP] c1_t1_sp = %08x\n", c1_t1_m->sp);
+-		pr_notice("[VCP] c1_t1_pc_latch = %08x\n", c1_t1_m->pc_latch);
+-		pr_notice("[VCP] c1_t1_lr_latch = %08x\n", c1_t1_m->lr_latch);
+-		pr_notice("[VCP] c1_t1_sp_latch = %08x\n", c1_t1_m->sp_latch);
++		pr_notice("[VCP] c1_t1_lr = %08x\n", vcp_c1_t1_m->lr);
++		pr_notice("[VCP] c1_t1_sp = %08x\n", vcp_c1_t1_m->sp);
++		pr_notice("[VCP] c1_t1_pc_latch = %08x\n", vcp_c1_t1_m->pc_latch);
++		pr_notice("[VCP] c1_t1_lr_latch = %08x\n", vcp_c1_t1_m->lr_latch);
++		pr_notice("[VCP] c1_t1_sp_latch = %08x\n", vcp_c1_t1_m->sp_latch);
+ 	}
+ 
+ 	/* bus tracker reg dump */
+@@ -466,7 +466,7 @@
+ 		offset = snprintf(vcp_dump.detail_buff + offset,
+ 			VCP_AED_STR_LEN - offset,
+ 			"core0 pc=0x%08x, lr=0x%08x, sp=0x%08x\n",
+-			c0_m->pc, c0_m->lr, c0_m->sp);
++			vcp_c0_m->pc, vcp_c0_m->lr, vcp_c0_m->sp);
+ 		if (offset < 0)
+ 			pr_notice("%s line %d error\n", __func__, __LINE__);
+ 
+@@ -476,7 +476,7 @@
+ 		offset = snprintf(vcp_dump.detail_buff + offset,
+ 			VCP_AED_STR_LEN - offset,
+ 			"hart1 pc=0x%08x, lr=0x%08x, sp=0x%08x\n",
+-			c0_t1_m->pc, c0_t1_m->lr, c0_t1_m->sp);
++			vcp_c0_t1_m->pc, vcp_c0_t1_m->lr, vcp_c0_t1_m->sp);
+ 		if (offset < 0)
+ 			pr_notice("%s line %d error\n", __func__, __LINE__);
+ core1:
+@@ -486,7 +486,7 @@
+ 		offset = snprintf(vcp_dump.detail_buff + offset,
+ 			VCP_AED_STR_LEN - offset,
+ 			"core1 pc=0x%08x, lr=0x%08x, sp=0x%08x\n",
+-			c1_m->pc, c1_m->lr, c1_m->sp);
++			vcp_c1_m->pc, vcp_c1_m->lr, vcp_c1_m->sp);
+ 		if (offset < 0)
+ 			pr_notice("%s line %d error\n", __func__, __LINE__);
+ 
+@@ -496,7 +496,7 @@
+ 		offset = snprintf(vcp_dump.detail_buff + offset,
+ 			VCP_AED_STR_LEN - offset,
+ 			"hart1 pc=0x%08x, lr=0x%08x, sp=0x%08x\n",
+-			c1_t1_m->pc, c1_t1_m->lr, c1_t1_m->sp);
++			vcp_c1_t1_m->pc, vcp_c1_t1_m->lr, vcp_c1_t1_m->sp);
+ 		if (offset < 0)
+ 			pr_notice("%s line %d error\n", __func__, __LINE__);
+ end:
+@@ -642,22 +642,22 @@
+ 		return -1;
+ 
+ 	/* vcp_status_reg init */
+-	c0_m = vmalloc(sizeof(struct vcp_status_reg));
+-	if (!c0_m)
++	vcp_c0_m = vmalloc(sizeof(struct vcp_status_reg));
++	if (!vcp_c0_m)
+ 		return -1;
+ 	if (vcpreg.twohart) {
+-		c0_t1_m = vmalloc(sizeof(struct vcp_status_reg));
+-		if (!c0_t1_m)
++		vcp_c0_t1_m = vmalloc(sizeof(struct vcp_status_reg));
++		if (!vcp_c0_t1_m)
+ 			return -1;
+ 	}
+ 	if (vcpreg.core_nums == 2) {
+-		c1_m = vmalloc(sizeof(struct vcp_status_reg));
+-		if (!c1_m)
++		vcp_c1_m = vmalloc(sizeof(struct vcp_status_reg));
++		if (!vcp_c1_m)
+ 			return -1;
+ 	}
+ 	if (vcpreg.core_nums == 2 && vcpreg.twohart) {
+-		c1_t1_m = vmalloc(sizeof(struct vcp_status_reg));
+-		if (!c1_t1_m)
++		vcp_c1_t1_m = vmalloc(sizeof(struct vcp_status_reg));
++		if (!vcp_c1_t1_m)
+ 			return -1;
+ 	}
+ 	/* vcp_do_tbufdump init, because tbuf is different between rv33/rv55 */
+--- a/drivers/misc/mediatek/vcp/rv/vcp_excep.h
++++ b/drivers/misc/mediatek/vcp/rv/vcp_excep.h
+@@ -46,10 +46,10 @@
+ extern int vcp_ee_enable;
+ extern unsigned int vcp_reset_counts;
+ 
+-extern struct vcp_status_reg *c0_m;
+-extern struct vcp_status_reg *c0_t1_m;
+-extern struct vcp_status_reg *c1_m;
+-extern struct vcp_status_reg *c1_t1_m;
++extern struct vcp_status_reg *vcp_c0_m;
++extern struct vcp_status_reg *vcp_c0_t1_m;
++extern struct vcp_status_reg *vcp_c1_m;
++extern struct vcp_status_reg *vcp_c1_t1_m;
+ extern uint32_t vcp_reg_base_phy;
+ 
+ enum MDUMP {
+--- a/drivers/misc/mediatek/vcp/rv/vcp_helper.c
++++ b/drivers/misc/mediatek/vcp/rv/vcp_helper.c
+@@ -168,7 +168,7 @@
+ static DEFINE_MUTEX(vcp_A_notify_mutex);
+ static DEFINE_MUTEX(vcp_feature_mutex);
+ 
+-char *core_ids[VCP_CORE_TOTAL] = {"VCP A"};
++char *vcp_core_ids[VCP_CORE_TOTAL] = {"VCP A"};
+ DEFINE_SPINLOCK(vcp_awake_spinlock);
+ struct vcp_ipi_irq {
+ 	const char *name;
+@@ -1071,64 +1071,64 @@
+ 
+ 	vcp_dump_last_regs(mmup_enable_count());
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_status = %08x\n", c0_m->status);
++		"c0_status = %08x\n", vcp_c0_m->status);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_pc = %08x\n", c0_m->pc);
++		"c0_pc = %08x\n", vcp_c0_m->pc);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_lr = %08x\n", c0_m->lr);
++		"c0_lr = %08x\n", vcp_c0_m->lr);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_sp = %08x\n", c0_m->sp);
++		"c0_sp = %08x\n", vcp_c0_m->sp);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_pc_latch = %08x\n", c0_m->pc_latch);
++		"c0_pc_latch = %08x\n", vcp_c0_m->pc_latch);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_lr_latch = %08x\n", c0_m->lr_latch);
++		"c0_lr_latch = %08x\n", vcp_c0_m->lr_latch);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_sp_latch = %08x\n", c0_m->sp_latch);
++		"c0_sp_latch = %08x\n", vcp_c0_m->sp_latch);
+ 	if (!vcpreg.twohart)
+ 		goto core1;
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_t1_pc = %08x\n", c0_t1_m->pc);
++		"c0_t1_pc = %08x\n", vcp_c0_t1_m->pc);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_t1_lr = %08x\n", c0_t1_m->lr);
++		"c0_t1_lr = %08x\n", vcp_c0_t1_m->lr);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_t1_sp = %08x\n", c0_t1_m->sp);
++		"c0_t1_sp = %08x\n", vcp_c0_t1_m->sp);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_t1_pc_latch = %08x\n", c0_t1_m->pc_latch);
++		"c0_t1_pc_latch = %08x\n", vcp_c0_t1_m->pc_latch);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_t1_lr_latch = %08x\n", c0_t1_m->lr_latch);
++		"c0_t1_lr_latch = %08x\n", vcp_c0_t1_m->lr_latch);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c0_t1_sp_latch = %08x\n", c0_t1_m->sp_latch);
++		"c0_t1_sp_latch = %08x\n", vcp_c0_t1_m->sp_latch);
+ core1:
+ 	if (vcpreg.core_nums == 1)
+ 		goto end;
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_status = %08x\n", c1_m->status);
++		"c1_status = %08x\n", vcp_c1_m->status);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_pc = %08x\n", c1_m->pc);
++		"c1_pc = %08x\n", vcp_c1_m->pc);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_lr = %08x\n", c1_m->lr);
++		"c1_lr = %08x\n", vcp_c1_m->lr);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_sp = %08x\n", c1_m->sp);
++		"c1_sp = %08x\n", vcp_c1_m->sp);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_pc_latch = %08x\n", c1_m->pc_latch);
++		"c1_pc_latch = %08x\n", vcp_c1_m->pc_latch);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_lr_latch = %08x\n", c1_m->lr_latch);
++		"c1_lr_latch = %08x\n", vcp_c1_m->lr_latch);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_sp_latch = %08x\n", c1_m->sp_latch);
++		"c1_sp_latch = %08x\n", vcp_c1_m->sp_latch);
+ 	if (!vcpreg.twohart)
+ 		goto end;
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_t1_pc = %08x\n", c1_t1_m->pc);
++		"c1_t1_pc = %08x\n", vcp_c1_t1_m->pc);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_t1_lr = %08x\n", c1_t1_m->lr);
++		"c1_t1_lr = %08x\n", vcp_c1_t1_m->lr);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_t1_sp = %08x\n", c1_t1_m->sp);
++		"c1_t1_sp = %08x\n", vcp_c1_t1_m->sp);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_t1_pc_latch = %08x\n", c1_t1_m->pc_latch);
++		"c1_t1_pc_latch = %08x\n", vcp_c1_t1_m->pc_latch);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_t1_lr_latch = %08x\n", c1_t1_m->lr_latch);
++		"c1_t1_lr_latch = %08x\n", vcp_c1_t1_m->lr_latch);
+ 	len += scnprintf(buf + len, PAGE_SIZE - len,
+-		"c1_t1_sp_latch = %08x\n", c1_t1_m->sp_latch);
++		"c1_t1_sp_latch = %08x\n", vcp_c1_t1_m->sp_latch);
+ 
+ end:
+ 	return len;
+--- a/drivers/misc/mediatek/vcp/rv/vcp_ipi_pin.h
++++ b/drivers/misc/mediatek/vcp/rv/vcp_ipi_pin.h
+@@ -18,7 +18,7 @@
+ 	VCP_CORE1_ID = 1,
+ };
+ 
+-extern char *core_ids[VCP_CORE_TOTAL];
++extern char *vcp_core_ids[VCP_CORE_TOTAL];
+ 
+ extern void vcp_reset_awake_counts(void);
+ extern int vcp_clr_spm_reg(void *unused);

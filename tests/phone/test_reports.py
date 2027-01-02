@@ -182,7 +182,7 @@ for n in range(3000):
 
 # --- the evidence of a Bluetooth test: counted, compared only with the same expectation, exported without anything of the device
 import copy
-from lib.bluetooth import assessment, gatt
+from lib.bluetooth import assessment, gatt, lifecycle, operations
 RUN = 'ab' * 16; PLAN = {'scenario': 'access', 'transport': 'le', 'policy': [1]}
 def evidence(*rules, **more):
     v = {k: None for k in assessment.KEYS}
@@ -208,6 +208,45 @@ put('bluetooth/' + RUN + '/contacts.vcf', 'SENTINEL'); put('bluetooth/' + RUN + 
 t = said(reports.main, ['files', '--domain', 'bluetooth']); ok('evidence in the catalog', flat(t).count('assessment.json') == 3 and 'local-hci.pcap' in t and 'contacts' not in t and 'plan.json' not in t, t)
 with contextlib.redirect_stdout(io.StringIO()): name = reports.add(one)
 text = json.dumps(reports.model(name)) + reports.page(reports.model(name)); ok('evidence exported', 'SENTINEL' not in text and '53:AA' not in text and '2a19' not in text and RUN not in text and 'bluetooth.rules_violated' in text, text)
+
+# Real assessment serialization for each typed RF transport; no backend is opened.
+# A refused controller submission is one attempt and zero accepted packets.
+for transport in ('phy', 'esb', 'dot15d4'):
+    settings = {'frequencies_mhz': [2400]} if transport == 'phy' else {'channels': [0 if transport == 'esb' else 11]}
+    plan = operations.checked(operations.draft('rf-packets', transport, 'whad', rf_packets=settings,
+                                              consent=['interference'], limits={'rf_seconds': 1}))
+    runtime = lifecycle.Runtime(T + '/rf-runtime-' + transport)
+    with assessment.Run('ble-radio', plan, D, runtime, say=lambda *_: None) as rf_run:
+        rf_run.session.hardware = {}
+        rf_run.limit('receiver_effect_unverified')
+        rf_run.value['campaign'] = {'attempted': 1, 'planned': 1, 'reason': 'local_refusal', 'submitted_pdus': 0}
+        rf_run.value['events'].append({'event': 'local_refusal', 'private_fixture': 'SENTINEL-RF-PAYLOAD'})
+        rf_run.operation('rf-packet', 'send', gatt.Outcome('local_error', error='local_refusal'), size=32)
+    path = os.path.join(rf_run.folder, 'assessment.json')
+    raw = json.load(open(path)); assessment.check(raw)
+    r = results.read(path); f = facts(r)
+    ok(transport + ' RF assessment retains typed transmitter and zero accepted',
+       raw['role'] == 'transmitter' and raw['targets'] == [] and raw['campaign']['submitted_pdus'] == 0 and
+       f['bluetooth.transport']['value'] == transport and f['bluetooth.operations_local_error']['value'] == 1 and
+       f['bluetooth.operations_queued']['value'] == 0 and f['bluetooth.cases']['value'] == 1 and not runtime.locks)
+    text = flat(said(reports.show_file, path))
+    ok(transport + ' RF file shows neutral transport and attempted cases',
+       'Transport: ' + transport in text and 'Cases attempted: 1 of 1' in text and
+       'Kind of Bluetooth' not in text and 'Cases sent' not in text, text)
+    with contextlib.redirect_stdout(io.StringIO()): imported = reports.add(path)
+    text = flat(said(reports.show_record, imported))
+    ok(transport + ' imported RF summary preserves attempt semantics',
+       'Transport: ' + transport in text and 'Cases attempted: 1 of 1' in text and 'SENTINEL' not in text, text)
+    said(reports.export, imported, 'json', True); said(reports.export, imported, 'html', True)
+    exported = json.load(open(D + '/sessions/' + imported + '/report.json'))
+    page = open(D + '/sessions/' + imported + '/report.html').read()
+    observations = {item['code']: item for item in exported['observations']}
+    ok(transport + ' RF export preserves schema keys and zero queued',
+       exported['schema_version'] == 1 and observations['bluetooth.transport']['value'] == transport and
+       observations['bluetooth.operations_queued']['value'] == 0 and observations['bluetooth.cases']['value'] == 1)
+    ok(transport + ' RF export labels and privacy', 'Transport' in page and 'Cases attempted' in page and
+       'Kind of Bluetooth' not in page and 'Cases sent' not in page and
+       'SENTINEL' not in page + json.dumps(exported) and 'private_fixture' not in page + json.dumps(exported))
 shutil.rmtree(D + '/bluetooth'); shutil.rmtree(D + '/sessions')
 
 # --- the catalog

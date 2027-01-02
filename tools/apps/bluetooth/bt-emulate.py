@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""This phone as another Bluetooth device, for testing your own phone or an app.
+"""This phone as another Bluetooth device, for testing a phone or an app.
 
   python3 bt-emulate.py --menu FOLDER   the questions
   python3 bt-emulate.py COMMAND ...     see lib/bluetooth/cli.py

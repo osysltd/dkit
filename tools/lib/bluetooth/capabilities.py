@@ -70,7 +70,12 @@ def bluez(bus, adapter):
         row('capture_local_hci', 'yes', on if sudo == 'user' else 'no', off if sudo == 'user' else 'no_sudo', 'observer', 'both', 'root', evidence='kernel'),
         row('capture_classic_radio', 'no', 'no', 'needs_other_hardware', 'observer', 'classic'),
         row('robustness_application', 'yes', on, off, transport='both', evidence='bluez'),
-        row('robustness_lower_layers', 'no', 'no', 'checked_by_host_stack', transport='both')]
+        row('robustness_lower_layers', 'no', 'no', 'checked_by_host_stack', transport='both'),
+        le('advertisement_monitor'),
+        row('reactive_interference', 'no', 'no', 'not_exposed_by_host_controller', role='observer'),
+        row('initial_connection_fixture', 'no', 'no', 'not_exposed_by_host_controller')]
+    out += [row('rf_packets', 'no', 'no', 'not_exposed_by_host_controller', role='transmitter', transport=t)
+            for t in ('phy', 'esb', 'dot15d4')]
     return out
 
 
@@ -81,13 +86,28 @@ def whad(found=None):
     why = 'whad_missing' if not there else 'no_dongle' if found is None else None
     out = []
     for name, role, need in (('scan', 'observer', 'scan'), ('capture_radio', 'observer', 'sniff'), ('gatt_client_unpaired', 'client', 'central'),
-                             ('gatt_server', 'server', 'peripheral'), ('robustness_application', 'client', 'central')):
-        missing = found is not None and need not in found
-        out.append(row(name, 'no' if missing or not there else 'yes', 'no' if missing else ready, 'not_in_firmware' if missing else why, role, evidence='firmware' if found is not None else 'source'))
+                             ('gatt_server', 'server', 'peripheral'), ('robustness_application', 'client', 'central'),
+                             ('advertisement_monitor', 'observer', 'scan'), ('advertising', 'server', 'advertise'),
+                             ('robustness_lower_layers', 'client', 'raw'), ('reactive_interference', 'observer', 'interference'),
+                             ('initial_connection_fixture', 'client', 'connection_probe')):
+        missing = found is not None and (need not in found or name in ('robustness_lower_layers', 'initial_connection_fixture') and 'central' not in found)
+        supported = there and not missing
+        out.append(row(name, 'yes' if supported else 'no', ready if supported else 'no',
+                       'whad_missing' if not there else 'not_in_firmware' if missing else why,
+                       role, evidence='firmware' if found is not None else 'source'))
+    from lib.bluetooth import rf_packets
+    for transport in rf_packets.DOMAINS:
+        missing = found is not None and 'rf_%s_packets' % transport not in found
+        qualified = found is not None and 'rf_%s_buffers' % transport in found
+        supported = there and not missing and qualified
+        reason = (why if why else 'not_in_firmware' if missing else
+                  'firmware_buffer_lifetime_unqualified' if not qualified else why)
+        out.append(row('rf_packets', 'yes' if supported else 'no', ready if supported else 'no', reason,
+                       role='transmitter', transport=transport, evidence='firmware' if found is not None else 'source'))
     out += [
         row('gatt_client_paired', 'no', 'no', 'not_implemented_for_dongle', permission='pairing'), row('extended_advertising', 'no', 'no', 'not_in_firmware', 'observer'),
         row('phy_2m', 'no', 'no', 'not_qualified', 'observer'), row('phy_coded', 'no', 'no', 'not_in_firmware', 'observer'),
-        row('robustness_lower_layers', 'unknown', 'no', 'not_qualified'), row('classic', 'no', 'no', 'needs_other_hardware', 'observer', 'classic')]
+        row('classic', 'no', 'no', 'needs_other_hardware', 'observer', 'classic')]
     return out
 
 

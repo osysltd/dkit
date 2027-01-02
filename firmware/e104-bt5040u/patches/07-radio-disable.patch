@@ -1,0 +1,65 @@
+--- a/src/radio.cpp
++++ b/src/radio.cpp
+@@ -561,17 +561,23 @@
+ 
+ bool Radio::disable() {
+ 	bool success = false;
++	NVIC_DisableIRQ(RADIO_IRQn);
++	// A DISABLED shortcut must not restart DMA while the radio is stopping.
++	NRF_RADIO->SHORTS = 0;
++	NRF_RADIO->EVENTS_DISABLED = 0;
+ 	if (NRF_RADIO->STATE > 0)
+ 	{
+-		NVIC_ClearPendingIRQ(RADIO_IRQn);
+-		NVIC_DisableIRQ(RADIO_IRQn);
+-
+-		NRF_RADIO->EVENTS_DISABLED = 0;
+ 		NRF_RADIO->TASKS_EDSTOP = 1;
+ 		NRF_RADIO->TASKS_DISABLE = 1;
+-		while (NRF_RADIO->EVENTS_DISABLED == 0) {}
++		while (NRF_RADIO->EVENTS_DISABLED == 0 || NRF_RADIO->STATE != 0) {}
+ 		success = true;
+ 	}
++	// Discard events belonging to the stopped mode before a later IRQ enable.
++	NRF_RADIO->EVENTS_READY = 0;
++	NRF_RADIO->EVENTS_END = 0;
++	NRF_RADIO->EVENTS_BCMATCH = 0;
++	NRF_RADIO->EVENTS_EDEND = 0;
++	NVIC_ClearPendingIRQ(RADIO_IRQn);
+ 	return success;
+ }
+ bool Radio::generateTxPowerRegister() {
+@@ -1025,27 +1031,20 @@
+ }
+ 
+ bool Radio::fastFrequencyChange(int frequency,uint8_t iv) {
+-	/* Go listening on the new channel. */
+-
+-	NVIC_DisableIRQ(RADIO_IRQn);
+-	NRF_RADIO->EVENTS_DISABLED = 0;
+-	NRF_RADIO->TASKS_DISABLE = 1;
+-	while (NRF_RADIO->EVENTS_DISABLED == 0);
++	/* Stop DMA before changing frequency or whitening state. */
++	this->disable();
+ 
+ 	NRF_RADIO->FREQUENCY = frequency;
+ 	this->frequency = frequency;
+ 	NRF_RADIO->DATAWHITEIV = iv;
+ 	this->whiteningDataIv = iv;
+ 
++	// Restore the configured receive mode only after the radio is quiescent.
++	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk | (this->autoTXafterRXenabled ? RADIO_SHORTS_DISABLED_TXEN_Msk : RADIO_SHORTS_DISABLED_RXEN_Msk);
++	NRF_RADIO->EVENTS_READY = 0;
++	NRF_RADIO->EVENTS_END = 0;
+ 	NVIC_ClearPendingIRQ(RADIO_IRQn);
+ 	NVIC_EnableIRQ(RADIO_IRQn);
+-
+-	// enable receiver
+-	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk | (this->autoTXafterRXenabled ? RADIO_SHORTS_DISABLED_TXEN_Msk : RADIO_SHORTS_DISABLED_RXEN_Msk);
+-
+-	// enable receiver (once enabled, it will listen)
+-	NRF_RADIO->EVENTS_READY = 0;
+-	NRF_RADIO->EVENTS_END = 0;
+ 	NRF_RADIO->TASKS_RXEN = 1;
+ 	return true;
+ }

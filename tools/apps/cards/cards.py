@@ -544,7 +544,7 @@ def desfire_candidate(tag, names, session):
     return family == 'desfire'
 
 def main(trust_store=None, full=False):
-    print('Test only cards you own. Hold the card to the back of the phone and keep it there.')
+    print('Hold the card to the back of the phone and keep it there.')
     print('APDUs are typed in hex, for example 00A4040007A000000247100100 selects the passport application.')
     print('Full private APDU journaling is enabled; it can contain card numbers, PINs and keys.' if full else
           'Summary logging is enabled. Explicit card captures remain private; raw APDU diagnostics are disabled.')

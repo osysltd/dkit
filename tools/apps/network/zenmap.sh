@@ -23,7 +23,7 @@ END
 
 run() (
 	case "${1:-}" in --help|-h) app_help; return;; esac
-	echo "Zenmap opens in its own window. Scan only networks and devices you own."
+	echo "Zenmap opens in its own window."
 	d="$(mktemp -d)" || { echo "Cannot create a private Zenmap runtime directory." >&2; exit 1; }
 	trap 'r=$?; trap - EXIT; rm -rf -- "$d" || { [ "$r" != 0 ] || r=1; }; exit "$r"' EXIT
 	trap 'exit 130' INT

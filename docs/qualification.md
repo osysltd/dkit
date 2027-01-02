@@ -63,6 +63,7 @@ Fixture for injection: 200 test frames per channel, counted by the built-in Wi-F
 
 | Device | Version | Function | Expected | Observed | Limits | Evidence | Date |
 |---|---|---|---|---|---|---|---|
+| X23 built-in adapter, E104-BT5040U and Windows receiver | Versions in the linked record | [Expanded Bluetooth Lab qualification](bluetooth-lab-qualification.md) | Separate offline, command, receiver and operator evidence | Runtime installed and hashes verified; see the owning record | Remaining reception/effect checks are listed in the owning record | offline + hardware + operator | 2027-01-01 |
 | built-in adapter | BlueZ of the system | tables, comparison, trackers, finder | devices around are listed | works | signal is reported rarely | documented | 2026-12-29 |
 | E104-BT5040U, Nordic bootloader | [`butterfly-1.1.6-dkit`](../firmware/e104-bt5040u/README.md) | write the firmware without a button | restarts into the bootloader | updated over the SweynTooth firmware and several times over ButteRFly without pressing reset; last two runs on the X23 used the present firmware | Adafruit bootloader only simulated | hardware | 2026-12-29 |
 | E104-BT5040U | the same | connect, list services, read values | a report | the X23 itself and a Xiaomi phone advertising through nRF Connect | ordinary BLE advertisements | documented | 2026-12-28 |

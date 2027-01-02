@@ -292,7 +292,7 @@ def check(value):
     hexes = lambda x: isinstance(x, str) and re.fullmatch('[0-9a-f]{64}', x)
     tests = {
         'run': lambda x: isinstance(x, str) and session.ID.fullmatch(x), 'scenario': lambda x: x in operations.SCENARIOS, 'plan_sha256': hexes, 'policy_sha256': hexes,
-        'tool': name, 'transport': lambda x: x in operations.TRANSPORTS, 'backend': lambda x: x in operations.BACKENDS, 'role': name,
+        'tool': name, 'transport': lambda x: x in operations.TRANSPORTS, 'backend': lambda x: x in (*operations.BACKENDS, 'both'), 'role': name,
         'execution': lambda x: x in session.EXECUTION, 'reason': maybe, 'coverage': lambda x: x in session.COVERAGE,
         'versions': lambda x: isinstance(x, dict) and all(name(k) and (v is None or label(v)) for k, v in x.items()),
         'limitations': lambda x: isinstance(x, list) and all(map(name, x)), 'targets': lambda x: isinstance(x, list) and all(isinstance(t, dict) for t in x),

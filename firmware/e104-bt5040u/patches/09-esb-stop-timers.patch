@@ -1,0 +1,12 @@
+--- a/src/controllers/esbcontroller.cpp
++++ b/src/controllers/esbcontroller.cpp
+@@ -302,6 +302,9 @@
+ }
+ 
+ void ESBController::stop() {
++  // Cancel producers before scanning; a timeout can otherwise recreate it.
++  this->stopTimeout();
++  this->stopPairingSniffing();
+   this->stopScanning();
+   this->disableAcknowledgementsTransmission();
+   this->disableAcknowledgementsSniffing();

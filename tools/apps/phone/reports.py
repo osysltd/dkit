@@ -25,9 +25,9 @@ NAMES = { # code: what it means on the screen
     'capture.seconds': 'Length', 'capture.dropped': 'Lost packets, as the file reports', 'capture.pauses': 'Pauses over %d s' % results.capture.PAUSE,
     'capture.times_backwards': 'Times that go backwards', 'capture.interfaces': 'Interfaces', 'capture.signal_lowest': 'Weakest signal',
     'capture.signal_highest': 'Strongest signal', 'capture.signal_mean': 'Mean signal', 'file.format': 'Format', 'file.size': 'Size',
-    'bluetooth.scenario': 'Test', 'bluetooth.transport': 'Kind of Bluetooth', 'bluetooth.backend': 'Done with', 'bluetooth.operations': 'Operations',
+    'bluetooth.scenario': 'Test', 'bluetooth.transport': 'Transport', 'bluetooth.backend': 'Done with', 'bluetooth.operations': 'Operations',
     'bluetooth.rules_satisfied': 'As expected', 'bluetooth.rules_violated': 'NOT as expected', 'bluetooth.rules_inconclusive': 'No conclusion possible',
-    'bluetooth.cases': 'Cases sent', 'bluetooth.campaign_end': 'Ended because', 'bluetooth.events': 'Events'}
+    'bluetooth.cases': 'Cases attempted', 'bluetooth.campaign_end': 'Ended because', 'bluetooth.events': 'Events'}
 NAMES.update({'apdu.exchanges': 'APDU commands sent or attempted', 'apdu.replies': 'APDU replies received',
               'apdu.errors': 'APDU exchanges without a complete reply', 'apdu.execution': 'APDU run'})
 NAMES.update({'application.kind': 'Application kind', 'application.objects_read': 'Application objects read',
